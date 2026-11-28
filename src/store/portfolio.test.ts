@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { strToU8 } from "fflate";
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 
 import { soundKept } from "@/data/household";
@@ -34,6 +34,7 @@ import { requireSession } from "@/lib/session";
 import type { OwnedPortfolio } from "./portfolio";
 
 import { takeConsoleOutput } from "../../vitest.setup";
+import { cacheTags } from "./cache";
 import {
   amendPortfolio,
   getPortfolio,
@@ -43,7 +44,12 @@ import {
 } from "./portfolio";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ refresh: vi.fn() }));
+vi.mock("next/cache", () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  refresh: vi.fn(),
+  updateTag: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
@@ -566,6 +572,7 @@ describe("the portfolio store", () => {
         importedOn: "2026-09-22",
         portfolios,
       });
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
     });
 
     it("updates household targets on upload when a household already exists", async () => {
@@ -593,6 +600,7 @@ describe("the portfolio store", () => {
         importedOn: "2026-09-22",
         portfolios,
       });
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
     });
 
     it("supports async mutate in amendPortfolio and auto-syncs updated holdings, cash, and paid history", async () => {
@@ -664,6 +672,8 @@ describe("the portfolio store", () => {
         fileName: "northstar.portfolio",
       });
       expect((await readLatest(db, ""))?.version).toBe(1);
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
+      vi.mocked(updateTag).mockClear();
 
       // Re-uploading structurally identical targets with the same data date skips writing.
       await storePortfolio(1, {
@@ -671,6 +681,7 @@ describe("the portfolio store", () => {
         fileName: "northstar-same.portfolio",
       });
       expect((await readLatest(db, ""))?.version).toBe(1);
+      expect(updateTag).not.toHaveBeenCalled();
 
       // A household with identical targets dated earlier advances importedOn to the file's data date.
       const { kept: firstKept } = soundKept(
@@ -699,6 +710,7 @@ describe("the portfolio store", () => {
       expect(
         soundKept(upcast(householdRow?.household)).kept.targets?.importedOn,
       ).toBe("2026-09-22");
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
     });
 
     it("stamps an old-dated file with its data date rather than upload date, falling back to savedOn when undated", async () => {
@@ -818,6 +830,7 @@ describe("the portfolio store", () => {
       );
       expect(await readLatest(db, "")).toBeNull();
       expect(refresh).toHaveBeenCalledTimes(1);
+      expect(updateTag).not.toHaveBeenCalled();
 
       const amended = await amendPortfolio(1, (stored) => {
         const { content, id } = appendAccount(
@@ -838,6 +851,7 @@ describe("the portfolio store", () => {
       );
       expect(await readLatest(db, "")).toBeNull();
       expect(refresh).toHaveBeenCalledTimes(2);
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("persists to portfolio_files and returns syncWarning when holdWhileLive refuses a live CMA household", async () => {
@@ -865,6 +879,7 @@ describe("the portfolio store", () => {
       );
       expect((await readLatest(db, ""))?.version).toBe(1);
       expect(refresh).toHaveBeenCalledOnce();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("returns syncWarning cleanly when existing household fails soundKept or targets do not add up to 100%", async () => {
@@ -1100,6 +1115,7 @@ describe("the portfolio store", () => {
         importedOn: "2026-09-22",
         portfolios,
       });
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
     });
 
     it("returns syncWarning when keepAfter conflicts on both the initial attempt and its single retry", async () => {
@@ -1151,6 +1167,7 @@ describe("the portfolio store", () => {
       );
       expect((await readLatest(db, ""))?.version).toBe(3);
       expect(refresh).toHaveBeenCalledOnce();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("logs unexpected secondary database failures via console.error and still returns the saved portfolio with syncWarning", async () => {
@@ -1181,6 +1198,7 @@ describe("the portfolio store", () => {
         }),
       );
       expect(refresh).toHaveBeenCalledOnce();
+      expect(updateTag).not.toHaveBeenCalled();
       expect(takeConsoleOutput()).toStrictEqual([
         expect.stringMatching(
           /^console\.error: The portfolio file was saved, but the household target allocation could not be synced Error: household store unavailable/u,

@@ -1,5 +1,5 @@
 import "server-only";
-import { refresh } from "next/cache";
+import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import { cache } from "react";
 
@@ -34,6 +34,7 @@ import { closingOn, dayOf, monthBefore, thisMonth, today } from "@/lib/months";
 import { forkOf, planOver } from "@/lib/plan-over";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
+import { cacheTags } from "@/store/cache";
 
 // A scenario beside the household, as one is set against the other: the
 // household as a page holds it, with the version it is; the scenario's
@@ -114,21 +115,20 @@ interface Open {
 // the branch open, the household held there, as it stands and as it is
 // kept, held to the rules once whichever a page reads, and the household
 // itself, with the version it is, for the dashboard and Compare to set
-// beside a scenario. Whether React's
-// cache carries from an action into the render its refresh() asks for
-// is not known here, so these are for a page's reads: what an action
-// writes from is read afresh, the cookie as much as the store, as amend
-// reads it, since a read cached in the action could otherwise be drawn
-// by the page in place of what the action wrote. The names of the
-// scenarios kept are read once a request too.
-const readPage = cache(async (): Promise<Open> => readOpen(false));
+// beside a scenario. Each layers per-request React cache over the
+// cross-request `"use cache: remote"` helpers below, invalidated via
+// `updateTag` on every write. These are for a page's reads alone: what
+// an action writes from is read afresh, the cookie as much as the store,
+// as amend reads it, so a write never works from a cached version. The
+// names of the scenarios kept are read once a request too.
+const readPage = cache(async (): Promise<Open> =>
+  readOpen(false, cachedLatest),
+);
 const readPageHeld = cache(async (): Promise<Held> => heldIn(await readPage()));
 const readBaseline = cache(async (): Promise<Held & Read> =>
-  heldIn({ latest: await readLatest(getDb(), ""), scenario: "" }),
+  heldIn({ latest: await cachedLatest(""), scenario: "" }),
 );
-const readScenarios = cache(async (): Promise<Scenarios> =>
-  scenariosOf(await listScenarios(getDb())),
-);
+const readScenarios = cache(async (): Promise<Scenarios> => cachedScenarios());
 
 // Saves the household as the edit makes it, and answers with what the
 // edit says to hand back. The edit works from the latest version, and
@@ -178,11 +178,13 @@ export async function amend<TResult>(
     const { kept, result } = await edit(held);
     await keepAfter(getDb(), { scenario, version }, soundKept(kept).kept);
     refresh();
+    updateTag(cacheTags.household);
     return saved(result);
   } catch (error: unknown) {
     if (error instanceof Refusal) {
       if (error instanceof Stale) {
         refresh();
+        updateTag(cacheTags.household);
       }
       return refused(error.message);
     }
@@ -210,7 +212,7 @@ export async function getClosesBack(): Promise<readonly KeptClose[]> {
     readPage(),
     readPageHeld(),
   ]);
-  return closesBefore(scenario, kept.asOf);
+  return cachedClosesBefore(scenario, kept.asOf);
 }
 
 // The scenario named beside the household, as Compare sets the one
@@ -235,10 +237,9 @@ export async function getCompared(name: string): Promise<Compared | null> {
   if (scenario === undefined) {
     return null;
   }
-  const db = getDb();
   const [latest, first, household] = await Promise.all([
-    readLatest(db, scenario),
-    readFirst(db, scenario),
+    cachedLatest(scenario),
+    cachedFirst(scenario),
     readBaseline(),
   ]);
   if (latest === null || first === null) {
@@ -314,7 +315,7 @@ export async function getSinceClose(): Promise<null | SinceClose> {
   ]);
   const month = kept.points.at(-2)?.month;
   const closed =
-    month === undefined ? null : await readClosed(getDb(), scenario, month);
+    month === undefined ? null : await cachedClosed(scenario, month);
   return closed === null ? null : sinceOf(closed.household, kept);
 }
 
@@ -330,21 +331,7 @@ export async function getSinceClose(): Promise<null | SinceClose> {
 // is checked first, as every read's is.
 export async function getSourcesDaysAgo(days: number): Promise<Before | null> {
   await requireSession();
-  const kept = await readAsOf(
-    getDb(),
-    (await readPage()).scenario,
-    new Date(Date.now() - days * 86_400_000),
-  );
-  const sources = kept === null ? null : sourcesIn(kept.household);
-  return kept === null || sources === null
-    ? null
-    : {
-        savedOn: dayOf(kept.savedAt),
-        sources: {
-          ...sources,
-          cma: sources.cma && { latest: sources.cma.latest, previous: null },
-        },
-      };
+  return cachedSourcesAsOf(today(), days, (await readPage()).scenario);
 }
 
 // Whether the household's month cut last is still to be closed, for
@@ -409,6 +396,76 @@ export async function readShown(): Promise<Held & Read> {
   return heldIn(await readOpen(false));
 }
 
+// Cached cross-request store readers. Each runs inside `"use cache: remote"`
+// for up to an hour and is invalidated via `updateTag` on every write.
+async function cachedClosed(
+  scenario: string,
+  month: Month,
+): Promise<null | Version> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.household);
+  return readClosed(getDb(), scenario, month);
+}
+
+async function cachedClosesBefore(
+  scenario: string,
+  month: Month,
+): Promise<readonly KeptClose[]> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.household);
+  return closesBefore(scenario, month);
+}
+
+async function cachedFirst(scenario: string): Promise<null | Version> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.household);
+  return readFirst(getDb(), scenario);
+}
+
+async function cachedLatest(scenario: string): Promise<null | Version> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.household);
+  return readLatest(getDb(), scenario);
+}
+
+async function cachedScenarios(): Promise<Scenarios> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.scenarios);
+  return scenariosOf(await listScenarios(getDb()));
+}
+
+// `_day` is part of the cache key so the entry rolls over at UK midnight
+// rather than varying on every millisecond of `Date.now()`.
+async function cachedSourcesAsOf(
+  _day: string,
+  days: number,
+  scenario: string,
+): Promise<Before | null> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.household);
+  const kept = await readAsOf(
+    getDb(),
+    scenario,
+    new Date(Date.now() - days * 86_400_000),
+  );
+  const sources = kept === null ? null : sourcesIn(kept.household);
+  return kept === null || sources === null
+    ? null
+    : {
+        savedOn: dayOf(kept.savedAt),
+        sources: {
+          ...sources,
+          cma: sources.cma && { latest: sources.cma.latest, previous: null },
+        },
+      };
+}
+
 // The closes kept on a branch for the twelve months before the month
 // given, oldest first, each with the month it closed and the household
 // it kept as readCloses reads it, carried through the chain and held to
@@ -469,18 +526,27 @@ function overOf(
   );
 }
 
-// The branch open and its latest version, read afresh: the scenario the
-// cookie names where the store keeps one by that name, and the household
-// where it names none. A name no scenario is kept under, as one deleted
-// from another device, reads as the household for a page,
+// Reads a branch's latest version straight from Postgres, bypassing the
+// cross-request cache for actions and uncached reads.
+async function readFreshLatest(scenario: string): Promise<null | Version> {
+  return readLatest(getDb(), scenario);
+}
+
+// The branch open and its latest version, read through the reader given
+// (afresh by default, or via `cachedLatest` for page reads): the
+// scenario the cookie names where the store keeps one by that name, and
+// the household where it names none. A name no scenario is kept under,
+// as one deleted from another device, reads as the household for a page,
 // under a banner naming it as gone; but a save from a page drawn in it
 // is refused, so what was meant for a scenario is never kept in the
 // household.
-async function readOpen(isSaving: boolean): Promise<Open> {
-  const db = getDb();
+async function readOpen(
+  isSaving: boolean,
+  read: (scenario: string) => Promise<null | Version> = readFreshLatest,
+): Promise<Open> {
   const name = await openedScenario();
   if (name !== null) {
-    const latest = await readLatest(db, name);
+    const latest = await read(name);
     if (latest !== null) {
       return { latest, scenario: name };
     }
@@ -488,7 +554,7 @@ async function readOpen(isSaving: boolean): Promise<Open> {
       throw new Refusal("No scenario is kept under that name");
     }
   }
-  return { latest: await readLatest(db, ""), scenario: "" };
+  return { latest: await read(""), scenario: "" };
 }
 
 // The scenarios listed, open and decided apart, the decided ones the
