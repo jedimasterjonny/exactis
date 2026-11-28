@@ -7,5 +7,6 @@ import "server-only";
 // household or Compare laying a scenario over it) cannot drift out of sync.
 export const cacheTags = {
   household: "household",
+  portfolio: "portfolio",
   scenarios: "scenarios",
 } as const;

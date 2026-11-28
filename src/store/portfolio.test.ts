@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { strToU8 } from "fflate";
-import { refresh, updateTag } from "next/cache";
+import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 
 import { soundKept } from "@/data/household";
@@ -66,10 +66,14 @@ describe("the portfolio store", () => {
 
       await expect(getPortfolio()).rejects.toThrow("redirected");
       expect(getDb).not.toHaveBeenCalled();
+      expect(cacheLife).not.toHaveBeenCalled();
+      expect(cacheTag).not.toHaveBeenCalled();
     });
 
     it("returns null before any portfolio file is stored", async () => {
       expect(await getPortfolio()).toBeNull();
+      expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
+      expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("parses the latest stored file server-side with UK savedOn and no raw bytes", async () => {
@@ -92,6 +96,8 @@ describe("the portfolio store", () => {
         version: 1,
       });
       expect(owned).not.toHaveProperty("content");
+      expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
+      expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("stays readable while a scenario is open and returns the latest version when multiple exist", async () => {
@@ -127,10 +133,14 @@ describe("the portfolio store", () => {
 
       await expect(getPortfolioFeed()).rejects.toThrow("redirected");
       expect(getDb).not.toHaveBeenCalled();
+      expect(cacheLife).not.toHaveBeenCalled();
+      expect(cacheTag).not.toHaveBeenCalled();
     });
 
     it("returns null before any portfolio file is stored", async () => {
       expect(await getPortfolioFeed()).toBeNull();
+      expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
+      expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("returns the lightweight feed with UK savedOn, no raw bytes, and scenario readability", async () => {
@@ -154,6 +164,8 @@ describe("the portfolio store", () => {
         version: 1,
       });
       expect(owned).not.toHaveProperty("content");
+      expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
+      expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("surfaces target taxonomy refusals inside feed.targets without throwing", async () => {
@@ -215,6 +227,8 @@ describe("the portfolio store", () => {
 
     it("returns null before any portfolio file is stored", async () => {
       expect(await readStoredPortfolio()).toBeNull();
+      expect(cacheLife).not.toHaveBeenCalled();
+      expect(cacheTag).not.toHaveBeenCalled();
     });
 
     it("returns the exact latest stored bytes even while a scenario is open", async () => {
@@ -224,6 +238,8 @@ describe("the portfolio store", () => {
         fileName: "northstar.portfolio",
       });
       vi.mocked(openedScenario).mockResolvedValue("Retire early");
+      vi.mocked(cacheLife).mockClear();
+      vi.mocked(cacheTag).mockClear();
 
       const stored = await readStoredPortfolio();
       expect(stored).toStrictEqual({
@@ -232,6 +248,8 @@ describe("the portfolio store", () => {
         savedAt: expect.any(Date) as unknown,
         version: 1,
       });
+      expect(cacheLife).not.toHaveBeenCalled();
+      expect(cacheTag).not.toHaveBeenCalled();
     });
   });
 
@@ -253,6 +271,10 @@ describe("the portfolio store", () => {
         }),
       );
       expect(refresh).toHaveBeenCalledTimes(1);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.household);
+      vi.mocked(updateTag).mockClear();
 
       const secondBytes = samplePortfolioFile("EUR");
       const second = await storePortfolio(1, {
@@ -269,6 +291,7 @@ describe("the portfolio store", () => {
         }),
       );
       expect(refresh).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("refuses XML, encrypted, and corrupt files without writing or refreshing", async () => {
@@ -308,6 +331,7 @@ describe("the portfolio store", () => {
       );
       expect(await readLatestPortfolio(db)).toBeNull();
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("refuses writes while a scenario is open", async () => {
@@ -323,6 +347,7 @@ describe("the portfolio store", () => {
       );
       expect(await readLatestPortfolio(db)).toBeNull();
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("refuses files larger than 4 MB before parsing or writing", async () => {
@@ -334,6 +359,7 @@ describe("the portfolio store", () => {
       ).toStrictEqual(refused(portfolioTooLarge));
       expect(await readLatestPortfolio(db)).toBeNull();
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("refuses stale saves and calls refresh so the page advances to the latest version", async () => {
@@ -343,6 +369,7 @@ describe("the portfolio store", () => {
         fileName: "northstar.portfolio",
       });
       vi.mocked(refresh).mockClear();
+      vi.mocked(updateTag).mockClear();
 
       expect(
         await storePortfolio(0, {
@@ -355,6 +382,7 @@ describe("the portfolio store", () => {
         ),
       );
       expect(refresh).toHaveBeenCalledOnce();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
       expect(await readLatestPortfolio(db)).toMatchObject({
         fileName: "northstar.portfolio",
         version: 1,
@@ -373,6 +401,7 @@ describe("the portfolio store", () => {
         }),
       ).rejects.toThrow("connection lost");
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("writes nothing without a session", async () => {
@@ -386,6 +415,7 @@ describe("the portfolio store", () => {
       ).rejects.toThrow("redirected");
       expect(await readLatestPortfolio(db)).toBeNull();
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
   });
 
@@ -396,6 +426,7 @@ describe("the portfolio store", () => {
         fileName: "northstar.portfolio",
       });
       vi.mocked(refresh).mockClear();
+      vi.mocked(updateTag).mockClear();
 
       const answer = await amendPortfolio(1, (stored) => {
         const { content, id } = appendAccount(
@@ -417,6 +448,7 @@ describe("the portfolio store", () => {
         }),
       );
       expect(refresh).toHaveBeenCalledOnce();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
       expect(
         readPortfolioSnapshot(
           latest?.content ?? new Uint8Array(),
@@ -433,6 +465,7 @@ describe("the portfolio store", () => {
         })),
       ).toStrictEqual(refused("Upload a portfolio file before making changes"));
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
 
       vi.mocked(openedScenario).mockResolvedValue("Retire early");
       expect(
@@ -444,6 +477,7 @@ describe("the portfolio store", () => {
         refused("Leave the scenario to update the portfolio file"),
       );
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
 
     it("refuses stale versions before mutation and on concurrent race after mutation, refreshing on both", async () => {
@@ -456,6 +490,7 @@ describe("the portfolio store", () => {
         fileName: "northstar-v2.portfolio",
       });
       vi.mocked(refresh).mockClear();
+      vi.mocked(updateTag).mockClear();
 
       // Pre-mutation version mismatch skips mutate and refreshes immediately.
       const mutateSpy = vi.fn();
@@ -466,6 +501,8 @@ describe("the portfolio store", () => {
       );
       expect(mutateSpy).not.toHaveBeenCalled();
       expect(refresh).toHaveBeenCalledTimes(1);
+      expect(updateTag).toHaveBeenCalledTimes(1);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
 
       // Post-mutation race: enqueue another version onto PGlite before keepPortfolioAfter runs.
       let raced: Promise<unknown> = Promise.resolve();
@@ -489,6 +526,8 @@ describe("the portfolio store", () => {
       );
       await raced;
       expect(refresh).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.portfolio);
     });
 
     it("refuses oversized mutated files, unreadable mutated bytes, and domain Refusals without refreshing", async () => {
@@ -497,6 +536,7 @@ describe("the portfolio store", () => {
         fileName: "northstar.portfolio",
       });
       vi.mocked(refresh).mockClear();
+      vi.mocked(updateTag).mockClear();
 
       expect(
         await amendPortfolio(1, () => ({
@@ -523,6 +563,7 @@ describe("the portfolio store", () => {
       ).toStrictEqual(refused("Domain refusal"));
 
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
       expect((await readLatestPortfolio(db))?.version).toBe(1);
     });
 
@@ -545,6 +586,7 @@ describe("the portfolio store", () => {
         })),
       ).rejects.toThrow("db down");
       expect(refresh).not.toHaveBeenCalled();
+      expect(updateTag).not.toHaveBeenCalled();
     });
   });
 
@@ -572,7 +614,9 @@ describe("the portfolio store", () => {
         importedOn: "2026-09-22",
         portfolios,
       });
-      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.household);
     });
 
     it("updates household targets on upload when a household already exists", async () => {
@@ -600,7 +644,9 @@ describe("the portfolio store", () => {
         importedOn: "2026-09-22",
         portfolios,
       });
-      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.household);
     });
 
     it("supports async mutate in amendPortfolio and auto-syncs updated holdings, cash, and paid history", async () => {
@@ -672,7 +718,9 @@ describe("the portfolio store", () => {
         fileName: "northstar.portfolio",
       });
       expect((await readLatest(db, ""))?.version).toBe(1);
-      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.household);
       vi.mocked(updateTag).mockClear();
 
       // Re-uploading structurally identical targets with the same data date skips writing.
@@ -681,7 +729,8 @@ describe("the portfolio store", () => {
         fileName: "northstar-same.portfolio",
       });
       expect((await readLatest(db, ""))?.version).toBe(1);
-      expect(updateTag).not.toHaveBeenCalled();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
+      vi.mocked(updateTag).mockClear();
 
       // A household with identical targets dated earlier advances importedOn to the file's data date.
       const { kept: firstKept } = soundKept(
@@ -710,7 +759,9 @@ describe("the portfolio store", () => {
       expect(
         soundKept(upcast(householdRow?.household)).kept.targets?.importedOn,
       ).toBe("2026-09-22");
-      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.household);
     });
 
     it("stamps an old-dated file with its data date rather than upload date, falling back to savedOn when undated", async () => {
@@ -830,7 +881,8 @@ describe("the portfolio store", () => {
       );
       expect(await readLatest(db, "")).toBeNull();
       expect(refresh).toHaveBeenCalledTimes(1);
-      expect(updateTag).not.toHaveBeenCalled();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
+      vi.mocked(updateTag).mockClear();
 
       const amended = await amendPortfolio(1, (stored) => {
         const { content, id } = appendAccount(
@@ -851,7 +903,7 @@ describe("the portfolio store", () => {
       );
       expect(await readLatest(db, "")).toBeNull();
       expect(refresh).toHaveBeenCalledTimes(2);
-      expect(updateTag).not.toHaveBeenCalled();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("persists to portfolio_files and returns syncWarning when holdWhileLive refuses a live CMA household", async () => {
@@ -879,7 +931,7 @@ describe("the portfolio store", () => {
       );
       expect((await readLatest(db, ""))?.version).toBe(1);
       expect(refresh).toHaveBeenCalledOnce();
-      expect(updateTag).not.toHaveBeenCalled();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("returns syncWarning cleanly when existing household fails soundKept or targets do not add up to 100%", async () => {
@@ -1115,7 +1167,9 @@ describe("the portfolio store", () => {
         importedOn: "2026-09-22",
         portfolios,
       });
-      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
+      expect(updateTag).toHaveBeenCalledTimes(2);
+      expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
+      expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.household);
     });
 
     it("returns syncWarning when keepAfter conflicts on both the initial attempt and its single retry", async () => {
@@ -1167,7 +1221,7 @@ describe("the portfolio store", () => {
       );
       expect((await readLatest(db, ""))?.version).toBe(3);
       expect(refresh).toHaveBeenCalledOnce();
-      expect(updateTag).not.toHaveBeenCalled();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
 
     it("logs unexpected secondary database failures via console.error and still returns the saved portfolio with syncWarning", async () => {
@@ -1198,7 +1252,7 @@ describe("the portfolio store", () => {
         }),
       );
       expect(refresh).toHaveBeenCalledOnce();
-      expect(updateTag).not.toHaveBeenCalled();
+      expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
       expect(takeConsoleOutput()).toStrictEqual([
         expect.stringMatching(
           /^console\.error: The portfolio file was saved, but the household target allocation could not be synced Error: household store unavailable/u,

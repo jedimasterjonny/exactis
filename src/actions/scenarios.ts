@@ -452,6 +452,7 @@ async function persistPortfolioReweight(
         content: next.content,
         fileName: next.fileName,
       });
+      updateTag(cacheTags.portfolio);
       return true;
     } catch (error: unknown) {
       if (error instanceof Stale && canRetry) {
