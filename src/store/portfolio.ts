@@ -88,9 +88,16 @@ interface PortfolioMutation<TResult extends Record<string, unknown>> {
 // rather than raw binary bytes avoids repeated protobuf decodes across
 // navigations while staying well under Vercel Runtime Cache's 2 MB item
 // ceiling. Kept separate from storePortfolio and amendPortfolio so
-// server actions always read Postgres afresh across refresh().
-const readLatestFeed = cache(cachedPortfolioFeed);
-const readPortfolio = cache(cachedPortfolio);
+// server actions always read Postgres afresh across refresh(). Wrapped
+// in arrow functions because Next.js compiles `"use cache"` function
+// declarations into in-place `var` bindings (not hoisted), so passing
+// the bare identifiers here hands `undefined` to `React.cache()`.
+const readLatestFeed = cache(async (): Promise<null | OwnedPortfolioFeed> =>
+  cachedPortfolioFeed(),
+);
+const readPortfolio = cache(async (): Promise<null | OwnedPortfolio> =>
+  cachedPortfolio(),
+);
 
 // Applies a byte-preserving mutation to the household's latest stored
 // .portfolio file after afterVersion, verifying the 4 MB ceiling and
