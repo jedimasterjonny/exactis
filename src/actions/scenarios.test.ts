@@ -1278,6 +1278,10 @@ describe("adoptScenario", () => {
         })),
       },
     });
+    expect(updateTag).toHaveBeenCalledTimes(3);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.portfolio);
+    expect(updateTag).toHaveBeenNthCalledWith(3, cacheTags.scenarios);
   });
 
   // Adopted before any household is kept, with an extra 0% category
@@ -1347,6 +1351,10 @@ describe("adoptScenario", () => {
         })),
       },
     });
+    expect(updateTag).toHaveBeenCalledTimes(3);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.portfolio);
+    expect(updateTag).toHaveBeenNthCalledWith(3, cacheTags.scenarios);
   });
 
   it("leaves the stored portfolio file untouched when the adopted scenario keeps the same target shares", async () => {
@@ -1379,6 +1387,9 @@ describe("adoptScenario", () => {
       content: file,
       version: 1,
     });
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   it("aligns shares within 1e-9 of the stored portfolio file to exact stored floats without rewriting it so strict target equality stays true", async () => {
@@ -1420,6 +1431,9 @@ describe("adoptScenario", () => {
       version: 1,
     });
     expect(areTargetsEquivalent((await latestOf("")).targets, live)).toBe(true);
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   it("adopts without rewriting the portfolio file and reports isPortfolioSynced false when it has no Asset Allocation taxonomy or is missing a positive-share category", async () => {
@@ -1449,6 +1463,10 @@ describe("adoptScenario", () => {
       content: withoutTaxonomy,
       version: 1,
     });
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
+    vi.mocked(updateTag).mockClear();
 
     const missingCategories = samplePortfolioFile();
     await keepPortfolioAfter(db, 1, {
@@ -1467,6 +1485,9 @@ describe("adoptScenario", () => {
       content: missingCategories,
       version: 2,
     });
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   // Reweighting crossing the 4 MB ceiling is skipped without blocking
@@ -1504,6 +1525,9 @@ describe("adoptScenario", () => {
     ).toStrictEqual(saved({ isDecided: true, isPortfolioSynced: false }));
     expect(reweighted).toHaveBeenCalledOnce();
     expect((await readLatestPortfolio(db))?.version).toBe(1);
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   // Another portfolio edit adds a cash account before the adoption's
@@ -1579,6 +1603,10 @@ describe("adoptScenario", () => {
     expect(readTargets(stored?.content ?? new Uint8Array())).toStrictEqual(
       expectedTargets,
     );
+    expect(updateTag).toHaveBeenCalledTimes(3);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.portfolio);
+    expect(updateTag).toHaveBeenNthCalledWith(3, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([]);
   });
 
@@ -1638,6 +1666,9 @@ describe("adoptScenario", () => {
       content: converged,
       version: 2,
     });
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([]);
   });
 
@@ -1691,6 +1722,9 @@ describe("adoptScenario", () => {
       content: incompatible,
       version: 2,
     });
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([]);
   });
 
@@ -1736,6 +1770,9 @@ describe("adoptScenario", () => {
       await adoptScenario("Four-day week", await shownNow("Four-day week")),
     ).toStrictEqual(saved({ isDecided: true, isPortfolioSynced: false }));
     expect(await readLatestPortfolio(db)).toBeNull();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([]);
   });
 
@@ -1805,6 +1842,9 @@ describe("adoptScenario", () => {
       await adoptScenario("Four-day week", await shownNow("Four-day week")),
     ).toStrictEqual(saved({ isDecided: true, isPortfolioSynced: false }));
     expect((await readLatestPortfolio(db))?.version).toBe(3);
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([]);
   });
 
@@ -1851,6 +1891,9 @@ describe("adoptScenario", () => {
       version: 2,
     });
     expect((await readLatestPortfolio(db))?.version).toBe(1);
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([
       expect.stringMatching(
         /^console\.error: A scenario was made the household, but the portfolio file's target weights could not be updated Error: The portfolio store is down/u,

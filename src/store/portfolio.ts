@@ -1,5 +1,5 @@
 import "server-only";
-import { refresh, updateTag } from "next/cache";
+import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { cache } from "react";
 
 import type { Kept } from "@/data/household";
@@ -83,25 +83,14 @@ interface PortfolioMutation<TResult extends Record<string, unknown>> {
   readonly result: TResult;
 }
 
-// Reads the latest stored .portfolio row at most once per RSC request.
-// Kept separate from storePortfolio so a server action never reads a
-// stale request-cached row across refresh().
-const readLatest = cache(async (): Promise<null | StoredPortfolio> =>
-  readLatestPortfolio(getDb()),
-);
-
-const readLatestFeed = cache(async (): Promise<null | OwnedPortfolioFeed> => {
-  const row = await readLatest();
-  if (row === null) {
-    return null;
-  }
-  return {
-    feed: readPortfolioFeed(row.content),
-    fileName: row.fileName,
-    savedOn: dayOf(row.savedAt),
-    version: row.version,
-  };
-});
+// Per-request React.cache() wrappers over the cross-request
+// `"use cache: remote"` parsed readers below. Caching parsed views
+// rather than raw binary bytes avoids repeated protobuf decodes across
+// navigations while staying well under Vercel Runtime Cache's 2 MB item
+// ceiling. Kept separate from storePortfolio and amendPortfolio so
+// server actions always read Postgres afresh across refresh().
+const readLatestFeed = cache(cachedPortfolioFeed);
+const readPortfolio = cache(cachedPortfolio);
 
 // Applies a byte-preserving mutation to the household's latest stored
 // .portfolio file after afterVersion, verifying the 4 MB ceiling and
@@ -139,6 +128,7 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
       fileName: stored.fileName,
     });
     refresh();
+    updateTag(cacheTags.portfolio);
     const savedOn = dayOf(kept.savedAt);
     const syncWarning = await syncHouseholdTargetsFromBytes(content, {
       expectedVersion: kept.version,
@@ -154,6 +144,7 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
     if (error instanceof Refusal) {
       if (error instanceof Stale) {
         refresh();
+        updateTag(cacheTags.portfolio);
       }
       return refused(error.message);
     }
@@ -166,15 +157,10 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
 // because portfolio_files belongs to the household alone.
 export async function getPortfolio(): Promise<null | OwnedPortfolio> {
   await requireSession();
-  const row = await readLatest();
-  if (row === null) {
-    return null;
-  }
-  const snapshot = readPortfolioSnapshot(row.content, row.fileName);
-  return { savedOn: dayOf(row.savedAt), snapshot, version: row.version };
+  return readPortfolio();
 }
 
-// Lightweight portfolio feed parsed once per RSC request for
+// Lightweight portfolio feed parsed on the server for Accounts,
 // Assumptions, Month end, and Cogitator, or null before a file is
 // uploaded. Readable while a scenario is open because portfolio_files
 // belongs to the household alone.
@@ -217,6 +203,7 @@ export async function storePortfolio(
     readPortfolioSnapshot(file.content, file.fileName);
     const kept = await keepPortfolioAfter(getDb(), afterVersion, file);
     refresh();
+    updateTag(cacheTags.portfolio);
     const savedOn = dayOf(kept.savedAt);
     const syncWarning = await syncHouseholdTargetsFromBytes(file.content, {
       expectedVersion: kept.version,
@@ -232,11 +219,47 @@ export async function storePortfolio(
     if (error instanceof Refusal) {
       if (error instanceof Stale) {
         refresh();
+        updateTag(cacheTags.portfolio);
       }
       return refused(error.message);
     }
     throw error;
   }
+}
+
+// Cross-request cached parsed snapshot of the latest stored .portfolio
+// file (without raw binary bytes), invalidated via `updateTag`.
+async function cachedPortfolio(): Promise<null | OwnedPortfolio> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.portfolio);
+  const row = await readLatestPortfolio(getDb());
+  if (row === null) {
+    return null;
+  }
+  return {
+    savedOn: dayOf(row.savedAt),
+    snapshot: readPortfolioSnapshot(row.content, row.fileName),
+    version: row.version,
+  };
+}
+
+// Cross-request cached lightweight feed of the latest stored .portfolio
+// file (without raw binary bytes), invalidated via `updateTag`.
+async function cachedPortfolioFeed(): Promise<null | OwnedPortfolioFeed> {
+  "use cache: remote";
+  cacheLife("hours");
+  cacheTag(cacheTags.portfolio);
+  const row = await readLatestPortfolio(getDb());
+  if (row === null) {
+    return null;
+  }
+  return {
+    feed: readPortfolioFeed(row.content),
+    fileName: row.fileName,
+    savedOn: dayOf(row.savedAt),
+    version: row.version,
+  };
 }
 
 // Persists parsed portfolio targets onto the household branch when
