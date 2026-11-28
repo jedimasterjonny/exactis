@@ -1,5 +1,5 @@
 import "server-only";
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import { cache } from "react";
 
 import type { Kept } from "@/data/household";
@@ -28,6 +28,7 @@ import {
 } from "@/lib/portfolio-file";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
+import { cacheTags } from "@/store/cache";
 
 // The household's stored .portfolio file as a page receives it across
 // the RSC boundary: the parsed snapshot (never the raw binary bytes),
@@ -137,12 +138,12 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
       content,
       fileName: stored.fileName,
     });
+    refresh();
     const savedOn = dayOf(kept.savedAt);
     const syncWarning = await syncHouseholdTargetsFromBytes(content, {
       expectedVersion: kept.version,
       savedOn,
     });
-    refresh();
     return saved({
       ...result,
       savedOn,
@@ -215,12 +216,12 @@ export async function storePortfolio(
   try {
     readPortfolioSnapshot(file.content, file.fileName);
     const kept = await keepPortfolioAfter(getDb(), afterVersion, file);
+    refresh();
     const savedOn = dayOf(kept.savedAt);
     const syncWarning = await syncHouseholdTargetsFromBytes(file.content, {
       expectedVersion: kept.version,
       savedOn,
     });
-    refresh();
     return saved({
       fileName: file.fileName,
       savedOn,
@@ -294,6 +295,7 @@ async function syncHouseholdTargets(
       },
       validated.kept,
     );
+    updateTag(cacheTags.household);
   } catch (error: unknown) {
     if (error instanceof Refusal && canRetry) {
       await syncHouseholdTargets(live, {

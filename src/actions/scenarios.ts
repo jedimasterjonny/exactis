@@ -1,6 +1,6 @@
 "use server";
 
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import * as z from "zod";
 
 import type { Kept } from "@/data/household";
@@ -32,6 +32,7 @@ import {
 } from "@/lib/portfolio-file";
 import { closeScenario, openedScenario, openScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
+import { cacheTags } from "@/store/cache";
 import { readHeld } from "@/store/household";
 
 // What making a scenario the household answers with once the household
@@ -166,6 +167,8 @@ export async function adoptScenario(
   const moved = movedSince(against, household?.version ?? 0, adopted.version);
   if (moved !== null) {
     refresh();
+    updateTag(cacheTags.household);
+    updateTag(cacheTags.scenarios);
     return refused(moved);
   }
   let reweightPlan: null | PortfolioReweightPlan = null;
@@ -198,6 +201,8 @@ export async function adoptScenario(
     }
     throw error;
   }
+  refresh();
+  updateTag(cacheTags.household);
   const isPortfolioSynced = await syncForPlan(db, reweightPlan);
   const isDecided = await decideScenario(
     db,
@@ -215,8 +220,8 @@ export async function adoptScenario(
       return false;
     },
   );
+  updateTag(cacheTags.scenarios);
   await closeIfOpen(scenario);
-  refresh();
   return saved({ isDecided, isPortfolioSynced });
 }
 
@@ -271,6 +276,8 @@ export async function createScenario(name: string): Promise<Answer<string>> {
   }
   await openScenario(scenario);
   refresh();
+  updateTag(cacheTags.household);
+  updateTag(cacheTags.scenarios);
   return saved(scenario);
 }
 
@@ -284,6 +291,8 @@ export async function deleteScenario(name: string): Promise<Answer<undefined>> {
   await dropScenario(getDb(), scenario);
   await closeIfOpen(scenario);
   refresh();
+  updateTag(cacheTags.household);
+  updateTag(cacheTags.scenarios);
   return saved(undefined);
 }
 
@@ -345,6 +354,8 @@ export async function rejectScenario(
   const moved = movedSince(against, household?.version ?? 0, latest.version);
   if (moved !== null) {
     refresh();
+    updateTag(cacheTags.household);
+    updateTag(cacheTags.scenarios);
     return refused(moved);
   }
   try {
@@ -361,6 +372,8 @@ export async function rejectScenario(
   }
   await closeIfOpen(scenario);
   refresh();
+  updateTag(cacheTags.household);
+  updateTag(cacheTags.scenarios);
   return saved(undefined);
 }
 

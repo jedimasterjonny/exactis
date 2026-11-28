@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { refresh } from "next/cache";
+import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { describe, expect, it, vi } from "vitest";
 
@@ -27,6 +27,7 @@ import { Refusal, refused, saved, Stale } from "@/lib/answer";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
 
+import { cacheTags } from "./cache";
 import {
   amend,
   getBaseline,
@@ -41,10 +42,16 @@ import {
   isCloseDue,
   readClosesBefore,
   readHeld,
+  readShown,
 } from "./household";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ refresh: vi.fn() }));
+vi.mock("next/cache", () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  refresh: vi.fn(),
+  updateTag: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
@@ -214,11 +221,13 @@ describe("the household store", () => {
     );
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
 
     expect(
       await amend(({ kept }) => ({ kept, result: null }), null),
     ).toStrictEqual(saved(null));
     expect(await readLatest(db, "")).toMatchObject({ version: 2 });
+    expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
   });
 
   // A scenario open: a save naming the household was drawn before it was
@@ -259,6 +268,7 @@ describe("the household store", () => {
     );
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
   });
 
   it("keeps the household an edit makes as the next version, draws the page again and hands back what the edit says", async () => {
@@ -285,6 +295,7 @@ describe("the household store", () => {
       version: 2,
     });
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
   });
 
   // An edit reading the store before it makes the household, as a close
@@ -333,6 +344,7 @@ describe("the household store", () => {
     ).resolves.toStrictEqual(refused("A plan is somebody's"));
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   // A bug in an edit, or a store that cannot answer, is no rule broken:
@@ -347,6 +359,7 @@ describe("the household store", () => {
     ).rejects.toThrow("The edit broke");
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   // Two saves reading the one version: the store answers them in turn,
@@ -769,6 +782,7 @@ describe("the household store", () => {
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(await readLatest(db, "Dropped")).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   // A scenario decided against, open in this browser, as one opened to
@@ -792,6 +806,7 @@ describe("the household store", () => {
     );
     expect(await readLatest(db, "Four-day week")).toMatchObject({ version: 2 });
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
 
     await keepAfter(db, { scenario: "Four-day week", version: 2 }, blank);
 
@@ -1061,5 +1076,50 @@ describe("the household store", () => {
     await expect(getCompared("Four-day week")).rejects.toThrow("redirected");
     await expect(readHeld()).rejects.toThrow("redirected");
     expect(getDb).not.toHaveBeenCalled();
+  });
+
+  it("caches page reads with hours lifetime and the right tags, while leaving action and export reads uncached", async () => {
+    const july = {
+      ...reference,
+      asOf: { month: 6, year: 2026 },
+      points: reference.points.slice(0, -1),
+    };
+    await keepAfter(db, { scenario: "", version: 0 }, july);
+    await keepAfter(db, { scenario: "", version: 1 }, reference);
+    await keepAfter(db, { scenario: "Four-day week", version: 0 }, blank);
+
+    const householdReads: readonly (() => Promise<unknown>)[] = [
+      getHousehold,
+      getBaseline,
+      getScenario,
+      getOpened,
+      isCloseDue,
+      async (): Promise<unknown> => getCompared("Four-day week"),
+      getSinceClose,
+      getClosesBack,
+      async (): Promise<unknown> => getSourcesDaysAgo(10),
+    ];
+    for (const read of householdReads) {
+      vi.mocked(cacheLife).mockClear();
+      vi.mocked(cacheTag).mockClear();
+      await read();
+      expect(cacheLife).toHaveBeenCalledWith("hours");
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.household);
+      expect(cacheTag).not.toHaveBeenCalledWith(cacheTags.scenarios);
+    }
+
+    vi.mocked(cacheLife).mockClear();
+    vi.mocked(cacheTag).mockClear();
+    await getScenarios();
+    expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
+    expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.scenarios);
+
+    vi.mocked(cacheLife).mockClear();
+    vi.mocked(cacheTag).mockClear();
+    await readHeld();
+    await readShown();
+    await readClosesBefore(reference.asOf);
+    expect(cacheLife).not.toHaveBeenCalled();
+    expect(cacheTag).not.toHaveBeenCalled();
   });
 });

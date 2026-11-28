@@ -16,7 +16,12 @@ import { workbookOf } from "@/lib/workbook.fixture";
 import { pullCma } from "./cma";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ refresh: vi.fn() }));
+vi.mock("next/cache", () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  refresh: vi.fn(),
+  updateTag: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { refresh } from "next/cache";
+import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readIndex, revalued, worthIn } from "@/data/house-prices";
@@ -13,11 +13,17 @@ import { standUp } from "@/db/store.fixture";
 import { refused, saved } from "@/lib/answer";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
+import { cacheTags } from "@/store/cache";
 
 import { pullHousePrices } from "./house-prices";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ refresh: vi.fn() }));
+vi.mock("next/cache", () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  refresh: vi.fn(),
+  updateTag: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
 vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
@@ -105,7 +111,10 @@ describe("pullHousePrices", () => {
       version: 2,
     });
     expect(worthIn(kept.asOf, homeValues.bought, index)).toBe(368635);
+    expect(cacheLife).not.toHaveBeenCalled();
+    expect(cacheTag).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledExactlyOnceWith(cacheTags.household);
   });
 
   // A save landing while the index is on its way, here the price
@@ -137,6 +146,8 @@ describe("pullHousePrices", () => {
       household: stamped(corrected),
       version: 2,
     });
+    expect(cacheTag).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   // The children leave home in 2040, but the house was saved moving in

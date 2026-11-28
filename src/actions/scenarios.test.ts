@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { sql } from "drizzle-orm";
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 
@@ -44,6 +44,7 @@ import {
 import { found } from "@/lib/records";
 import { closeScenario, openedScenario, openScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
+import { cacheTags } from "@/store/cache";
 import { getCompared } from "@/store/household";
 
 import { takeConsoleOutput } from "../../vitest.setup";
@@ -59,7 +60,12 @@ import {
 } from "./scenarios";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ refresh: vi.fn() }));
+vi.mock("next/cache", () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  refresh: vi.fn(),
+  updateTag: vi.fn(),
+}));
 vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
 vi.mock(import("@/lib/portfolio-file"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -255,6 +261,9 @@ describe("createScenario", () => {
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(openScenario).toHaveBeenCalledExactlyOnceWith("Retire early");
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   it("copies the household before anything is saved, as it opens", async () => {
@@ -358,6 +367,7 @@ describe("createScenario", () => {
     });
     expect(openScenario).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   // A scenario decided against, open: a new one made from it is how it
@@ -441,6 +451,7 @@ describe("enterScenario", () => {
     );
     expect(openScenario).toHaveBeenCalledExactlyOnceWith("Retire early");
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   it("refuses a name no scenario is kept under, and opens nothing", async () => {
@@ -451,6 +462,7 @@ describe("enterScenario", () => {
     );
     expect(openScenario).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   it("opens nothing without a session", async () => {
@@ -467,6 +479,7 @@ describe("leaveScenario", () => {
 
     expect(closeScenario).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   it("closes nothing without a session", async () => {
@@ -500,6 +513,9 @@ describe("deleteScenario", () => {
     });
     expect(closeScenario).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   it("leaves another scenario open", async () => {
@@ -586,6 +602,9 @@ describe("adoptScenario", () => {
     });
     expect(closeScenario).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   // The household's allocation imported again on the 26th of September,
@@ -918,6 +937,9 @@ describe("adoptScenario", () => {
       version: 2,
     });
     expect(closeScenario).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([]);
   });
 
@@ -947,6 +969,9 @@ describe("adoptScenario", () => {
       version: 1,
     });
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(takeConsoleOutput()).toStrictEqual([
       expect.stringMatching(
         /^console\.error: A scenario was made the household, but its decision could not be kept Error: The store is down/u,
@@ -975,6 +1000,7 @@ describe("adoptScenario", () => {
     ).resolves.toStrictEqual(refused("No scenario is kept under that name"));
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   // Written past the rules, as a scenario kept before they tightened.
@@ -1120,6 +1146,10 @@ describe("adoptScenario", () => {
       ),
     );
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
+    vi.mocked(updateTag).mockClear();
 
     await keepAfter(
       db,
@@ -1134,6 +1164,9 @@ describe("adoptScenario", () => {
         "The scenario changed while this was being decided, so nothing was",
       ),
     );
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
     expect(await readLatest(db, "")).toMatchObject({ version: 2 });
     expect(await readLatest(db, "Retire early")).toStrictEqual({
       household: stamped({ ...reference, ages: { ends: 96 } }),
@@ -1851,6 +1884,9 @@ describe("rejectScenario", () => {
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
     expect(closeScenario).toHaveBeenCalledOnce();
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
   });
 
   // Written past the rules, as a scenario kept before they tightened,
@@ -1891,6 +1927,7 @@ describe("rejectScenario", () => {
       version: 2,
     });
     expect(refresh).not.toHaveBeenCalled();
+    expect(updateTag).not.toHaveBeenCalled();
   });
 
   it("refuses as stale, or a reason past its length, and writes nothing", async () => {
@@ -1905,6 +1942,10 @@ describe("rejectScenario", () => {
       ),
     );
     expect(refresh).toHaveBeenCalledOnce();
+    expect(updateTag).toHaveBeenCalledTimes(2);
+    expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
+    expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
+    vi.mocked(updateTag).mockClear();
     await expect(
       rejectScenario(
         "Four-day week",
@@ -1914,6 +1955,7 @@ describe("rejectScenario", () => {
     ).resolves.toStrictEqual(
       refused("A reason is one line of up to 200 characters"),
     );
+    expect(updateTag).not.toHaveBeenCalled();
     expect(await readLatest(db, "Four-day week")).toStrictEqual({
       household: stamped(blank),
       version: 2,

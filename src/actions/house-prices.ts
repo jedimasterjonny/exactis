@@ -12,7 +12,7 @@ import { formatMonth, isOnOrBefore, today } from "@/lib/months";
 import { replaced } from "@/lib/records";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
-import { amend, getHousehold } from "@/store/household";
+import { amend, readHeld } from "@/store/household";
 
 // The household's one house, with when it was bought.
 interface House {
@@ -53,7 +53,7 @@ export async function pullHousePrices(): Promise<Answer<Pulled>> {
   if ((await openedScenario()) !== null) {
     return refused("Leave the scenario to pull house prices");
   }
-  const asked = houseIn((await getHousehold()).accounts);
+  const asked = houseIn((await readHeld()).household.accounts);
   if ("short" in asked) {
     return refused(asked.short);
   }
