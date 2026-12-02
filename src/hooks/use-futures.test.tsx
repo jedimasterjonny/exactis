@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
 import type { Spread } from "@/data/plan";
-import type { Breaks, Future, Trial } from "@/engine/futures";
-import type { Slice, Tried } from "@/hooks/futures.worker";
+import type { Breaks, Future, Sensitivity, Trial } from "@/engine/futures";
+import type { Slice, Tried, TriedBatch } from "@/hooks/futures.worker";
 
 import { expenseLines } from "@/data/expenses.fixture";
 import { incomeLines } from "@/data/income.fixture";
@@ -21,6 +21,7 @@ import {
   lastingOn,
   lastsTried,
   readingOf,
+  sensitivityIn,
 } from "@/engine/futures";
 import { FuturesWorker } from "@/test/futures-worker";
 
@@ -33,6 +34,7 @@ import {
   useLastingOn,
   usePool,
   useSeed,
+  useSensitivity,
 } from "./use-futures";
 
 // An ISA drawn £1,000 a month over three years at 5%, straying 15% a
@@ -70,10 +72,15 @@ const spread = { inflation: 0.02, rate: 0.15 };
 // the screen is handed what has come back at most every.
 const took = 150;
 
+// One message posted to the worker.
+type Posted = Slice | Tried | TriedBatch;
+
 // A worker that keeps the place in the run of each slice it is handed,
 // and of each future it is handed to try, with all it was handed to try
 // it, and takes a while over each.
 class Watched extends FuturesWorker {
+  public readonly batches: TriedBatch[] = [];
+
   public readonly handed: number[] = [];
 
   public readonly posted: Tried[] = [];
@@ -82,8 +89,10 @@ class Watched extends FuturesWorker {
 
   protected override readonly took = took;
 
-  public override postMessage(posted: Slice | Tried): void {
-    if ("trial" in posted) {
+  public override postMessage(posted: Posted): void {
+    if ("futures" in posted) {
+      this.batches.push(posted);
+    } else if ("trial" in posted) {
       this.tried.push(posted.future);
       this.posted.push(posted);
     } else {
@@ -732,6 +741,44 @@ describe("useBreaks", () => {
       protected override readonly took = took;
     };
   }
+
+  it("waits with no workers started while futures are undefined", () => {
+    const started = watchWorkers();
+    const { result } = renderHook(() =>
+      useBreaks(usePool(accounts, schedule, run), {
+        futures: undefined,
+        plan: run.plan,
+      }),
+    );
+
+    expect(result.current).toBeUndefined();
+    expect(started).toHaveLength(0);
+  });
+
+  it("ignores a breaks search that resolves after the screen unmounts", async () => {
+    watchWorkers();
+    const emptyRun = { ...run, count: 0 };
+    const { result: drawnEmpty } = renderHook(() =>
+      useFutures(accounts, schedule, emptyRun),
+    );
+    const emptyFutures = drawnEmpty.current.futures;
+    const { unmount } = renderHook(() =>
+      useBreaks(usePool(accounts, schedule, emptyRun), {
+        futures: emptyFutures,
+        plan: emptyRun.plan,
+      }),
+    );
+    unmount();
+    await landed();
+
+    const { result } = renderHook(() =>
+      useBreaks(usePool(accounts, schedule, emptyRun), {
+        futures: emptyFutures,
+        plan: emptyRun.plan,
+      }),
+    );
+    expect(result.current).toBeUndefined();
+  });
 
   // Ten futures to the slice, the run is one slice on one worker, and
   // the search starts two more, each handed one future at a time; the
@@ -1601,8 +1648,8 @@ describe("useLastingOn", () => {
     watchWorkers();
     const log: Tried[] = [];
     class Logged extends Watched {
-      public override postMessage(posted: Slice | Tried): void {
-        if ("trial" in posted) {
+      public override postMessage(posted: Posted): void {
+        if (!("futures" in posted) && "trial" in posted) {
           log.push(posted);
         }
         super.postMessage(posted);
@@ -1661,5 +1708,423 @@ describe("useLastingOn", () => {
     );
     expect(result.current.tried.lasted).toBeDefined();
     expect(result.current.lasting).toStrictEqual(await countedOn(breaks));
+  });
+});
+
+describe("useSensitivity", () => {
+  beforeEach(() => {
+    forget();
+  });
+
+  const run = { count: 10, plan: retiringAt(plan, 36), spread };
+  const faster = { ...run, plan: { ...run.plan, rate: 0.08 } };
+
+  function drawAll(over = run): readonly Future[] {
+    const view = renderHook(() => useFutures(accounts, schedule, over));
+    act(() => {
+      vi.runAllTimers();
+    });
+    const { futures } = view.result.current;
+    view.unmount();
+    return futures;
+  }
+
+  async function prepared(
+    futures: readonly Future[],
+    over = run,
+  ): Promise<{
+    readonly breaks: Breaks;
+    readonly lasting: Awaited<ReturnType<typeof lastingOn>>;
+  }> {
+    const { result, unmount } = renderHook(() => {
+      const pool = usePool(accounts, schedule, over);
+      const breaks = useBreaks(pool, { futures, plan: over.plan });
+      const { lasting } = useLastingOn(pool, { breaks });
+      return { breaks, lasting };
+    });
+    await landed();
+    const { breaks, lasting } = result.current;
+    unmount();
+    if (breaks === undefined || lasting === undefined) {
+      throw new Error("Expected breaks and lasting to complete");
+    }
+    return { breaks, lasting };
+  }
+
+  async function expectedSensitivity(
+    futures: readonly Future[],
+    {
+      breaks,
+      lasting,
+    }: {
+      readonly breaks: Breaks;
+      readonly lasting: Awaited<ReturnType<typeof lastingOn>>;
+    },
+    over = run,
+  ): Promise<Sensitivity> {
+    return sensitivityIn(
+      futures,
+      { accounts, breaks, lasting, plan: over.plan, schedule },
+      {
+        lanes: 1,
+        triedBatch: async (trial, indices) =>
+          Promise.resolve(
+            indices.map((future) =>
+              lastsTried(accounts, schedule, { ...over, future, trial }),
+            ),
+          ),
+      },
+    );
+  }
+
+  it("waits with no workers started while breaks or lasting are missing", async () => {
+    const started = watchWorkers();
+    const futures = drawAll();
+    const afterDraw = started.length;
+    const { result: noBreaks } = renderHook(() =>
+      useSensitivity(usePool(accounts, schedule, run), {
+        accounts,
+        breaks: undefined,
+        plan: run.plan,
+        schedule,
+      }),
+    );
+
+    expect(noBreaks.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: undefined,
+    });
+    expect(started).toHaveLength(afterDraw);
+
+    // Search breaks alone (no lasting counted yet): useSensitivity waits
+    // with isCounting: false and starts no workers.
+    const { result: breaksView, unmount: unmountBreaks } = renderHook(() =>
+      useBreaks(usePool(accounts, schedule, run), { futures, plan: run.plan }),
+    );
+    await landed();
+    const breaks = breaksView.current;
+    unmountBreaks();
+    const afterBreaks = started.length;
+    const { result: noLasting } = renderHook(() =>
+      useSensitivity(usePool(accounts, schedule, run), {
+        accounts,
+        breaks,
+        plan: run.plan,
+        schedule,
+      }),
+    );
+
+    expect(noLasting.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: undefined,
+    });
+    expect(started).toHaveLength(afterBreaks);
+  });
+
+  it("computes batched sensitivity with rising progress, caches on Kept across hide/show, and keeps sibling runs distinct", async () => {
+    const started = watchWorkers();
+    const futures = drawAll();
+    const others = drawAll(faster);
+    const ready = await prepared(futures);
+    const otherReady = await prepared(others, faster);
+    const mode = { current: "visible" as "hidden" | "visible" };
+    const { rerender, result } = renderHook(
+      ({ over, pair }) =>
+        useSensitivity(usePool(accounts, schedule, over), {
+          accounts,
+          breaks: pair.breaks,
+          plan: over.plan,
+          schedule,
+        }),
+      {
+        initialProps: { over: run, pair: ready },
+        wrapper: ({ children }) => (
+          <Activity mode={mode.current}>{children}</Activity>
+        ),
+      },
+    );
+    expect(result.current.isCounting).toBe(true);
+    const dones = [result.current.done];
+
+    for (
+      let step = 0;
+      step < 200 && result.current.sensitivity === undefined;
+      step += 1
+    ) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(took);
+      });
+      dones.push(result.current.done);
+    }
+
+    const expected = await expectedSensitivity(futures, ready);
+    expect(dones[0]).toBe(0);
+    expect(dones.some((done) => done > 0 && done < 100)).toBe(true);
+    expect(result.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: expected,
+    });
+    expect(started.some(({ batches }) => batches.length > 0)).toBe(true);
+
+    // Hide and show again: instant cache hit, zero new workers started.
+    const beforeHide = started.length;
+    mode.current = "hidden";
+    rerender({ over: run, pair: ready });
+    mode.current = "visible";
+    rerender({ over: run, pair: ready });
+    await landed();
+    expect(result.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: expected,
+    });
+    expect(started).toHaveLength(beforeHide);
+
+    // Switch to a second kept run: computes independently and preserves
+    // the first run's cached entry when switching back.
+    rerender({ over: faster, pair: otherReady });
+    await landed();
+    expect(result.current.sensitivity).toStrictEqual(
+      await expectedSensitivity(others, otherReady, faster),
+    );
+    const beforeReturn = started.length;
+    rerender({ over: run, pair: ready });
+    expect(result.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: expected,
+    });
+    expect(started).toHaveLength(beforeReturn);
+  });
+
+  // Two screens read the same run, the second's worker taking 60s over
+  // the slice the first draws in 150ms. Even when the second screen's
+  // late handOver replaces Kept.futures mid-computation or after
+  // completion, useSensitivity (keyed by breaks) neither cancels,
+  // restarts, nor loses its cached result.
+  it("keeps computing and stays cached when another screen hands over a new futures reference", async () => {
+    const started = watchWorkers();
+    const watching = globalThis.Worker;
+    class SlowWorker extends FuturesWorker {
+      protected override readonly took = 60_000;
+    }
+    renderHook(() => useFutures(accounts, schedule, run));
+    vi.stubGlobal(
+      "Worker",
+      vi.fn(function start() {
+        return new SlowWorker();
+      }),
+    );
+    renderHook(() => useFutures(accounts, schedule, run));
+    vi.stubGlobal("Worker", watching);
+    act(() => {
+      vi.advanceTimersByTime(took);
+    });
+    const { result } = renderHook(() => {
+      const { futures } = useFutures(accounts, schedule, run);
+      const pool = usePool(accounts, schedule, run);
+      const breaks = useBreaks(pool, { futures, plan: run.plan });
+      const { lasting } = useLastingOn(pool, { breaks });
+      const sensitivity = useSensitivity(pool, {
+        accounts,
+        breaks,
+        plan: run.plan,
+        schedule,
+      });
+      return { breaks, futures, lasting, sensitivity };
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    const firstFutures = result.current.futures;
+    const computed = result.current.sensitivity.sensitivity;
+    const workersBeforeLateHandOver = started.length;
+    expect(computed).toBeDefined();
+
+    // Advance past 60s so the second screen's slow slice lands and replaces
+    // Kept.futures with a new array reference.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(result.current.futures).not.toBe(firstFutures);
+    expect(result.current.sensitivity.sensitivity).toBe(computed);
+    expect(started).toHaveLength(workersBeforeLateHandOver);
+  });
+
+  it("cancels in-flight batches cleanly when dropped mid-run and ignores late completions or evicted runs", async () => {
+    const started = watchWorkers();
+    const futures = drawAll();
+    const ready = await prepared(futures);
+    const before = started.length;
+    const { rerender, result } = renderHook<
+      ReturnType<typeof useSensitivity>,
+      { readonly breaks: Breaks | undefined }
+    >(
+      ({ breaks }) =>
+        useSensitivity(usePool(accounts, schedule, run), {
+          accounts,
+          breaks,
+          plan: run.plan,
+          schedule,
+        }),
+      { initialProps: { breaks: ready.breaks } },
+    );
+
+    // Advance just before the first batches land (so some batches are in-flight
+    // and others queued); dropping cancels queued batches and ignores the
+    // in-flight reply when it settles.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(took - 1);
+    });
+    expect(
+      started.slice(before).flatMap(({ batches }) => batches),
+    ).toHaveLength(2);
+
+    rerender({ breaks: undefined });
+    await landed();
+    expect(result.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: undefined,
+    });
+
+    // Also drop right before the final batch resolves so sensitivityIn's
+    // .then() runs with isCurrent === false and leaves cache unwritten.
+    rerender({ breaks: ready.breaks });
+    for (let step = 0; step < 200 && result.current.done < 80; step += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(took);
+      });
+    }
+    rerender({ breaks: undefined });
+    await landed();
+    expect(result.current).toStrictEqual({
+      done: 0,
+      isCounting: false,
+      sensitivity: undefined,
+    });
+
+    // Evicting Kept before the final batch lands skips writing sensitivity.
+    rerender({ breaks: ready.breaks });
+    for (let step = 0; step < 200 && result.current.done < 80; step += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(took);
+      });
+    }
+    forget();
+    await landed();
+    expect(result.current.sensitivity).toBeUndefined();
+  });
+
+  it("drops post-cancellation triedBatch requests without posting to workers and guards deferred hand on stop", async () => {
+    const started = watchWorkers();
+    const { result } = renderHook(() => usePool(accounts, schedule, run));
+    const q = result.current.queue();
+    q.drop();
+
+    let isSettled = false;
+    void q.triedBatch({ rate: 0.01 }, [0, 1]).then(() => {
+      isSettled = true;
+    });
+    await landed();
+
+    expect(started).toHaveLength(0);
+    expect(isSettled).toBe(false);
+
+    // Stopping the pool in a microtask after an ahead try settles in front
+    // of a non-ahead batch skips the deferred hand(worker).
+    const ahead = result.current.queue({ isAhead: true });
+    const bg = result.current.queue();
+    let isBatchSettled = false;
+    const firstAhead = ahead.tried({ age: 37 }, 0);
+    const secondAhead = ahead.tried({ age: 37 }, 1);
+    void bg.triedBatch({ rate: 0.01 }, [0, 1]).then(() => {
+      isBatchSettled = true;
+    });
+    void firstAhead.then(() => {
+      result.current.stop();
+    });
+    void secondAhead;
+    await landed();
+
+    expect(isBatchSettled).toBe(false);
+
+    // An ahead batch does not trigger the non-ahead batch deferral path.
+    const aheadBatch = result.current.queue({ isAhead: true });
+    const single1 = aheadBatch.tried({ age: 37 }, 0);
+    const single2 = aheadBatch.tried({ age: 37 }, 1);
+    const batch = aheadBatch.triedBatch({ rate: 0.01 }, [0]);
+    await landed();
+    expect(await single1).toBeTypeOf("boolean");
+    expect(await single2).toBeTypeOf("boolean");
+    expect(await batch).toHaveLength(1);
+  });
+
+  it("lets all open interactive retirement age tries preempt queued sensitivity batches on 2 cores and 1 core", async () => {
+    for (const cores of [2, 1]) {
+      forget();
+      vi.spyOn(navigator, "hardwareConcurrency", "get").mockReturnValue(cores);
+      watchWorkers();
+      const log: ("age" | "batch")[] = [];
+      class Logged extends Watched {
+        public override postMessage(posted: Posted): void {
+          if ("futures" in posted) {
+            log.push("batch");
+          } else if ("trial" in posted && "age" in posted.trial) {
+            log.push("age");
+          }
+          super.postMessage(posted);
+        }
+      }
+      vi.stubGlobal(
+        "Worker",
+        vi.fn(function start() {
+          return new Logged();
+        }),
+      );
+      const futures = drawAll();
+      const ready = await prepared(futures);
+      const openAges = (ready.breaks.ages ?? []).filter(
+        ({ fails, holds }) => fails < 37 && 37 < holds,
+      ).length;
+      const { result, unmount } = renderHook(() => {
+        const pool = usePool(accounts, schedule, run);
+        return {
+          sensitivity: useSensitivity(pool, {
+            accounts,
+            breaks: ready.breaks,
+            plan: run.plan,
+            schedule,
+          }),
+          tried: useLastingAt(pool, { breaks: ready.breaks, plan: run.plan }),
+        };
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(took - 1);
+      });
+      const at = log.length;
+
+      act(() => {
+        result.current.tried.onAge(37);
+      });
+      await landed();
+
+      expect(openAges).toBe(7);
+      expect(log.slice(at, at + openAges)).toStrictEqual(
+        Array.from({ length: openAges }, () => "age"),
+      );
+      expect(log.slice(at + openAges).every((kind) => kind === "batch")).toBe(
+        true,
+      );
+      expect(result.current.tried.lasted).toBeDefined();
+      expect(result.current.sensitivity.sensitivity).toStrictEqual(
+        await expectedSensitivity(futures, ready),
+      );
+      unmount();
+    }
   });
 });

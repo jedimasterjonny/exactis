@@ -1,14 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 
-import type { Slice, Tried } from "@/hooks/futures.worker";
+import type { Slice, Tried, TriedBatch } from "@/hooks/futures.worker";
 
 import { expenseLines } from "@/data/expenses.fixture";
 import { working } from "@/data/owners.fixture";
 import { futuresOf } from "@/engine/futures";
 
 // What the worker adds to hear what it is handed.
-type Listener = (event: { readonly data: Slice | Tried }) => void;
+type Listener = (event: { readonly data: Slice | Tried | TriedBatch }) => void;
 
 // An ISA drawn £1,000 a month over three years at 5%, straying 15% a
 // year.
@@ -74,6 +74,16 @@ describe("futures.worker", () => {
           },
         });
       }
+      listener({
+        data: {
+          ...run,
+          accounts,
+          futures: [3, 4],
+          schedule,
+          seed: 7,
+          trial: { cut: 50 },
+        },
+      });
     }
 
     expect(posted.mock.calls).toStrictEqual([
@@ -85,6 +95,7 @@ describe("futures.worker", () => {
       ],
       [true],
       [false],
+      [[true, true]],
     ]);
   });
 });
