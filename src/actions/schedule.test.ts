@@ -219,6 +219,21 @@ describe("the schedule actions", () => {
       );
     });
 
+    it("saves, updates, trims, and clears an optional group on an income line, and refuses a blank one", async () => {
+      const grouped = { ...values, group: " Career " } as const;
+
+      expect(await saveIncomeLine(null, grouped, null)).toStrictEqual(
+        saved({ ...lineOf(grouped, 20), group: "Career" }),
+      );
+      const opened = await incomeOn(20);
+      expect(await saveIncomeLine(20, values, opened)).toStrictEqual(
+        saved(lineOf(values, 20)),
+      );
+      await expect(
+        saveIncomeLine(null, { ...values, group: "  " }, null),
+      ).rejects.toThrow(z.ZodError);
+    });
+
     // The ISA, the current account, and an id no account has.
     it("refuses a pension that is no account or an account of another kind, and writes nothing", async () => {
       for (const feeds of [2, 3, 99]) {
@@ -598,6 +613,36 @@ describe("the schedule actions", () => {
       expect(
         await saveExpenseLine(13, expense, await expenseOn(13)),
       ).toStrictEqual(saved({ ...expense, id: 13, name: "Nursery", pays: 5 }));
+    });
+
+    it("saves, trims, and clears an optional group on an expense line, detects stale group edits, and refuses a blank group", async () => {
+      const grouped = { ...expense, group: " Schooling " } as const;
+      const expected = {
+        ...expense,
+        group: "Schooling",
+        id: 20,
+        name: "Nursery",
+      };
+
+      expect(await saveExpenseLine(null, grouped, null)).toStrictEqual(
+        saved(expected),
+      );
+      const opened = await expenseOn(20);
+      await saveExpenseLine(20, { ...opened, group: "Education" }, opened);
+      await expect(
+        saveExpenseLine(20, { ...opened, amount: 1500 }, opened),
+      ).resolves.toStrictEqual(
+        refused(
+          "The expense line changed since this was opened, so nothing was saved; close it and open it again",
+        ),
+      );
+      const latest = await expenseOn(20);
+      expect(await saveExpenseLine(20, expense, latest)).toStrictEqual(
+        saved({ ...expense, id: 20, name: "Nursery" }),
+      );
+      await expect(
+        saveExpenseLine(null, { ...expense, group: "  " }, null),
+      ).rejects.toThrow(z.ZodError);
     });
 
     // Retirement living is opened on one device, and raised on another;
