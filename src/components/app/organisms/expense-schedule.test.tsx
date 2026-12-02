@@ -18,7 +18,7 @@ import { house, houseLoan } from "@/data/houses.fixture";
 import { plan, retiring } from "@/data/income.fixture";
 import { milestones } from "@/data/milestones.fixture";
 import { saved as accepted } from "@/lib/answer";
-import { commit, openEntry, openRow } from "@/test/dom";
+import { commit, openEntry, openRow, pressRow } from "@/test/dom";
 
 import { ExpenseSchedule } from "./expense-schedule";
 
@@ -467,5 +467,255 @@ describe("ExpenseSchedule", () => {
     expect(
       screen.getByRole("dialog", { name: "Expense line added" }),
     ).toHaveAccessibleDescription("Household · 2026–2055");
+  });
+
+  it("trims and clears Group on save, suggests only non-loan groups, and opens valid defaults from '+ Add line'", async () => {
+    const phaseOne: ExpenseLine = {
+      ...retirement,
+      amount: 6000,
+      cadence: "year",
+      firstYear: 2026,
+      group: "Alex schooling",
+      growth: "inflation-plus-2",
+      id: 31,
+      lastYear: 2029,
+      name: "Alex school",
+    };
+    const phaseTwo: ExpenseLine = {
+      ...phaseOne,
+      amount: 14000,
+      firstYear: 2030,
+      id: 32,
+      lastYear: 2033,
+      name: "Alex sixth form",
+    };
+    const loanWithGroup: ExpenseLine = {
+      ...mortgagePayment,
+      group: "Hidden loan group",
+      pays: 5,
+    };
+    const openGroupA: ExpenseLine = {
+      ...retirement,
+      firstYear: 2026,
+      group: "Open group",
+      id: 33,
+      lastYear: null,
+      name: "Open A",
+    };
+    const openGroupB: ExpenseLine = {
+      ...retirement,
+      firstYear: 2040,
+      group: "Open group",
+      id: 34,
+      lastYear: 2035,
+      name: "Open B",
+    };
+
+    renderSchedule([phaseOne, phaseTwo, loanWithGroup, openGroupA, openGroupB]);
+
+    // Expand Alex schooling and click "+ Add line".
+    pressRow("Alex schooling");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Alex schooling" }),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Untitled line" });
+    const groupInput = within(dialog).getByRole("combobox", { name: "Group" });
+    expect(groupInput).toHaveValue("Alex schooling");
+    // Next year after 2033 is 2034, ending 2044 (10 years, clamped to plan end).
+    expect(
+      within(dialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2034");
+    expect(
+      within(dialog).getByRole("textbox", { name: "Last year" }),
+    ).toHaveValue("2044");
+    expect(
+      within(dialog).getByRole("combobox", { name: "Cadence" }),
+    ).toHaveValue("year");
+    expect(
+      within(dialog).getByRole("combobox", { name: "Growth" }),
+    ).toHaveValue("inflation-plus-2");
+
+    // Datalist suggestions exclude loan lines.
+    const listId = groupInput.getAttribute("list") ?? "";
+    // eslint-disable-next-line testing-library/no-node-access -- datalist options have no role query in jsdom
+    const datalist = document.getElementById(listId);
+    // eslint-disable-next-line testing-library/no-node-access -- reading option values from datalist
+    const options = datalist?.querySelectorAll("option") ?? [];
+    expect(Array.from(options, (option) => option.value)).toStrictEqual([
+      "Alex schooling",
+      "Open group",
+    ]);
+
+    // Saving trims the group.
+    saved({
+      ...phaseTwo,
+      firstYear: 2034,
+      group: "Alex schooling",
+      id: 35,
+      lastYear: 2044,
+      name: "Alex university",
+    });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
+      target: { value: "Alex university" },
+    });
+    fireEvent.change(groupInput, { target: { value: " Alex schooling " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(saveExpenseLine).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        firstYear: 2034,
+        group: "Alex schooling",
+        lastYear: 2044,
+        name: "Alex university",
+      }),
+      null,
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Alex university" }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Clearing the group omits the group property on save.
+    const edited = openRow("Alex school");
+    saved({
+      ...retirement,
+      amount: 6000,
+      cadence: "year",
+      firstYear: 2026,
+      growth: "inflation-plus-2",
+      id: 31,
+      lastYear: 2029,
+      name: "Alex school",
+    });
+    fireEvent.change(within(edited).getByRole("combobox", { name: "Group" }), {
+      target: { value: "   " },
+    });
+    fireEvent.click(within(edited).getByRole("button", { name: "Save" }));
+
+    const clearedDraft = vi.mocked(saveExpenseLine).mock.calls[1]?.[1];
+    expect(clearedDraft).toBeDefined();
+    expect("group" in (clearedDraft ?? {})).toBe(false);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Alex school" }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Open-ended group falls back to blank(plan)'s years (2026–2036).
+    pressRow("Open group");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Open group" }),
+    );
+    const openDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(openDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2026");
+    expect(
+      within(openDialog).getByRole("textbox", { name: "Last year" }),
+    ).toHaveValue("2036");
+  });
+
+  it("falls back to blank years when all lines in an expense group run 0 years", () => {
+    const zeroA: ExpenseLine = {
+      ...retirement,
+      firstYear: 2040,
+      group: "Zero group",
+      id: 41,
+      lastYear: 2035,
+      name: "Zero A",
+    };
+    const zeroB: ExpenseLine = {
+      ...retirement,
+      firstYear: 2045,
+      group: "Zero group",
+      id: 42,
+      lastYear: 2040,
+      name: "Zero B",
+    };
+    renderSchedule([zeroA, zeroB]);
+
+    pressRow("Zero group");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Zero group" }),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(dialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2026");
+    expect(
+      within(dialog).getByRole("textbox", { name: "Last year" }),
+    ).toHaveValue("2036");
+  });
+
+  // The fixture plan ends in 2083: a group ending in 2078 opens at
+  // 2079 and clamps lastYear to 2083 (not 2089), and a group already
+  // running through 2083 falls back to blank(plan)'s years (2026–2036).
+  it("clamps '+ Add line' lastYear to the plan's end and falls back when latest ends at plan end", () => {
+    const nearEndA: ExpenseLine = {
+      ...retirement,
+      firstYear: 2070,
+      group: "Late care",
+      id: 43,
+      lastYear: 2074,
+      name: "Care 1",
+    };
+    const nearEndB: ExpenseLine = {
+      ...retirement,
+      firstYear: 2075,
+      group: "Late care",
+      id: 44,
+      lastYear: 2078,
+      name: "Care 2",
+    };
+    const atEndA: ExpenseLine = {
+      ...retirement,
+      firstYear: 2075,
+      group: "Final years",
+      id: 45,
+      lastYear: 2080,
+      name: "Final 1",
+    };
+    const atEndB: ExpenseLine = {
+      ...retirement,
+      firstYear: 2081,
+      group: "Final years",
+      id: 46,
+      lastYear: 2083,
+      name: "Final 2",
+    };
+    renderSchedule([nearEndA, nearEndB, atEndA, atEndB]);
+
+    pressRow("Late care");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Late care" }),
+    );
+    const clampedDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(clampedDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2079");
+    expect(
+      within(clampedDialog).getByRole("textbox", { name: "Last year" }),
+    ).toHaveValue("2083");
+    fireEvent.click(
+      within(clampedDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    pressRow("Final years");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Final years" }),
+    );
+    const fallbackDialog = screen.getByRole("dialog", {
+      name: "Untitled line",
+    });
+    expect(
+      within(fallbackDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2026");
+    expect(
+      within(fallbackDialog).getByRole("textbox", { name: "Last year" }),
+    ).toHaveValue("2036");
   });
 });

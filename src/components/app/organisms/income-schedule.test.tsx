@@ -19,12 +19,12 @@ import {
   retiring,
   statePension,
 } from "@/data/income.fixture";
-import { retiringAt } from "@/data/milestones";
+import { atAge, retiringAt } from "@/data/milestones";
 import { milestones } from "@/data/milestones.fixture";
 import { owners, sam } from "@/data/owners.fixture";
 import { lineGrowths } from "@/data/schedule";
 import { saved as accepted, refused } from "@/lib/answer";
-import { bySlot, commit, openEntry, openRow } from "@/test/dom";
+import { bySlot, commit, openEntry, openRow, pressRow } from "@/test/dom";
 
 import { IncomeSchedule } from "./income-schedule";
 
@@ -1251,6 +1251,287 @@ describe("IncomeSchedule", () => {
     await waitFor(() => {
       expect(
         screen.queryByRole("dialog", { name: "Salary" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("trims Group on save, excludes State Pension from suggestions, and opens valid defaults from '+ Add line' across earned, partner, post-retirement, and non-earned groups", async () => {
+    const multiPlan = {
+      ...retiring,
+      owners: [...retiring.owners, { ...sam, retirement: atAge(57) }],
+    };
+    // Primary owner retires at 61 (2053); Sam (born 1995) retires at 57 (2052).
+    const primaryA: IncomeLine = {
+      ...salary,
+      firstYear: 2026,
+      group: "My career",
+      id: 51,
+      lastYear: 2030,
+      name: "Role 1",
+    };
+    const primaryB: IncomeLine = {
+      ...salary,
+      firstYear: 2031,
+      group: "My career",
+      id: 52,
+      lastYear: 2035,
+      name: "Role 2",
+    };
+    const partnerA: IncomeLine = {
+      ...salary,
+      bonus: 0,
+      feeds: null,
+      firstYear: 2026,
+      group: "Sam career",
+      id: 53,
+      kind: "self-employment",
+      lastYear: 2030,
+      name: "Sam practice 1",
+      owner: sam.id,
+      rsu: 0,
+      sacrifice: 0,
+    };
+    const partnerB: IncomeLine = {
+      ...partnerA,
+      firstYear: 2031,
+      id: 54,
+      lastYear: 2035,
+      name: "Sam practice 2",
+    };
+    const pensionA: IncomeLine = {
+      ...annuity,
+      firstYear: 2060,
+      group: "Pensions",
+      id: 55,
+      lastYear: 2065,
+      name: "Annuity 1",
+    };
+    const pensionB: IncomeLine = {
+      ...annuity,
+      firstYear: 2066,
+      group: "Pensions",
+      id: 56,
+      lastYear: 2070,
+      name: "Annuity 2",
+    };
+    const postRetireA: IncomeLine = {
+      ...salary,
+      bonus: 0,
+      feeds: null,
+      firstYear: 2040,
+      group: "Late career",
+      id: 57,
+      lastYear: 2045,
+      name: "Late 1",
+      rsu: 0,
+      sacrifice: 0,
+    };
+    const postRetireB: IncomeLine = {
+      ...postRetireA,
+      firstYear: 2046,
+      id: 58,
+      lastYear: 2052,
+      name: "Late 2",
+    };
+    const zeroA: IncomeLine = {
+      ...annuity,
+      firstYear: 2075,
+      group: "Zero income",
+      id: 59,
+      lastYear: 2070,
+      name: "Zero 1",
+    };
+    const zeroB: IncomeLine = {
+      ...annuity,
+      firstYear: 2076,
+      group: "Zero income",
+      id: 60,
+      lastYear: 2071,
+      name: "Zero 2",
+    };
+
+    render(
+      <IncomeSchedule
+        accounts={accounts}
+        lines={[
+          primaryA,
+          primaryB,
+          partnerA,
+          partnerB,
+          pensionA,
+          pensionB,
+          postRetireA,
+          postRetireB,
+          zeroA,
+          zeroB,
+          { ...statePension, group: "Hidden state group" },
+        ]}
+        milestones={milestones}
+        owners={[...owners, sam]}
+        plan={multiPlan}
+      />,
+      { wrapper: Toaster },
+    );
+
+    // 1. Primary owner earned group -> firstYear 2036, endsAt "retirement", resets bonus/rsu/sacrifice.
+    pressRow("My career");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to My career" }),
+    );
+    const primaryDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    const groupInput = within(primaryDialog).getByRole("combobox", {
+      name: "Group",
+    });
+    expect(groupInput).toHaveValue("My career");
+    expect(
+      within(primaryDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2036");
+    expect(
+      within(primaryDialog).getByRole("combobox", { name: "Ends" }),
+    ).toHaveValue("retirement");
+    expect(
+      within(primaryDialog).getByRole("textbox", { name: "Bonus" }),
+    ).toHaveValue("£0");
+
+    // Datalist suggestions exclude State Pension.
+    const listId = groupInput.getAttribute("list") ?? "";
+    // eslint-disable-next-line testing-library/no-node-access -- datalist options have no role query in jsdom
+    const datalist = document.getElementById(listId);
+    // eslint-disable-next-line testing-library/no-node-access -- reading option values from datalist
+    const options = datalist?.querySelectorAll("option") ?? [];
+    expect(Array.from(options, (option) => option.value)).toStrictEqual([
+      "My career",
+      "Sam career",
+      "Pensions",
+      "Late career",
+      "Zero income",
+    ]);
+
+    saved({
+      ...primaryB,
+      amount: 0,
+      bonus: 0,
+      endsAt: "retirement",
+      feeds: null,
+      firstYear: 2036,
+      group: "My career",
+      id: 61,
+      lastYear: 2052,
+      name: "Role 3",
+      rsu: 0,
+      sacrifice: 0,
+    });
+    fireEvent.change(
+      within(primaryDialog).getByRole("textbox", { name: "Name" }),
+      { target: { value: "Role 3" } },
+    );
+    fireEvent.click(
+      within(primaryDialog).getByRole("button", { name: "Save" }),
+    );
+    expect(saveIncomeLine).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        bonus: 0,
+        endsAt: "retirement",
+        feeds: null,
+        firstYear: 2036,
+        group: "My career",
+        lastYear: 2052,
+        name: "Role 3",
+        rsu: 0,
+        sacrifice: 0,
+      }),
+      null,
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Role 3" }),
+      ).not.toBeInTheDocument();
+    });
+
+    // 2. Partner earned group (Sam retires 2052 !== household 2053) -> endsAt null, lastYear 2051.
+    pressRow("Sam career");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Sam career" }),
+    );
+    const partnerDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(partnerDialog).getByRole("combobox", { name: "Category" }),
+    ).toHaveValue("self-employment");
+    expect(
+      within(partnerDialog).getByRole("combobox", { name: "Owner" }),
+    ).toHaveValue(String(sam.id));
+    expect(
+      within(partnerDialog).getByRole("combobox", { name: "Ends" }),
+    ).toHaveValue("fixed");
+    expect(
+      within(partnerDialog).getByRole("textbox", { name: "Last year" }),
+    ).toHaveValue("2051");
+    fireEvent.click(
+      within(partnerDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    // 3. Non-earned group (pension) -> open-ended (endsAt null, lastYear null).
+    pressRow("Pensions");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Pensions" }),
+    );
+    const pensionDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(pensionDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2071");
+    expect(
+      within(pensionDialog).getByRole("combobox", { name: "Ends" }),
+    ).toHaveValue("open");
+    fireEvent.click(
+      within(pensionDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    // 4. Earned group whose nextYear >= retirement (2053) -> open-ended rather than inverted.
+    pressRow("Late career");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Late career" }),
+    );
+    const lateDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(lateDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2053");
+    expect(
+      within(lateDialog).getByRole("combobox", { name: "Ends" }),
+    ).toHaveValue("open");
+    fireEvent.click(within(lateDialog).getByRole("button", { name: "Cancel" }));
+
+    // 5. All-0-year group falls back to base firstYear (2026).
+    pressRow("Zero income");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add line to Zero income" }),
+    );
+    const zeroDialog = screen.getByRole("dialog", { name: "Untitled line" });
+    expect(
+      within(zeroDialog).getByRole("textbox", { name: "First year" }),
+    ).toHaveValue("2026");
+    fireEvent.click(within(zeroDialog).getByRole("button", { name: "Cancel" }));
+
+    // 6. Clearing Group on edit omits group from the saved draft.
+    const editRole = openRow("Role 1");
+    saved({
+      ...salary,
+      firstYear: 2026,
+      id: 51,
+      lastYear: 2030,
+      name: "Role 1",
+    });
+    fireEvent.change(
+      within(editRole).getByRole("combobox", { name: "Group" }),
+      { target: { value: "   " } },
+    );
+    fireEvent.click(within(editRole).getByRole("button", { name: "Save" }));
+    const clearedDraft = vi.mocked(saveIncomeLine).mock.calls[1]?.[1];
+    expect(clearedDraft).toBeDefined();
+    expect("group" in (clearedDraft ?? {})).toBe(false);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Role 1" }),
       ).not.toBeInTheDocument();
     });
   });
