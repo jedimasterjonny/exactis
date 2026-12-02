@@ -142,4 +142,77 @@ describe("FoldedLines", () => {
       screen.getByRole("img", { name: "Set on the dashboard" }),
     ).toBeInTheDocument();
   });
+
+  it("renders a rotating disclosure button and chevron when given disclosure state", () => {
+    const onToggle = vi.fn<() => void>();
+    const { rerender } = render(
+      <ul>
+        <li className="relative">
+          <FoldedLines
+            disclosure={{ controls: "schooling-panel", isExpanded: false }}
+            figure="£18,000 / yr"
+            name="Alex schooling"
+            onOpen={onToggle}
+          >
+            <span>4 lines · At peak</span>
+          </FoldedLines>
+        </li>
+      </ul>,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Alex schooling" });
+    expect(toggle).toHaveAttribute("aria-controls", "schooling-panel");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // eslint-disable-next-line testing-library/no-node-access -- the chevron is hidden from the accessibility tree, so has no role to query by
+    const collapsedChevron = toggle.parentElement?.querySelector("svg");
+    expect(collapsedChevron).toHaveClass(
+      "transition-transform",
+      "motion-reduce:transition-none",
+    );
+    expect(collapsedChevron).not.toHaveClass("rotate-180");
+
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledOnce();
+
+    rerender(
+      <ul>
+        <li className="relative">
+          <FoldedLines
+            disclosure={{ controls: "schooling-panel", isExpanded: true }}
+            figure="£18,000 / yr"
+            name="Alex schooling"
+            onOpen={onToggle}
+          >
+            <span>4 lines · At peak</span>
+          </FoldedLines>
+        </li>
+      </ul>,
+    );
+
+    const expanded = screen.getByRole("button", { name: "Alex schooling" });
+    expect(expanded).toHaveAttribute("aria-expanded", "true");
+    // eslint-disable-next-line testing-library/no-node-access -- the chevron is hidden from the accessibility tree, so has no role to query by
+    expect(expanded.parentElement?.querySelector("svg")).toHaveClass(
+      "rotate-180",
+    );
+  });
+
+  it("sets normal font weight on name and figure when subordinate", () => {
+    renderInItem(
+      <FoldedLines
+        figure="£6,000 / yr"
+        isSubordinate
+        name="Alex school (term 1)"
+        onOpen={vi.fn<() => void>()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Alex school (term 1)" }),
+    ).toHaveClass("font-normal");
+    expect(screen.getByText("£6,000 / yr")).toHaveClass(
+      "figure",
+      "font-normal",
+    );
+  });
 });
