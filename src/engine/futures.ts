@@ -1,4 +1,6 @@
 import type { Account } from "@/data/accounts";
+import type { ExpenseLine } from "@/data/expenses";
+import type { IncomeLine } from "@/data/income";
 import type {
   Marker,
   Measured,
@@ -6,19 +8,24 @@ import type {
   MilestoneValues,
 } from "@/data/milestones";
 import type { Markets, Path, Plan, Spread } from "@/data/plan";
+import type { LineValues } from "@/data/schedule";
 import type { Schedule } from "@/engine/cash-flow";
 import type { MonthsOn, ProjectionPoint, Run } from "@/engine/projection";
 
+import { isEarned, totalOf } from "@/data/income";
 import {
   ageOf,
   isReached,
   markersOf,
+  retirementYearOf,
+  retiresBy,
   retiresOn,
   retiringAt,
 } from "@/data/milestones";
-import { ageIn, endAge, endYear } from "@/data/plan";
+import { ageIn, earnerOf, endAge, endYear, oldestAge } from "@/data/plan";
 import {
   carriedBy,
+  isOnPlanRate,
   isShort,
   measuredOf,
   monthsOn,
@@ -27,6 +34,8 @@ import {
   retimed,
   retirementIn,
 } from "@/engine/projection";
+import { chancePoints } from "@/lib/money";
+import { isOnOrBefore } from "@/lib/months";
 import { normalsFrom } from "@/lib/random";
 
 // What a run of futures reads at, as bandsOf reads it: the middle one
@@ -48,6 +57,27 @@ export interface Breaks {
   readonly ages?: readonly Bracket[];
   readonly cut: null | number;
   readonly cuts: readonly Bracket[];
+}
+
+// One factor tested by sensitivityIn, as factorsOf lists those that
+// apply to a plan: its identifier, whether it is ranked in the tornado
+// or shown beneath it as a stress test, whether it is an assumption or
+// a choice, its display name, the swing tested, and the one or two
+// trials at its ends.
+export interface FactorSpec {
+  readonly ends: readonly { readonly label: string; readonly trial: Trial }[];
+  readonly group: "ranked" | "stress";
+  readonly id:
+    | "earnings"
+    | "inflation"
+    | "longevity"
+    | "retirement"
+    | "return"
+    | "spending"
+    | "state-pension";
+  readonly kind: "assumption" | "choice";
+  readonly name: string;
+  readonly swing: string;
 }
 
 // One future the plan was run over, as the chance of success reads it:
@@ -116,10 +146,36 @@ export interface Reading {
   readonly unretired: number;
 }
 
-// A future tried again in the search for where the run breaks: its
-// spending cut by the points given, or its owner retiring at the age
-// given.
-export type Trial = { readonly age: number } | { readonly cut: number };
+// What a run of futures comes to when each factor is nudged on its own,
+// as sensitivityIn computes it over the run's futures: the baseline
+// chance, the size of the run, and each applicable factor with the
+// count and chance at its ends — ranked factors first from widest bar
+// span to narrowest, followed by stress tests in their own order.
+export interface Sensitivity {
+  readonly baseline: number;
+  readonly factors: readonly (Omit<FactorSpec, "ends"> & {
+    readonly ends: readonly {
+      readonly chance: number;
+      readonly label: string;
+      readonly lasted: number;
+    }[];
+  })[];
+  readonly run: number;
+}
+
+// A future tried again, in the search for where the run breaks or in
+// factor sensitivity: its owner retiring at an age, its spending cut by
+// points, its earned income shifted by points, its inflation shifted
+// while holding real portfolio returns unchanged, its portfolio return
+// shifted, its State Pension removed, or its horizon shifted in years.
+export type Trial =
+  | { readonly age: number }
+  | { readonly cut: number }
+  | { readonly earnings: number }
+  | { readonly inflation: number }
+  | { readonly rate: number }
+  | { readonly statePension: "none" }
+  | { readonly years: number };
 
 // Where the tries of a search left one of a run's futures, the age or
 // the cut it was searched over: the most it fell short at and the least
@@ -129,6 +185,21 @@ interface Bracket {
   readonly fails: number;
   readonly future: number;
   readonly holds: number;
+}
+
+// The fields of a plan that marketsOf and pathOf draw a future's
+// returns and inflation from.
+type MarketPlan = Pick<
+  Plan,
+  "accountRates" | "byYear" | "inflation" | "rate" | "years"
+>;
+
+// One end of a factor prepared for sensitivityIn: how many futures are
+// already settled as lasting, and the indices of futures still to try.
+interface PlannedEnd {
+  readonly open: readonly number[];
+  readonly settled: number;
+  readonly trial: Trial;
 }
 
 // How many futures a run draws: enough to pin the chance to within two
@@ -283,6 +354,98 @@ export async function breaksIn(
 // of the plan at its own rates.
 export function endWorthOf({ measured }: Pick<Future, "measured">): number {
   return measured.at(-1)?.worth ?? 0;
+}
+
+// The factors that apply to the plan, in the fixed order sensitivityIn
+// breaks ties by and the card skeletons paint before counts land: up to
+// six ranked nudges (portfolio return, inflation, spending, retirement
+// age, earnings, plan end age) followed by the State Pension stress
+// test where a State Pension runs during the plan.
+export function factorsOf(
+  accounts: readonly Account[],
+  schedule: Schedule,
+  plan: Plan,
+): readonly FactorSpec[] {
+  const retirement = retirementFactor(plan);
+  const longevity = longevityFactor(plan);
+  return [
+    ...(plan.years > 0 && accounts.some(isOnPlanRate)
+      ? [
+          {
+            ends: [
+              { label: "−1pp", trial: { rate: -0.01 } },
+              { label: "+1pp", trial: { rate: 0.01 } },
+            ],
+            group: "ranked" as const,
+            id: "return" as const,
+            kind: "assumption" as const,
+            name: "Portfolio return",
+            swing: "−1pp / +1pp a year",
+          },
+        ]
+      : []),
+    {
+      ends: [
+        { label: "+1pp", trial: { inflation: 0.01 } },
+        { label: "−1pp", trial: { inflation: -0.01 } },
+      ],
+      group: "ranked",
+      id: "inflation",
+      kind: "assumption",
+      name: "Inflation",
+      swing: "+1pp / −1pp a year",
+    },
+    ...(schedule.expenses.some((line) => isActiveExpense(line, plan))
+      ? [
+          {
+            ends: [
+              { label: "+10%", trial: { cut: -10 } },
+              { label: "−10%", trial: { cut: 10 } },
+            ],
+            group: "ranked" as const,
+            id: "spending" as const,
+            kind: "choice" as const,
+            name: "Spending",
+            swing: "+10% / −10%",
+          },
+        ]
+      : []),
+    ...(retirement === undefined ? [] : [retirement]),
+    ...(schedule.income.some((line) => isActiveEarned(line, plan))
+      ? [
+          {
+            ends: [
+              { label: "−10%", trial: { earnings: -10 } },
+              { label: "+10%", trial: { earnings: 10 } },
+            ],
+            group: "ranked" as const,
+            id: "earnings" as const,
+            kind: "choice" as const,
+            name: "Earnings",
+            swing: "−10% / +10%",
+          },
+        ]
+      : []),
+    ...(longevity === undefined ? [] : [longevity]),
+    ...(plan.years > 0 &&
+    schedule.income.some(
+      ({ firstYear, kind }) =>
+        kind === "state-pension" && firstYear < endYear(plan),
+    )
+      ? [
+          {
+            ends: [
+              { label: "Without", trial: { statePension: "none" as const } },
+            ],
+            group: "stress" as const,
+            id: "state-pension" as const,
+            kind: "assumption" as const,
+            name: "State Pension",
+            swing: "Removed",
+          },
+        ]
+      : []),
+  ];
 }
 
 // A projection read as a future, over what it was run over: the year
@@ -516,11 +679,10 @@ export async function lastingOn(
 
 // Whether the future at the place given in a run of the plan's futures
 // lasts tried as given: its own path, drawn as futuresOf draws it,
-// projected again with the spending cut by every expense line paying no
-// debt scaled by what the cut leaves of it, or as the run carried by
-// retimed over the plan retiring its owner at the age, so each owner's
-// State Pension is made again for it, and read for whether it lasts and
-// nothing more.
+// projected again under the perturbation given (spending cut, owner
+// retirement age, earned income change, real-return-neutral inflation
+// shift, portfolio return shift, State Pension removal, or horizon
+// shift), and read for whether it lasts and nothing more.
 export function lastsTried(
   accounts: readonly Account[],
   schedule: Schedule,
@@ -538,12 +700,59 @@ export function lastsTried(
     readonly trial: Trial;
   },
 ): boolean {
+  if ("rate" in trial) {
+    const markets = marketsOf({
+      future,
+      plan: mapRates(plan, (rate) => Math.max(-1, rate + trial.rate)),
+      seed,
+      spread,
+    });
+    return lastsOver({ accounts, plan: { ...plan, path: markets }, schedule });
+  }
+  if ("inflation" in trial) {
+    const nextInflation = Math.max(
+      Math.min(plan.inflation, -0.99),
+      plan.inflation + trial.inflation,
+    );
+    const base = 1 + plan.inflation;
+    const scale = base > 0 ? (1 + nextInflation) / base : 1;
+    const markets = marketsOf({
+      future,
+      plan: {
+        ...mapRates(plan, (rate) => Math.max(-1, (1 + rate) * scale - 1)),
+        inflation: nextInflation,
+      },
+      seed,
+      spread,
+    });
+    return lastsOver({
+      accounts,
+      plan: { ...plan, inflation: nextInflation, path: markets },
+      schedule,
+    });
+  }
+  if ("years" in trial) {
+    const nextYears = Math.max(0, plan.years + trial.years);
+    return lastsOver(
+      drawnOver(accounts, schedule, {
+        future,
+        plan: extendedPlan(plan, nextYears),
+        seed,
+        spread: extendedSpread(spread, plan.years, nextYears),
+      }),
+    );
+  }
   const run = drawnOver(accounts, schedule, { future, plan, seed, spread });
-  return lastsOver(
-    "cut" in trial
-      ? cutBy(run, trial.cut)
-      : retimed(run, retiringAt(run.plan, trial.age)),
-  );
+  if ("cut" in trial) {
+    return lastsOver(cutBy(run, trial.cut));
+  }
+  if ("age" in trial) {
+    return lastsOver(retimed(run, retiringAt(run.plan, trial.age)));
+  }
+  if ("earnings" in trial) {
+    return lastsOver(earningsBy(run, trial.earnings));
+  }
+  return lastsOver(withoutStatePension(run));
 }
 
 // The milestones as a run of futures places them on the plan's years:
@@ -597,10 +806,7 @@ export function marketsOf({
   spread,
 }: {
   readonly future: number;
-  readonly plan: Pick<
-    Plan,
-    "accountRates" | "byYear" | "inflation" | "rate" | "years"
-  >;
+  readonly plan: MarketPlan;
   readonly seed?: number;
   readonly spread: Spread;
 }): Markets {
@@ -789,7 +995,7 @@ export function outcomesOf(
 // two move together, and each year apart from the last, so a decade of
 // high prices is rarer here than the past has known.
 export function pathOf(
-  plan: Pick<Plan, "accountRates" | "byYear" | "inflation" | "rate" | "years">,
+  plan: MarketPlan,
   spread: Spread,
   normal: () => number,
 ): Path {
@@ -890,6 +1096,116 @@ export function readingOf(futures: readonly Future[]): Reading {
     run,
     unretired,
   };
+}
+
+// How much each applicable factor moves the chance of success across
+// the run's futures when nudged on its own. Spending ends are read off
+// lastingOn where present, retirement age ends off breaks.ages brackets,
+// and exact fast-paths settle or prune Plan end age and State Pension
+// futures without altering any verdict. Remaining open futures are
+// chunked into batches across the lanes given, reporting progress
+// through onCounting only when there is work to run. Ranked factors are
+// returned widest displayed floored-point span first (breaking ties by
+// exact raw span and then factorsOf order), followed by stress tests in
+// their own order.
+export async function sensitivityIn(
+  futures: readonly Future[],
+  {
+    accounts,
+    breaks,
+    lasting,
+    plan,
+    schedule,
+  }: {
+    readonly accounts: readonly Account[];
+    readonly breaks: Pick<Breaks, "ages">;
+    readonly lasting: readonly {
+      readonly cut: number;
+      readonly lasted: number;
+    }[];
+    readonly plan: Plan;
+    readonly schedule: Schedule;
+  },
+  {
+    batchSize = 10,
+    lanes,
+    onCounting,
+    triedBatch,
+  }: {
+    readonly batchSize?: number;
+    readonly lanes: number;
+    readonly onCounting?: (done: number) => void;
+    readonly triedBatch: (
+      trial: Trial,
+      futures: readonly number[],
+    ) => Promise<readonly boolean[]>;
+  },
+): Promise<Sensitivity> {
+  const run = futures.length;
+  const baseline = futures.filter(isLasting).length / Math.max(run, 1);
+  const prepared = factorsOf(accounts, schedule, plan).map((spec) => ({
+    ends: spec.ends.map(({ label, trial }) => {
+      const planned = plannedEnd(trial, futures, {
+        ages: breaks.ages,
+        lasting,
+        plan,
+        schedule,
+      });
+      return { label, lasted: planned.settled, open: planned.open, trial };
+    }),
+    spec,
+  }));
+  const size = Math.max(1, Math.floor(batchSize));
+  const tasks: {
+    readonly add: (hits: number) => void;
+    readonly indices: readonly number[];
+    readonly trial: Trial;
+  }[] = [];
+  for (const { ends } of prepared) {
+    for (const entry of ends) {
+      for (let at = 0; at < entry.open.length; at += size) {
+        tasks.push({
+          add: (hits) => {
+            entry.lasted += hits;
+          },
+          indices: entry.open.slice(at, at + size),
+          trial: entry.trial,
+        });
+      }
+    }
+  }
+  const total = tasks.reduce((sum, { indices }) => sum + indices.length, 0);
+  if (total > 0) {
+    let done = 0;
+    async function lane(): Promise<void> {
+      for (let next = tasks.shift(); next !== undefined; next = tasks.shift()) {
+        const verdicts = await triedBatch(next.trial, next.indices);
+        next.add(verdicts.filter(Boolean).length);
+        done += next.indices.length;
+        onCounting?.(done / total);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.max(1, lanes) }, lane));
+  }
+  const evaluated = prepared.map(({ ends, spec }) => ({
+    ...spec,
+    ends: ends.map(({ label, lasted }) => ({
+      chance: lasted / Math.max(run, 1),
+      label,
+      lasted,
+    })),
+  }));
+  const ranked = evaluated
+    .filter(({ group }) => group === "ranked")
+    .toSorted((first, second) => {
+      const displayed =
+        displayedSpanOf(second, baseline) - displayedSpanOf(first, baseline);
+      return displayed === 0
+        ? spanOf(second, baseline) - spanOf(first, baseline)
+        : displayed;
+    });
+  const stress = evaluated.filter(({ group }) => group === "stress");
+  return { baseline, factors: [...ranked, ...stress], run };
 }
 
 // The year by which the share given of a run has got somewhere, from the
@@ -1015,6 +1331,20 @@ function cutBy(run: Run, cut: number): Run {
   };
 }
 
+// The displayed whole-point span covered by a factor's bar from
+// baseline across its ends, using formatChance's floored points so
+// tornado ranking agrees with the bars and figures on screen.
+function displayedSpanOf(
+  factor: { readonly ends: readonly { readonly chance: number }[] },
+  baseline: number,
+): number {
+  const values = [
+    chancePoints(baseline),
+    ...factor.ends.map(({ chance }) => chancePoints(chance)),
+  ];
+  return Math.max(...values) - Math.min(...values);
+}
+
 // The run of the future at the place given in a run of the plan's
 // futures: the plan carried along the path marketsOf draws for it, over
 // the years given or else the plan's.
@@ -1043,6 +1373,139 @@ function drawnOver(
     },
     schedule,
   };
+}
+
+// The run with every earned income line's base, bonus and RSUs scaled
+// by the points given, leaving sacrifice, match and floor rates to
+// scale proportionally with base.
+function earningsBy(run: Run, change: number): Run {
+  const factor = Math.max(0, 1 + change / 100);
+  return {
+    ...run,
+    schedule: {
+      ...run.schedule,
+      income: run.schedule.income.map((line) =>
+        isEarned(line)
+          ? {
+              ...line,
+              amount: line.amount * factor,
+              bonus: line.bonus * factor,
+              rsu: line.rsu * factor,
+            }
+          : line,
+      ),
+    },
+  };
+}
+
+// The plan with its horizon shifted to the years given, padding any
+// glide-path series covering the baseline horizon flat at its last
+// entry when extending, and keeping conditional retirement's sentinel
+// past the new end.
+function extendedPlan(plan: Plan, years: number): Plan {
+  const next: Plan = {
+    ...plan,
+    ...(plan.accountRates !== undefined && {
+      accountRates: Object.fromEntries(
+        Object.entries(plan.accountRates).map(([key, bespoke]) => [
+          Number(key),
+          {
+            ...bespoke,
+            ...(bespoke.byYear !== undefined && {
+              byYear: padSeries(bespoke.byYear, plan.years, years),
+            }),
+          },
+        ]),
+      ),
+    }),
+    ...(plan.byYear !== undefined && {
+      byYear: padSeries(plan.byYear, plan.years, years),
+    }),
+    years,
+  };
+  return retiresOn(plan) === undefined
+    ? next
+    : { ...next, retires: endAge(next) + 1 };
+}
+
+// The spread with any glide-path series covering the baseline horizon
+// padded flat at its last entry when extending the horizon.
+function extendedSpread(
+  spread: Spread,
+  baseYears: number,
+  years: number,
+): Spread {
+  return {
+    ...spread,
+    ...(spread.accountSpreads !== undefined && {
+      accountSpreads: Object.fromEntries(
+        Object.entries(spread.accountSpreads).map(([key, bespoke]) => [
+          Number(key),
+          {
+            ...bespoke,
+            ...(bespoke.byYear !== undefined && {
+              byYear: padSeries(bespoke.byYear, baseYears, years),
+            }),
+          },
+        ]),
+      ),
+    }),
+    ...(spread.byYear !== undefined && {
+      byYear: padSeries(spread.byYear, baseYears, years),
+    }),
+  };
+}
+
+// Whether a line starting at conditional retirement can still run once
+// that retirement is reached inside the simulated window.
+function isActiveAtConditionalRetirement(
+  line: Pick<LineValues, "endsAfter" | "endsAt" | "lastMonth" | "lastYear">,
+  plan: Pick<Plan, "from" | "month">,
+): boolean {
+  if (line.endsAt === "retirement") {
+    return line.endsAfter > 0;
+  }
+  return (
+    line.lastYear === null ||
+    isOnOrBefore(
+      { month: plan.month, year: plan.from },
+      { month: line.lastMonth ?? 11, year: line.lastYear },
+    )
+  );
+}
+
+// Whether an income line is earned, positive and overlaps the simulated
+// window before its earner's retirement, including partner lines tied
+// to start at the plan owner's conditional retirement.
+function isActiveEarned(line: IncomeLine, plan: Plan): boolean {
+  if (!isEarned(line) || totalOf(line) <= 0 || plan.years <= 0) {
+    return false;
+  }
+  const earner = earnerOf(line, plan);
+  const stops = Math.min(endYear(plan) - 1, retirementYearOf(earner, plan) - 1);
+  if (stops < plan.from) {
+    return false;
+  }
+  if (retiresOn(plan) !== undefined && line.startsAt === "retirement") {
+    return (
+      earner.id !== plan.owners[0]?.id &&
+      earner.retirement !== "retirement" &&
+      isActiveAtConditionalRetirement(line, plan)
+    );
+  }
+  return overlapsWindow(line, plan, stops);
+}
+
+// Whether an expense line is non-debt, positive and can run within the
+// simulated window, including lines starting at conditional retirement.
+function isActiveExpense(line: ExpenseLine, plan: Plan): boolean {
+  if (line.pays !== undefined || line.amount <= 0 || plan.years <= 0) {
+    return false;
+  }
+  if (retiresOn(plan) !== undefined && line.startsAt === "retirement") {
+    return isActiveAtConditionalRetirement(line, plan);
+  }
+  return overlapsWindow(line, plan, endYear(plan) - 1);
 }
 
 // Whether a future lasted, as the chance counts it: it never fell short,
@@ -1121,8 +1584,206 @@ function lastsOver(run: Run): boolean {
   );
 }
 
+// The Plan end age factor, clamped between the retirement/current floor
+// and oldestAge, or undefined when neither side moves.
+function longevityFactor(plan: Plan): FactorSpec | undefined {
+  const current = ageIn(plan.from, plan);
+  const end = endAge(plan);
+  const floor =
+    retiresOn(plan) === undefined
+      ? Math.max(current + 1, Math.min(end, plan.retires))
+      : Math.max(current + 1, retiresBy(plan) ?? current + 1);
+  const longer = Math.min(oldestAge, end + 5);
+  const shorter = Math.max(floor, end - 5);
+  const deltas = [
+    ...(longer > end ? [longer - end] : []),
+    ...(shorter < end ? [shorter - end] : []),
+  ];
+  const [first, second] = deltas;
+  if (first === undefined) {
+    return undefined;
+  }
+  return {
+    ends: deltas.map((years) => ({
+      label: yearsLabel(years),
+      trial: { years },
+    })),
+    group: "ranked",
+    id: "longevity",
+    kind: "assumption",
+    name: "Plan end age",
+    swing: yearsSwing(first, second),
+  };
+}
+
+// The market-rate fields of a plan transformed by mapRate, for passing
+// to marketsOf without changing the plan's own debt rate.
+function mapRates(plan: Plan, mapRate: (rate: number) => number): MarketPlan {
+  return {
+    ...(plan.accountRates !== undefined && {
+      accountRates: Object.fromEntries(
+        Object.entries(plan.accountRates).map(([key, bespoke]) => [
+          Number(key),
+          {
+            ...(bespoke.byYear !== undefined && {
+              byYear: bespoke.byYear.map(mapRate),
+            }),
+            rate: mapRate(bespoke.rate),
+          },
+        ]),
+      ),
+    }),
+    ...(plan.byYear !== undefined && { byYear: plan.byYear.map(mapRate) }),
+    inflation: plan.inflation,
+    rate: mapRate(plan.rate),
+    years: plan.years,
+  };
+}
+
+// Whether a line's active dates overlap [plan.from/plan.month, windowEnd].
+function overlapsWindow(
+  line: Pick<LineValues, "firstYear" | "lastMonth" | "lastYear">,
+  plan: Pick<Plan, "from" | "month">,
+  windowEnd: number,
+): boolean {
+  if (line.firstYear > windowEnd) {
+    return false;
+  }
+  if (line.lastYear === null) {
+    return true;
+  }
+  return (
+    line.lastYear >= line.firstYear &&
+    isOnOrBefore(
+      { month: plan.month, year: plan.from },
+      { month: line.lastMonth ?? 11, year: line.lastYear },
+    )
+  );
+}
+
+// A glide-path series covering the baseline horizon padded flat at its
+// final entry when extending, leaving shortened, short, empty or
+// already long enough series untouched so baseline years keep their
+// exact rates and spreads.
+function padSeries(
+  series: readonly number[],
+  baseLength: number,
+  nextLength: number,
+): readonly number[] {
+  if (nextLength <= baseLength || series.length < baseLength) {
+    return series;
+  }
+  const tail = series.at(-1);
+  if (tail === undefined || nextLength <= series.length) {
+    return series;
+  }
+  return [
+    ...series,
+    ...Array.from({ length: nextLength - series.length }, () => tail),
+  ];
+}
+
+// How many futures are settled and which remain open for one trial in
+// sensitivityIn, using lastingOn, breaks.ages and exact fast-paths.
+function plannedEnd(
+  trial: Trial,
+  futures: readonly Future[],
+  {
+    ages,
+    lasting,
+    plan,
+    schedule,
+  }: {
+    readonly ages: readonly Bracket[] | undefined;
+    readonly lasting: readonly {
+      readonly cut: number;
+      readonly lasted: number;
+    }[];
+    readonly plan: Plan;
+    readonly schedule: Schedule;
+  },
+): PlannedEnd {
+  if ("cut" in trial && futures.length > 0) {
+    const found = lasting.find(({ cut }) => cut === trial.cut);
+    if (found !== undefined) {
+      return { open: [], settled: found.lasted, trial };
+    }
+  }
+  if ("age" in trial && ages?.length === futures.length) {
+    return {
+      open: ages
+        .filter(({ fails, holds }) => fails < trial.age && trial.age < holds)
+        .map(({ future }) => future),
+      settled: ages.filter(({ holds }) => holds <= trial.age).length,
+      trial,
+    };
+  }
+  if ("years" in trial) {
+    return yearsEnd(trial, futures, plan);
+  }
+  if ("statePension" in trial) {
+    const earliest = Math.min(
+      ...schedule.income
+        .filter(({ kind }) => kind === "state-pension")
+        .map(({ firstYear }) => firstYear),
+    );
+    return {
+      open: futures.flatMap(({ fell }, index) =>
+        fell === null || fell >= earliest ? [index] : [],
+      ),
+      settled: 0,
+      trial,
+    };
+  }
+  return { open: futures.map((_, index) => index), settled: 0, trial };
+}
+
+// The Retirement age factor, clamped between current age and endAge, or
+// undefined when retirement age is not searched or cannot move.
+function retirementFactor(plan: Plan): FactorSpec | undefined {
+  const end = endAge(plan);
+  if (!isAgeSearched(plan) || plan.retires > end) {
+    return undefined;
+  }
+  const earlier = Math.max(ageIn(plan.from, plan), plan.retires - 2);
+  const later = Math.min(end, plan.retires + 2);
+  const deltas = [
+    ...(earlier < plan.retires ? [earlier - plan.retires] : []),
+    ...(later > plan.retires ? [later - plan.retires] : []),
+  ];
+  const [first, second] = deltas;
+  if (first === undefined) {
+    return undefined;
+  }
+  return {
+    ends: deltas.map((delta) => ({
+      label: yearsLabel(delta),
+      trial: { age: plan.retires + delta },
+    })),
+    group: "ranked",
+    id: "retirement",
+    kind: "choice",
+    name: "Retirement age",
+    swing: yearsSwing(first, second),
+  };
+}
+
+function signedDelta(delta: number): string {
+  return `${delta < 0 ? "−" : "+"}${String(Math.abs(delta))}`;
+}
+
 function sorted(values: readonly number[]): readonly number[] {
   return values.toSorted((first, second) => first - second);
+}
+
+// The total chance span covered by a factor's bar from baseline across
+// its ends, which ranks the tornado from widest to narrowest.
+function spanOf(
+  factor: { readonly ends: readonly { readonly chance: number }[] },
+  baseline: number,
+): number {
+  const values = [baseline, ...factor.ends.map(({ chance }) => chance)];
+  return Math.max(...values) - Math.min(...values);
 }
 
 // The half-width of Wilson's range for a share of a count, at 19 in 20.
@@ -1132,6 +1793,29 @@ function wilsonOf(share: number, count: number): number {
     (z / (1 + z ** 2 / count)) *
     Math.sqrt((share * (1 - share)) / count + z ** 2 / (4 * count ** 2))
   );
+}
+
+// The run with all State Pension lines removed and owners' NI records
+// omitted so carriedBy and retimed never regenerate them.
+function withoutStatePension(run: Run): Run {
+  return {
+    ...run,
+    plan: {
+      ...run.plan,
+      owners: run.plan.owners.map(({ born, id, name, retirement }) => ({
+        born,
+        id,
+        name,
+        retirement,
+      })),
+    },
+    schedule: {
+      ...run.schedule,
+      income: run.schedule.income.filter(
+        ({ kind }) => kind !== "state-pension",
+      ),
+    },
+  };
 }
 
 // Twelve monthly returns sharing a year's drawn rate over the twelve
@@ -1144,4 +1828,46 @@ function yearMonths(
   return draws.map((draw) =>
     Math.expm1(Math.log1p(rate) / 12 + by * (draw - mean)),
   );
+}
+
+// Exact fast-paths for Plan end age: shortening is read directly off
+// futures; extending skips futures that already fell short.
+function yearsEnd(
+  trial: { readonly years: number },
+  futures: readonly Future[],
+  plan: Plan,
+): PlannedEnd {
+  if (trial.years < 0) {
+    const shortEnd = plan.from + Math.max(0, plan.years + trial.years);
+    const isConditional = retiresOn(plan) !== undefined;
+    return {
+      open: [],
+      settled: futures.filter(
+        ({ fell, retired }) =>
+          (fell === null || fell >= shortEnd) &&
+          (isConditional
+            ? retired !== null && retired <= shortEnd
+            : retired !== null),
+      ).length,
+      trial,
+    };
+  }
+  return {
+    open: futures.flatMap(({ fell }, index) => (fell === null ? [index] : [])),
+    settled: 0,
+    trial,
+  };
+}
+
+function yearsLabel(delta: number): string {
+  const abs = Math.abs(delta);
+  return `${signedDelta(delta)} ${abs === 1 ? "yr" : "yrs"}`;
+}
+
+function yearsSwing(first: number, second?: number): string {
+  if (second === undefined) {
+    return yearsLabel(first);
+  }
+  const unit = Math.abs(first) === 1 && Math.abs(second) === 1 ? "yr" : "yrs";
+  return `${signedDelta(first)} / ${signedDelta(second)} ${unit}`;
 }
