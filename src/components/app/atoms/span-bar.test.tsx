@@ -309,4 +309,217 @@ describe("SpanBar", () => {
       "forced-colors:bg-[GrayText]",
     );
   });
+
+  it("clamps a right-edge single-line sliver inside the track", () => {
+    render(
+      <SpanBar
+        endsAt={null}
+        firstYear={2100}
+        lastMonth={null}
+        lastYear={2110}
+        plan={plan}
+        side="expense"
+        startsAt={null}
+      />,
+    );
+
+    expect(screen.getByText(bySlot("span-bar-fill"))).toHaveStyle({
+      left: "98.8%",
+      width: "1.2%",
+    });
+  });
+
+  it("fuses contiguous spans, keeps gaps, and highlights overlapping income and expense slices without pinched seams", () => {
+    const { rerender } = render(
+      <SpanBar
+        marks={[2046]}
+        plan={plan}
+        side="expense"
+        spans={[
+          {
+            endsAt: null,
+            firstYear: 2026,
+            lastMonth: null,
+            lastYear: 2035,
+            startsAt: null,
+          },
+          {
+            endsAt: null,
+            firstYear: 2036,
+            lastMonth: null,
+            lastYear: 2045,
+            startsAt: null,
+          },
+          {
+            endsAt: null,
+            firstYear: 2050,
+            lastMonth: null,
+            lastYear: 2059,
+            startsAt: null,
+          },
+          {
+            endsAt: null,
+            firstYear: 2054,
+            lastMonth: null,
+            lastYear: null,
+            startsAt: null,
+          },
+        ]}
+      />,
+    );
+
+    const fills = screen.getAllByText(bySlot("span-bar-fill"), {
+      suggest: false,
+    });
+    expect(fills).toHaveLength(4);
+    expect(fills[0]).toHaveStyle({ left: "0%", width: "50%" });
+    expect(fills[0]).toHaveClass(
+      "rounded-l-full",
+      "rounded-r-full",
+      "bg-foreground/50",
+    );
+    expect(fills[1]).toHaveStyle({ left: "60%", width: "10%" });
+    expect(fills[1]).toHaveClass("rounded-l-full", "bg-foreground/50");
+    expect(fills[1]).not.toHaveClass("rounded-r-full");
+    expect(fills[2]).toHaveStyle({ left: "70%", width: "15%" });
+    expect(fills[2]).toHaveClass(
+      "bg-foreground/80",
+      "forced-colors:bg-[GrayText]",
+    );
+    expect(fills[2]).not.toHaveClass("rounded-l-full");
+    expect(fills[2]).not.toHaveClass("rounded-r-full");
+    expect(fills[3]).toHaveStyle({ left: "85%", width: "15%" });
+    expect(fills[3]).toHaveClass("rounded-r-full", "bg-foreground/50");
+    expect(fills[3]).not.toHaveClass("rounded-l-full");
+
+    rerender(
+      <SpanBar
+        plan={plan}
+        side="income"
+        spans={[
+          {
+            endsAt: null,
+            firstYear: 2026,
+            lastMonth: null,
+            lastYear: 2045,
+            startsAt: null,
+          },
+          {
+            endsAt: null,
+            firstYear: 2036,
+            lastMonth: null,
+            lastYear: 2045,
+            startsAt: null,
+          },
+        ]}
+      />,
+    );
+
+    const incomeFills = screen.getAllByText(bySlot("span-bar-fill"), {
+      suggest: false,
+    });
+    expect(incomeFills).toHaveLength(2);
+    expect(incomeFills[1]).toHaveClass(
+      "bg-chart-1",
+      "dark:bg-positive",
+      "dark:brightness-115",
+      "forced-colors:bg-[CanvasText]",
+      "rounded-r-full",
+    );
+    expect(incomeFills[1]).not.toHaveClass("rounded-l-full");
+  });
+
+  it("excludes 0-year spans from multi-span fills and tie dots, and deduplicates shared tie positions", () => {
+    const { rerender } = render(
+      <SpanBar
+        plan={plan}
+        side="income"
+        spans={[
+          {
+            endsAt: 2,
+            firstYear: 2036,
+            lastMonth: null,
+            lastYear: 2045,
+            startsAt: "retirement",
+          },
+          {
+            endsAt: 2,
+            firstYear: 2036,
+            lastMonth: null,
+            lastYear: 2045,
+            startsAt: "retirement",
+          },
+          {
+            endsAt: 3,
+            firstYear: 2056,
+            lastMonth: null,
+            lastYear: 2050,
+            startsAt: 4,
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByText(bySlot("span-bar-tie"), { suggest: false })
+        .map((dot) => dot.style.left),
+    ).toStrictEqual(["25%", "50%"]);
+
+    rerender(
+      <SpanBar
+        plan={plan}
+        side="expense"
+        spans={[
+          {
+            endsAt: 3,
+            firstYear: 2056,
+            lastMonth: null,
+            lastYear: 2050,
+            startsAt: 4,
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.queryByText(bySlot("span-bar-fill"), { suggest: false }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(bySlot("span-bar-tie"), { suggest: false }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders distinct right-edge slivers clamped to the same edge without duplicate React keys", () => {
+    render(
+      <SpanBar
+        plan={{ ...plan, years: 100 }}
+        side="expense"
+        spans={[
+          {
+            endsAt: null,
+            firstYear: 2125,
+            lastMonth: 1,
+            lastYear: 2125,
+            startsAt: null,
+          },
+          {
+            endsAt: null,
+            firstYear: 2127,
+            lastMonth: null,
+            lastYear: 2127,
+            startsAt: null,
+          },
+        ]}
+      />,
+    );
+
+    const fills = screen.getAllByText(bySlot("span-bar-fill"), {
+      suggest: false,
+    });
+    expect(fills).toHaveLength(2);
+    for (const fill of fills) {
+      expect(fill).toHaveStyle({ left: "98.8%", width: "1.2%" });
+    }
+  });
 });
