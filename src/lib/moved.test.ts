@@ -1162,6 +1162,26 @@ describe("changedIn", () => {
       { change: "added", key: "Expense:21", label: "Expense · Bonus" },
     ]);
   });
+
+  it("reports a line whose group changed as changed", () => {
+    const [household, ...rest] = expenseLines;
+
+    expect(
+      changedIn(kept, {
+        ...kept,
+        schedule: {
+          ...kept.schedule,
+          expenses: [{ ...household, group: "Core" }, ...rest],
+        },
+      }),
+    ).toStrictEqual([
+      {
+        change: "changed",
+        key: `Expense:${String(household.id)}`,
+        label: `Expense · ${household.name}`,
+      },
+    ]);
+  });
 });
 
 describe("sideOf", () => {

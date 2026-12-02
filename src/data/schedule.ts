@@ -13,15 +13,18 @@ export type LineGrowth = (typeof lineGrowths)[number];
 // line starts in the milestone's year, or runs to the year before it,
 // or ends a number of whole years after it, and the year beside the tie
 // is the one the milestone gives. A line tied to none has nothing there,
-// and ends no years after anything. An income line and an expense line
-// each add what is theirs, the kind of money it is and, for an
-// employment line, the parts it is paid in.
+// and ends no years after anything. A line may also carry an optional
+// group name, purely presentational so related phases collapse under
+// one row in the schedule. An income line and an expense line each add
+// what is theirs, the kind of money it is and, for an employment line,
+// the parts it is paid in.
 export interface LineValues {
   readonly amount: number;
   readonly cadence: Cadence;
   readonly endsAfter: number;
   readonly endsAt: null | Tie;
   readonly firstYear: number;
+  readonly group?: string;
   readonly growth: LineGrowth;
   readonly lastMonth: null | number;
   readonly lastYear: null | number;

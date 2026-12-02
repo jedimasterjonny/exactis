@@ -1035,6 +1035,45 @@ describe("soundKept", () => {
     });
   });
 
+  it("reads an optional trimmed group on income and expense lines, and refuses a blank one", () => {
+    const [salary, ...income] = incomeLines;
+    const [householdLine, ...expenses] = expenseLines;
+    const { household: read } = soundKept({
+      ...kept,
+      schedule: {
+        expenses: [{ ...householdLine, group: " Schooling " }, ...expenses],
+        income: [{ ...salary, group: " Career " }, ...income],
+      },
+    });
+
+    expect(read.schedule.expenses[0]).toStrictEqual({
+      ...householdLine,
+      group: "Schooling",
+    });
+    expect(read.schedule.income[0]).toStrictEqual({
+      ...salary,
+      group: "Career",
+    });
+    expect(() =>
+      soundKept({
+        ...kept,
+        schedule: {
+          ...kept.schedule,
+          expenses: [{ ...householdLine, group: "   " }, ...expenses],
+        },
+      }),
+    ).toThrow(unworded());
+    expect(() =>
+      soundKept({
+        ...kept,
+        schedule: {
+          ...kept.schedule,
+          income: [{ ...salary, group: "" }, ...income],
+        },
+      }),
+    ).toThrow(unworded());
+  });
+
   // The children leave home at 48, in 2040, wherever the move was when
   // it was saved.
   it("reads a move's year off the milestone it is at, as the household stands", () => {

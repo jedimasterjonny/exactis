@@ -51,6 +51,12 @@ type Step = (document: Record<string, unknown>) => Record<string, unknown>;
 // carries it as it is. It is taken so that a build of the fourth shape
 // refuses a household of the fifth rather than reading it with every
 // portfolio link dropped and saving it back that way.
+//
+// 5 to 6: a schedule line may carry an optional group name so related
+// phases collapse under one row. One kept in the fifth shape names
+// none, so the step carries it as it is. It is taken so that a build of
+// the fifth shape refuses a household of the sixth rather than reading
+// it with every group name dropped and saving it back that way.
 const steps: readonly Step[] = [
   (document): Record<string, unknown> => {
     const { accounts } = document;
@@ -58,6 +64,7 @@ const steps: readonly Step[] = [
       ? { ...document, accounts: accounts.map(unmarked) }
       : document;
   },
+  (document): Record<string, unknown> => document,
   (document): Record<string, unknown> => document,
   (document): Record<string, unknown> => document,
   (document): Record<string, unknown> => document,

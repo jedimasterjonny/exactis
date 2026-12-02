@@ -71,16 +71,15 @@ describe("shapes", () => {
     expect(upcast({ ...kept, shape: 2 })).toStrictEqual(kept);
   });
 
-  // The third shape keeps no reading on a point and the fourth no
-  // portfolio link on an account, so each step carries them as they
-  // are; the steps exist so earlier builds refuse newer shapes.
-  it("carries a household kept in the third and fourth shapes to the fifth as it is, the shape kept now", () => {
+  // The third shape keeps no reading on a point, the fourth no
+  // portfolio link on an account, and the fifth no group on a schedule
+  // line, so each step carries them as they are; the steps exist so
+  // earlier builds refuse newer shapes.
+  it("carries a household kept in the third through fifth shapes to the sixth as it is, the shape kept now", () => {
     expect(upcast({ ...kept, shape: 3 })).toStrictEqual(kept);
     expect(upcast({ ...kept, shape: 4 })).toStrictEqual(kept);
-    expect(currentShape).toBe(5);
-    expect(() => upcast({ ...kept, shape: 6 })).toThrow(
-      "This household was saved by a newer app than this one",
-    );
+    expect(upcast({ ...kept, shape: 5 })).toStrictEqual(kept);
+    expect(currentShape).toBe(6);
   });
 
   // A step carries what it finds and leaves what it does not: an entry
