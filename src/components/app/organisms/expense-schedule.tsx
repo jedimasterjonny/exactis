@@ -5,13 +5,13 @@ import type { JSX } from "react";
 import { Plus } from "lucide-react";
 import { useRef } from "react";
 
-import type { Summary } from "@/components/app/organisms/schedule-rows";
 import type { Account } from "@/data/accounts";
 import type { ExpenseLine } from "@/data/expenses";
 import type { Milestone } from "@/data/milestones";
 import type { Plan } from "@/data/plan";
 import type { LineValues } from "@/data/schedule";
 import type { Entry } from "@/hooks/use-editor";
+import type { NonEmptyGroupedLines, Summary } from "@/lib/schedule-groups";
 
 import { removeExpenseLine, saveExpenseLine } from "@/actions/schedule";
 import { ConfirmDialog } from "@/components/app/molecules/confirm-dialog";
@@ -23,6 +23,7 @@ import { Button } from "@/components/kit/button";
 import { CardContent } from "@/components/kit/card";
 import { drawnAsMortgages, mortgageLine } from "@/data/houses";
 import { markersOf } from "@/data/milestones";
+import { endYear } from "@/data/plan";
 import { useEditor } from "@/hooks/use-editor";
 import { useRemover } from "@/hooks/use-remover";
 import { isSound, spanOf } from "@/lib/lines";
@@ -31,6 +32,11 @@ import {
   plan as planScreen,
   subsectionLabel,
 } from "@/lib/nav";
+import {
+  groupNamesOf,
+  latestActiveOf,
+  withTrimmedGroup,
+} from "@/lib/schedule-groups";
 
 // What the dialog holds while it is open: the line's values, which are
 // flat already, with no last year for a line that runs to the end of the
@@ -71,6 +77,7 @@ export function ExpenseSchedule({
     merged: (paying, mortgage) =>
       mortgageLine(paying, mortgage, { month: plan.month, year: plan.from }),
   });
+  const groups = groupNamesOf(lines.filter(({ pays }) => pays === undefined));
   // The line the dialog opened on, or none for a new one, which goes
   // with the save, so the store refuses one over a line changed since.
   const openedRef = useRef<ExpenseLine | null>(null);
@@ -80,13 +87,48 @@ export function ExpenseSchedule({
   >({
     describe: (line) => `${line.name} · ${spanOf(line)}`,
     noun: "Expense line",
-    save: async (id, values) => saveExpenseLine(id, values, openedRef.current),
+    save: async (id, values) =>
+      saveExpenseLine(id, withTrimmedGroup(values), openedRef.current),
   });
   const { ask, doomed, questionOf } = useRemover<ExpenseLine>({
     describe: (line) => line.name,
     noun: "Expense line",
     remove: removeExpenseLine,
   });
+
+  // Opens a new line pre-filled with the group's canonical name,
+  // cadence/growth inherited from the latest active member, and a valid
+  // next chronological span (falling back to blank's years when the
+  // group has no bounded active end before the plan's end).
+  function addToGroup(
+    groupName: string,
+    members: NonEmptyGroupedLines<ExpenseLine>,
+  ): void {
+    const base = blank(plan);
+    const latest = latestActiveOf(members);
+    const template = latest ?? members[0];
+    const end = endYear(plan);
+    const nextYear =
+      latest !== undefined &&
+      latest.paid.lastYear !== null &&
+      latest.paid.lastYear + 1 <= end
+        ? latest.paid.lastYear + 1
+        : null;
+    openedRef.current = null;
+    open(
+      {
+        ...base,
+        cadence: template.line.cadence,
+        growth: template.line.growth,
+        ...(nextYear !== null && {
+          firstYear: nextYear,
+          lastYear: Math.min(nextYear + 10, end),
+        }),
+        group: groupName,
+      },
+      null,
+    );
+  }
 
   // The Delete a saved line's dialog offers, which closes the dialog
   // first, so the question stands alone and a cancel lands back on the
@@ -135,6 +177,7 @@ export function ExpenseSchedule({
             emptyTitle="No expenses yet"
             lines={drawn}
             milestones={markers}
+            onAddToGroup={addToGroup}
             onEdit={edit}
             plan={plan}
             side="expense"
@@ -159,6 +202,7 @@ export function ExpenseSchedule({
           <LineFields
             amountLabel="Amount"
             draft={entry.draft}
+            groups={groups}
             initial={entry.initial}
             milestones={markers}
             namePlaceholder="Childcare, mortgage, care…"

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { IncomeLine } from "@/data/income";
+import type { NonEmptyGroupedLines, Summary } from "@/lib/schedule-groups";
 
 import { totalOf } from "@/data/income";
 import {
@@ -14,8 +15,6 @@ import { markersOf } from "@/data/milestones";
 import { milestones } from "@/data/milestones.fixture";
 import { laneColumns } from "@/lib/span";
 import { bySlot, pressRow } from "@/test/dom";
-
-import type { Summary } from "./schedule-rows";
 
 import { ScheduleRows } from "./schedule-rows";
 
@@ -484,5 +483,200 @@ describe("ScheduleRows", () => {
     expect(
       screen.getAllByText(bySlot("span-bar-tie"), { suggest: false }),
     ).toHaveLength(12);
+  });
+
+  it("collapses groups of two or more unlocked lines, expands into a recessed drawer, and fires child edit and add-to-group callbacks", () => {
+    const onEdit = vi.fn<(line: IncomeLine) => void>();
+    const onAddToGroup =
+      vi.fn<
+        (groupName: string, members: NonEmptyGroupedLines<IncomeLine>) => void
+      >();
+    const phaseOne: IncomeLine = {
+      ...salary,
+      amount: 50000,
+      bonus: 0,
+      firstYear: 2026,
+      group: "career",
+      id: 101,
+      lastYear: 2029,
+      name: "Early career",
+      rsu: 0,
+      sacrifice: 0,
+    };
+    const phaseTwo: IncomeLine = {
+      ...salary,
+      amount: 80000,
+      bonus: 0,
+      endsAt: "retirement",
+      firstYear: 2030,
+      group: "Career",
+      id: 102,
+      lastYear: 2052,
+      name: "Senior career",
+      rsu: 0,
+      sacrifice: 0,
+    };
+    const solo: IncomeLine = {
+      ...consulting,
+      group: "Side work",
+      id: 103,
+      name: "Advisory",
+    };
+
+    render(
+      <ScheduleRows
+        emptyDescription="Add one."
+        emptyTitle="Nothing yet"
+        lines={[phaseTwo, solo, phaseOne]}
+        milestones={markersOf(milestones, retiring)}
+        onAddToGroup={onAddToGroup}
+        onEdit={onEdit}
+        plan={retiring}
+        side="income"
+        summarise={summarise}
+      />,
+    );
+
+    // Top-level shows 2 items: collapsed Career group + standalone Advisory ("in Side work").
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getAllByText("in Side work")).toHaveLength(2);
+    expect(screen.getByText("2 lines")).toBeInTheDocument();
+    expect(screen.getAllByText("Until Retirement")).toHaveLength(2);
+    expect(screen.queryByText("Early career")).not.toBeInTheDocument();
+
+    const [foldedToggle, desktopToggle] = screen.getAllByRole("button", {
+      name: "Career",
+    });
+    expect(foldedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(desktopToggle).toHaveAttribute("aria-expanded", "false");
+    const panelId = desktopToggle?.getAttribute("aria-controls") ?? "";
+    expect(panelId).not.toBe("");
+    // eslint-disable-next-line testing-library/no-node-access -- checking hidden panel exists as a valid aria-controls target
+    const panel = document.getElementById(panelId);
+    expect(panel).toHaveAttribute("hidden");
+
+    // Expand group.
+    pressRow("Career");
+
+    expect(desktopToggle).toHaveAttribute("aria-expanded", "true");
+    expect(panel).not.toHaveAttribute("hidden");
+    expect(panel).toHaveClass(
+      "-mx-(--card-spacing)",
+      "px-(--card-spacing)",
+      "bg-muted/40",
+      "group-last/item:-mb-(--card-spacing)",
+      "group-last/item:pb-(--card-spacing)",
+    );
+
+    const childList = screen.getByRole("list", { name: "Career lines" });
+    const childItems = within(childList).getAllByRole("listitem");
+    expect(childItems).toHaveLength(2);
+    // Sorted chronologically: Early career (2026) before Senior career (2030).
+    expect(childItems[0]).toHaveTextContent("Early career");
+    expect(childItems[1]).toHaveTextContent("Senior career");
+    // Subordinate child rows use normal font weight and omit "in Career".
+    for (const button of within(childList).getAllByRole("button", {
+      name: "Early career",
+    })) {
+      expect(button).toHaveClass("font-normal");
+    }
+    expect(within(childList).queryByText("in Career")).not.toBeInTheDocument();
+
+    // Clicking a child opens its edit handler without toggling the group.
+    pressRow("Early career");
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(phaseOne);
+    expect(desktopToggle).toHaveAttribute("aria-expanded", "true");
+
+    // Clicking "+ Add line" notifies the schedule with canonical group name & sorted members.
+    fireEvent.click(screen.getByRole("button", { name: "Add line to Career" }));
+    expect(onAddToGroup).toHaveBeenCalledOnce();
+    expect(onAddToGroup.mock.calls[0]?.[0]).toBe("Career");
+    expect(
+      onAddToGroup.mock.calls[0]?.[1].map(
+        ({ line: memberLine }) => memberLine.id,
+      ),
+    ).toStrictEqual([101, 102]);
+
+    // Collapsing again unmounts children and hides the panel.
+    pressRow("Career");
+    expect(desktopToggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("list", { name: "Career lines" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("omits the add-line footer when onAddToGroup is not supplied", () => {
+    const first: IncomeLine = {
+      ...salary,
+      group: "Career",
+      id: 201,
+      name: "Phase 1",
+    };
+    const second: IncomeLine = {
+      ...consulting,
+      group: "Career",
+      id: 202,
+      name: "Phase 2",
+    };
+
+    render(
+      <ScheduleRows
+        emptyDescription="Add one."
+        emptyTitle="Nothing yet"
+        lines={[first, second]}
+        milestones={[]}
+        onEdit={vi.fn<(line: IncomeLine) => void>()}
+        plan={plan}
+        side="income"
+        summarise={summarise}
+      />,
+    );
+
+    pressRow("Career");
+    expect(
+      screen.getByRole("list", { name: "Career lines" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add line to Career" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("namespaces line and group keys so a numeric group name never collides with a standalone line id", () => {
+    const standalone: IncomeLine = {
+      ...consulting,
+      id: 12,
+      name: "Standalone 12",
+    };
+    const groupedA: IncomeLine = {
+      ...salary,
+      group: "12",
+      id: 211,
+      name: "Numeric group A",
+    };
+    const groupedB: IncomeLine = {
+      ...salary,
+      group: "12",
+      id: 212,
+      name: "Numeric group B",
+    };
+
+    render(
+      <ScheduleRows
+        emptyDescription="Add one."
+        emptyTitle="Nothing yet"
+        lines={[standalone, groupedA, groupedB]}
+        milestones={[]}
+        onEdit={vi.fn<(line: IncomeLine) => void>()}
+        plan={plan}
+        side="income"
+        summarise={summarise}
+      />,
+    );
+
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", { name: "Standalone 12" }),
+    ).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "12" })).toHaveLength(2);
   });
 });

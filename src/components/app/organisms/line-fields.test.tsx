@@ -275,7 +275,7 @@ describe("LineFields", () => {
   });
 
   // A schedule that sorts its lines into no category, as the expenses
-  // do, gives the fields none, and the name stands alone on its row.
+  // do, gives the fields none, pairing the name with the optional group.
   it("offers no category for a schedule that has none", () => {
     render(
       <LineFields
@@ -362,5 +362,30 @@ describe("LineFields", () => {
     expect(screen.getByRole("textbox", { name: "Last year" })).toHaveValue(
       "2058",
     );
+  });
+
+  it("renders the optional Group field with datalist suggestions and reports changes", () => {
+    const onAmend = vi.fn<(patch: Partial<LineValues>) => void>();
+    render(
+      <LineFields
+        amountLabel="Amount"
+        draft={{ ...salary, group: "Alex schooling" }}
+        groups={["Alex schooling", "Sam schooling"]}
+        initial={{ ...salary, group: "Alex schooling" }}
+        milestones={markers}
+        namePlaceholder="Childcare…"
+        onAmend={onAmend}
+        plan={plan}
+        side="expense"
+      />,
+    );
+
+    const group = screen.getByRole("combobox", { name: "Group" });
+    expect(group).toHaveValue("Alex schooling");
+    expect(group).toHaveAttribute("placeholder", "Optional");
+    expect(group).toHaveAttribute("list");
+
+    fireEvent.change(group, { target: { value: "Sam schooling" } });
+    expect(onAmend).toHaveBeenCalledExactlyOnceWith({ group: "Sam schooling" });
   });
 });

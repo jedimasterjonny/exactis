@@ -30,6 +30,7 @@ interface LineFieldsProps<TKind extends string> {
   readonly category?: Category<TKind>;
   readonly children?: ReactNode;
   readonly draft: LineValues;
+  readonly groups?: readonly string[];
   readonly initial: LineValues;
   readonly milestones: readonly Marker[];
   readonly namePlaceholder: string;
@@ -52,9 +53,10 @@ const growths = optionsOf(growthLabels, [
 ]);
 
 // The fields every line's dialog takes, in the order they decide the
-// line: a name on the first row, with a category beside it for a
-// schedule that sorts its lines into one, since the category decides
-// which fields follow; where the line starts and ends, and the line's
+// line: a name and optional group on the first row, with a category
+// between them for a schedule that sorts its lines into one, since the
+// category decides which fields follow; where the line starts and ends,
+// and the line's
 // coverage of the plan's span beneath them, moving as the years are
 // typed, so when a line runs is settled and seen before what it pays;
 // then the amount, its cadence and how it grows; and whatever the
@@ -80,6 +82,7 @@ export function LineFields<TKind extends string>({
   category,
   children,
   draft,
+  groups = [],
   initial,
   milestones,
   namePlaceholder,
@@ -136,12 +139,27 @@ export function LineFields<TKind extends string>({
     />
   );
 
+  const group = (
+    <TextField
+      defaultValue={initial.group ?? ""}
+      label="Group"
+      onValueChange={(typed) => {
+        onAmend({ group: typed });
+      }}
+      placeholder="Optional"
+      suggestions={groups}
+    />
+  );
+
   return (
     <div className="grid gap-4">
       {category === undefined ? (
-        name
-      ) : (
         <FieldRow layout="named">
+          {name}
+          {group}
+        </FieldRow>
+      ) : (
+        <FieldRow layout="triple">
           {name}
           <SelectField
             defaultValue={category.initial}
@@ -149,6 +167,7 @@ export function LineFields<TKind extends string>({
             onValueChange={category.onChange}
             options={category.kinds}
           />
+          {group}
         </FieldRow>
       )}
       <FieldRow layout="pair-top">

@@ -5,13 +5,13 @@ import type { JSX } from "react";
 import { Plus } from "lucide-react";
 import { useRef } from "react";
 
-import type { Summary } from "@/components/app/organisms/schedule-rows";
 import type { Account } from "@/data/accounts";
 import type { IncomeKind, IncomeLine, IncomeLineDraft } from "@/data/income";
 import type { Milestone } from "@/data/milestones";
 import type { Owner } from "@/data/owners";
 import type { Plan } from "@/data/plan";
 import type { Entry } from "@/hooks/use-editor";
+import type { NonEmptyGroupedLines, Summary } from "@/lib/schedule-groups";
 
 import { removeIncomeLine, saveIncomeLine } from "@/actions/schedule";
 import { FieldRow } from "@/components/app/atoms/field-row";
@@ -25,9 +25,9 @@ import { SectionCard } from "@/components/app/organisms/section-card";
 import { Button } from "@/components/kit/button";
 import { CardContent } from "@/components/kit/card";
 import { isPension } from "@/data/accounts";
-import { asPaid, isOpeningSound, totalOf } from "@/data/income";
+import { asPaid, isEarned, isOpeningSound, totalOf } from "@/data/income";
 import { markersOf, retirementYearOf } from "@/data/milestones";
-import { earnerOf, retirementYear } from "@/data/plan";
+import { earnerOf, endYear, retirementYear } from "@/data/plan";
 import { useEditor } from "@/hooks/use-editor";
 import { useRemover } from "@/hooks/use-remover";
 import { isSound, spanOf } from "@/lib/lines";
@@ -35,6 +35,11 @@ import { formatGbp, formatPercent } from "@/lib/money";
 import { assumptions, plan as planScreen, subsectionLabel } from "@/lib/nav";
 import { optionsOf } from "@/lib/options";
 import { firstOwnerOf, ownerOptions } from "@/lib/owners";
+import {
+  groupNamesOf,
+  latestActiveOf,
+  withTrimmedGroup,
+} from "@/lib/schedule-groups";
 
 // What the dialog holds while it is open: the line's values, which are
 // flat already, with no last year for a line that runs to the end of the
@@ -105,6 +110,9 @@ export function IncomeSchedule({
   plan,
 }: IncomeScheduleProps): JSX.Element {
   const markers = markersOf(milestones, plan);
+  const groups = groupNamesOf(
+    lines.filter(({ kind }) => kind !== "state-pension"),
+  );
   // The line the dialog opened on, or none for a new one, which goes
   // with the save, so the store refuses one over a line changed since.
   const openedRef = useRef<IncomeLine | null>(null);
@@ -114,7 +122,8 @@ export function IncomeSchedule({
   >({
     describe: (line) => `${line.name} · ${spanOf(line)}`,
     noun: "Income line",
-    save: async (id, values) => saveIncomeLine(id, values, openedRef.current),
+    save: async (id, values) =>
+      saveIncomeLine(id, withTrimmedGroup(values), openedRef.current),
   });
   const { ask, doomed, questionOf } = useRemover<IncomeLine>({
     describe: (line) => line.name,
@@ -122,6 +131,50 @@ export function IncomeSchedule({
     remove: removeIncomeLine,
   });
   const pensions = accounts.filter(isPension);
+
+  // Opens a new line pre-filled with the group's canonical name,
+  // inheriting kind, owner, cadence, and growth from the latest active
+  // member while resetting salary-specific extras and picking a valid
+  // end date for that owner's retirement or non-earned kind.
+  function addToGroup(
+    groupName: string,
+    members: NonEmptyGroupedLines<IncomeLine>,
+  ): void {
+    const base = blank(plan, firstOwnerOf(owners));
+    const latest = latestActiveOf(members);
+    const template = latest ?? members[0];
+    const end = endYear(plan);
+    const firstYear =
+      latest !== undefined &&
+      latest.paid.lastYear !== null &&
+      latest.paid.lastYear + 1 <= end
+        ? latest.paid.lastYear + 1
+        : base.firstYear;
+    const { cadence, growth, kind, owner } = template.line;
+    const retirement = retirementYearOf(earnerOf(template.line, plan), plan);
+    const isBeforeRetirement =
+      isEarned(template.line) && firstYear < retirement;
+    const endsAt =
+      isBeforeRetirement && retirement === retirementYear(plan)
+        ? "retirement"
+        : null;
+    const lastYear = isBeforeRetirement ? retirement - 1 : null;
+    openedRef.current = null;
+    open(
+      {
+        ...base,
+        cadence,
+        endsAt,
+        firstYear,
+        group: groupName,
+        growth,
+        kind,
+        lastYear,
+        owner,
+      },
+      null,
+    );
+  }
 
   // The category choice: an employment line's parts, how its bonus is
   // paid and its pension are
@@ -207,6 +260,7 @@ export function IncomeSchedule({
             emptyTitle="No income yet"
             lines={lines}
             milestones={markers}
+            onAddToGroup={addToGroup}
             onEdit={edit}
             plan={plan}
             side="income"
@@ -240,6 +294,7 @@ export function IncomeSchedule({
               },
             }}
             draft={entry.draft}
+            groups={groups}
             initial={entry.initial}
             milestones={markers}
             namePlaceholder="Salary, consulting, state pension…"
