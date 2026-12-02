@@ -3,10 +3,16 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Account } from "@/data/accounts";
 import type { Plan, Spread } from "@/data/plan";
 import type { Schedule } from "@/engine/cash-flow";
-import type { Breaks, Future, Trial } from "@/engine/futures";
-import type { Slice, Tried } from "@/hooks/futures.worker";
+import type { Breaks, Future, Sensitivity, Trial } from "@/engine/futures";
+import type { Slice, Tried, TriedBatch } from "@/hooks/futures.worker";
 
-import { breaksIn, defaultSeed, lastingAt, lastingOn } from "@/engine/futures";
+import {
+  breaksIn,
+  defaultSeed,
+  lastingAt,
+  lastingOn,
+  sensitivityIn,
+} from "@/engine/futures";
 
 // What a screen trying retirement ages has counted over one search of a
 // run, found by where the run breaks: the brackets as the counts so far
@@ -28,24 +34,49 @@ interface Drawn {
 // written out whole so a plan handed down again in new objects reads as
 // the plan it is, the slices of it drawn so far, each at the place it
 // falls in the run, a slice not yet drawn left empty, the futures the
-// screens have been handed of them, and where the run breaks once it
-// has been searched, with the brackets the cut's search, and the age's
-// where it is searched, left each future in, and how many of the
-// futures last on each share of the spending once they are counted.
+// screens have been handed of them, where the run breaks once it has
+// been searched (with the brackets the cut's search, and the age's
+// where it is searched, left each future in), how many of the futures
+// last on each share of the spending once they are counted, and how
+// much each applicable factor moves the chance once computed.
 interface Kept {
   readonly breaks?: Breaks;
   readonly for: string;
   readonly futures: readonly Future[];
   readonly lasting?: Awaited<ReturnType<typeof lastingOn>>;
+  readonly sensitivity?: Sensitivity;
   readonly slices: (readonly Future[])[];
 }
 
 // A reader's own queue on a pool of workers, as poolOf hands one out:
-// how a future is tried through it, and how it is dropped.
+// how one future or a batch of futures is tried through it, and how it
+// is dropped.
 interface Queue {
   readonly drop: () => void;
   readonly tried: (trial: Trial, future: number) => Promise<boolean>;
+  readonly triedBatch: (
+    trial: Trial,
+    futures: readonly number[],
+  ) => Promise<readonly boolean[]>;
 }
+
+// One queued work item on a worker pool, either a single future trial
+// or a batch of futures under one trial.
+type Queued =
+  | {
+      readonly by: { isDropped: boolean };
+      readonly isAhead: boolean;
+      readonly kind: "batch";
+      readonly posted: TriedBatch;
+      readonly settle: (lasts: readonly boolean[]) => void;
+    }
+  | {
+      readonly by: { isDropped: boolean };
+      readonly isAhead: boolean;
+      readonly kind: "single";
+      readonly posted: Tried;
+      readonly settle: (lasts: boolean) => void;
+    };
 
 // How long the futures drawn are held before the screen is handed them,
 // in milliseconds: often enough to watch the run come in, and seldom
@@ -112,8 +143,9 @@ export function forget(): void {
   kept = none;
 }
 
-// Where the plan breaks over its run of the futures, the run given whole
-// as useFutures hands it, as breaksIn finds it, on the screen's pool,
+// Where the plan breaks over its run of the futures, once the run is
+// handed whole as useFutures hands it (starting no workers while
+// futures are undefined), as breaksIn finds it, on the screen's pool,
 // as usePool keeps it, through a queue of the search's own, by as many
 // workers as a run is drawn on, each handed one future to try at a time
 // and the next as it answers: nothing until the search is done. The
@@ -134,26 +166,33 @@ export function useBreaks(
   {
     futures,
     plan,
-  }: { readonly futures: readonly Future[]; readonly plan: Plan },
+  }: { readonly futures: readonly Future[] | undefined; readonly plan: Plan },
 ): Breaks | undefined {
   useEffect(() => {
-    if (searchedFor(futures) !== undefined) {
+    if (futures === undefined || searchedFor(futures) !== undefined) {
       return undefined;
     }
     const { drop, tried } = pool.queue();
+    let isCurrent = true;
     void breaksIn(futures, plan, { lanes: workersOf(), tried }).then(
       (breaks) => {
-        keep({
-          ...kept,
-          runs: kept.runs.map((each) =>
-            each.futures === futures ? { ...each, breaks } : each,
-          ),
-        });
+        if (isCurrent) {
+          keep({
+            ...kept,
+            runs: kept.runs.map((each) =>
+              each.futures === futures ? { ...each, breaks } : each,
+            ),
+          });
+        }
       },
     );
-    return drop;
+    return (): void => {
+      isCurrent = false;
+      drop();
+    };
   }, [futures, plan, pool]);
-  const readBreaks = (): Breaks | undefined => searchedFor(futures);
+  const readBreaks = (): Breaks | undefined =>
+    futures === undefined ? undefined : searchedFor(futures);
   return useSyncExternalStore(subscribe, readBreaks, readBreaks);
 }
 
@@ -396,7 +435,9 @@ export function useLastingOn(
 } {
   const [done, setDone] = useState(0);
   const readLasting = (): Awaited<ReturnType<typeof lastingOn>> | undefined =>
-    kept.runs.find((run) => run.breaks === breaks)?.lasting;
+    breaks === undefined
+      ? undefined
+      : kept.runs.find((run) => run.breaks === breaks)?.lasting;
   const lasting = useSyncExternalStore(subscribe, readLasting, readLasting);
   useEffect(() => {
     if (breaks === undefined || lasting !== undefined) {
@@ -460,6 +501,99 @@ export function useSeed(): number {
   return useSyncExternalStore(subscribe, readSeed, readSeed);
 }
 
+// How much each applicable factor moves the chance of success across
+// the run's futures, as sensitivityIn computes it once where the run
+// breaks and its spending shares are counted, on the screen's shared
+// worker pool behind any interactive retirement-age slider try. Keyed
+// by breaks (matching useLastingOn) so a late futures hand-over from
+// another screen never cancels or drops sensitivity, and reading
+// lasting directly off the kept run so progress ticks on useLastingOn
+// do not re-render this consumer. Cached on the kept run so navigating
+// away and back reads instantaneously without restarting workers, and
+// cancelled cleanly if the run changes or the screen is hidden before
+// it completes.
+export function useSensitivity(
+  pool: ReturnType<typeof poolOf>,
+  {
+    accounts,
+    breaks,
+    plan,
+    schedule,
+  }: {
+    readonly accounts: readonly Account[];
+    readonly breaks: Breaks | undefined;
+    readonly plan: Plan;
+    readonly schedule: Schedule;
+  },
+): {
+  readonly done: number;
+  readonly isCounting: boolean;
+  readonly sensitivity: Sensitivity | undefined;
+} {
+  const [done, setDone] = useState(0);
+  const readLasting = (): Awaited<ReturnType<typeof lastingOn>> | undefined =>
+    breaks === undefined
+      ? undefined
+      : kept.runs.find((each) => each.breaks === breaks)?.lasting;
+  const lasting = useSyncExternalStore(subscribe, readLasting, readLasting);
+  const readSensitivity = (): Sensitivity | undefined =>
+    breaks === undefined
+      ? undefined
+      : kept.runs.find((each) => each.breaks === breaks)?.sensitivity;
+  const sensitivity = useSyncExternalStore(
+    subscribe,
+    readSensitivity,
+    readSensitivity,
+  );
+  useEffect(() => {
+    const entry =
+      breaks === undefined
+        ? undefined
+        : kept.runs.find((each) => each.breaks === breaks);
+    if (
+      breaks === undefined ||
+      entry?.lasting === undefined ||
+      entry.sensitivity !== undefined
+    ) {
+      return undefined;
+    }
+    const { drop, triedBatch } = pool.queue();
+    let isCurrent = true;
+    void sensitivityIn(
+      entry.futures,
+      { accounts, breaks, lasting: entry.lasting, plan, schedule },
+      {
+        lanes: workersOf(),
+        onCounting: (part) => {
+          if (isCurrent) {
+            setDone(Math.floor(part * 100));
+          }
+        },
+        triedBatch,
+      },
+    ).then((computed) => {
+      if (isCurrent && kept.runs.some((each) => each.breaks === breaks)) {
+        keep({
+          ...kept,
+          runs: kept.runs.map((each) =>
+            each.breaks === breaks ? { ...each, sensitivity: computed } : each,
+          ),
+        });
+      }
+    });
+    return (): void => {
+      isCurrent = false;
+      drop();
+      setDone(0);
+    };
+  }, [accounts, breaks, lasting, plan, pool, schedule, sensitivity]);
+  return {
+    done,
+    isCounting: lasting !== undefined && sensitivity === undefined,
+    sensitivity,
+  };
+}
+
 // Keeps the runs given, telling every screen reading them.
 function keep(next: Drawn): void {
   kept = next;
@@ -468,41 +602,83 @@ function keep(next: Drawn): void {
   }
 }
 
-// Workers trying the futures of the run given again, as many as
-// workersOf counts as a try would start one, each started only when a
-// try finds none free, so a count leaving one future open starts one,
-// and each handed one future to try at a time and the next as it
-// answers, what the run was drawn over posted with each. The tries wait
-// their turn in the order asked, each reader's through a queue of its
-// own, and those of a queue asked to go ahead are put before every try
+// Workers trying the futures of the run given again, singly or in
+// batches, as many as workersOf counts as a try would start one, each
+// started only when a try finds none free, so a count leaving one
+// future open starts one, and each handed the next item as it answers,
+// what the run was drawn over posted with each. The tries wait their
+// turn in the order asked, each reader's through a queue of its own,
+// and those of a queue asked to go ahead are put before every try
 // waiting as they are asked, so a count the screen is watching waits
-// on no more than the tries already posted. A reader can drop its
-// queue: none of its tries still waiting is posted, nor any it asks
-// after, and those are never answered, while a try already posted
-// still lands. Stopped, the workers are let go, hearing nothing more
-// from them, and every try waiting is dropped with them, so the next
-// try starts the pool afresh.
+// on no more than the tries already posted; when an ahead try settles
+// with a non-ahead batch waiting at the head of the queue, the worker
+// is held briefly for the interactive loop's next ahead try before
+// falling back to the batch. A reader can drop its queue: none of its
+// tries still waiting is posted, nor any it asks after, and those are
+// never answered, while a try already posted still lands. Stopped, the
+// workers are let go, hearing nothing more from them, and every try
+// waiting is dropped with them, so the next try starts the pool afresh.
 function poolOf(run: Omit<Tried, "future" | "trial">): {
   readonly queue: (asked?: { readonly isAhead?: boolean }) => Queue;
   readonly stop: () => void;
 } {
   const pool: Worker[] = [];
   const free: Worker[] = [];
-  let queued: {
-    readonly by: { isDropped: boolean };
-    readonly posted: Tried;
-    readonly settle: (lasts: boolean) => void;
-  }[] = [];
+  const yielding: Worker[] = [];
+  let generation = 0;
+  let queued: Queued[] = [];
+  function enqueue(waiting: Queued): void {
+    if (waiting.isAhead) {
+      queued.unshift(waiting);
+    } else {
+      queued.push(waiting);
+    }
+    const ready = (waiting.isAhead ? yielding.pop() : undefined) ?? free.pop();
+    if (ready !== undefined) {
+      hand(ready);
+      return;
+    }
+    if (pool.length < workersOf()) {
+      const started = new Worker(
+        new URL("./futures.worker.ts", import.meta.url),
+      );
+      pool.push(started);
+      hand(started);
+    }
+  }
   function hand(worker: Worker): void {
     const next = queued.shift();
     if (next === undefined) {
       free.push(worker);
       return;
     }
-    worker.onmessage = ({ data: hasLasted }: MessageEvent<boolean>): void => {
-      next.settle(hasLasted);
-      hand(worker);
-    };
+    if (next.kind === "batch") {
+      worker.onmessage = ({
+        data: verdicts,
+      }: MessageEvent<readonly boolean[]>): void => {
+        next.settle(verdicts);
+        hand(worker);
+      };
+    } else {
+      worker.onmessage = ({ data: hasLasted }: MessageEvent<boolean>): void => {
+        next.settle(hasLasted);
+        if (next.isAhead && queued[0]?.kind === "batch" && !queued[0].isAhead) {
+          const current = generation;
+          yielding.push(worker);
+          setTimeout(() => {
+            if (generation === current) {
+              const at = yielding.indexOf(worker);
+              if (at !== -1) {
+                yielding.splice(at, 1);
+                hand(worker);
+              }
+            }
+          }, 0);
+        } else {
+          hand(worker);
+        }
+      };
+    }
     worker.postMessage(next.posted);
   }
   function queue({ isAhead = false } = {}): Queue {
@@ -517,8 +693,10 @@ function poolOf(run: Omit<Tried, "future" | "trial">): {
           if (by.isDropped) {
             return;
           }
-          const waiting = {
+          enqueue({
             by,
+            isAhead,
+            kind: "single",
             posted: {
               accounts: run.accounts,
               future,
@@ -529,33 +707,40 @@ function poolOf(run: Omit<Tried, "future" | "trial">): {
               trial,
             },
             settle,
-          };
-          if (isAhead) {
-            queued.unshift(waiting);
-          } else {
-            queued.push(waiting);
+          });
+        }),
+      triedBatch: async (trial, futures) =>
+        new Promise((settle) => {
+          if (by.isDropped) {
+            return;
           }
-          if (free.length === 0 && pool.length < workersOf()) {
-            const started = new Worker(
-              new URL("./futures.worker.ts", import.meta.url),
-            );
-            pool.push(started);
-            free.push(started);
-          }
-          const worker = free.pop();
-          if (worker !== undefined) {
-            hand(worker);
-          }
+          enqueue({
+            by,
+            isAhead,
+            kind: "batch",
+            posted: {
+              accounts: run.accounts,
+              futures,
+              plan: run.plan,
+              schedule: run.schedule,
+              seed: run.seed,
+              spread: run.spread,
+              trial,
+            },
+            settle,
+          });
         }),
     };
   }
   function stop(): void {
+    generation += 1;
     for (const worker of pool) {
       worker.onmessage = null;
       worker.terminate();
     }
     pool.length = 0;
     free.length = 0;
+    yielding.length = 0;
     queued = [];
   }
   return { queue, stop };
@@ -597,12 +782,13 @@ function trimmed(runs: readonly Kept[]): readonly Kept[] {
   });
 }
 
-// How many workers draw a run, search one, try one at an age, or count
-// one on each share of the spending, between them: one for each core
-// the browser says it has, up to mostWorkers, and one where it says
-// none or gives no count at all, each run its own, so two runs drawn
-// side by side start twice as many. WebKit says four on fewer than
-// eight cores and eight on more, whatever the device holds.
+// How many workers draw a run, search one, try one at an age, count
+// one on each share of the spending, or evaluate factor sensitivity,
+// between them: one for each core the browser says it has, up to
+// mostWorkers, and one where it says none or gives no count at all,
+// each run its own, so two runs drawn side by side start twice as many.
+// WebKit says four on fewer than eight cores and eight on more,
+// whatever the device holds.
 function workersOf(): number {
   const cores = navigator.hardwareConcurrency;
   return Number.isFinite(cores) ? Math.min(mostWorkers, Math.max(1, cores)) : 1;

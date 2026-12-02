@@ -28,17 +28,38 @@ export interface Tried extends Omit<Slice, "count" | "from"> {
   readonly trial: Trial;
 }
 
+// A batch of futures from a run tried again under one trial, as a
+// worker is handed one in factor sensitivity: what the run is drawn
+// over and its seed, with the futures' places in the run and what they
+// are tried at.
+export interface TriedBatch extends Omit<Slice, "count" | "from"> {
+  readonly futures: readonly number[];
+  readonly trial: Trial;
+}
+
 // A worker drawing the plan's futures off the page's thread: handed a
 // slice of a run, it draws the futures the run holds there and hands
-// them back, in the order the run holds them, and handed a future to
-// try, whether it lasts so. What it is handed is typed rather than
-// parsed: it is the page's own values, typed where the page posted them
-// and copied across whole, not anything from outside the app.
-addEventListener("message", ({ data }: MessageEvent<Slice | Tried>) => {
-  if ("trial" in data) {
-    postMessage(lastsTried(data.accounts, data.schedule, data));
-    return;
-  }
-  const stream = futuresOf(data.accounts, data.schedule, data);
-  postMessage(Array.from({ length: data.count }, () => stream.next().value));
-});
+// them back, in the order the run holds them; handed a batch of futures
+// to try, whether each lasts so; and handed a single future to try,
+// whether it lasts so. What it is handed is typed rather than parsed:
+// it is the page's own values, typed where the page posted them and
+// copied across whole, not anything from outside the app.
+addEventListener(
+  "message",
+  ({ data }: MessageEvent<Slice | Tried | TriedBatch>) => {
+    if ("futures" in data) {
+      postMessage(
+        data.futures.map((future) =>
+          lastsTried(data.accounts, data.schedule, { ...data, future }),
+        ),
+      );
+      return;
+    }
+    if ("trial" in data) {
+      postMessage(lastsTried(data.accounts, data.schedule, data));
+      return;
+    }
+    const stream = futuresOf(data.accounts, data.schedule, data);
+    postMessage(Array.from({ length: data.count }, () => stream.next().value));
+  },
+);
