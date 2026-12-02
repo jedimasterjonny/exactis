@@ -42,4 +42,31 @@ describe("TextField", () => {
       "As it appears on the statement",
     );
   });
+
+  it("links a native datalist only when given non-empty suggestions", () => {
+    const { rerender } = render(<TextField label="Group" suggestions={[]} />);
+
+    const plain = screen.getByRole("textbox", { name: "Group" });
+    expect(plain).not.toHaveAttribute("list");
+
+    rerender(
+      <TextField
+        label="Group"
+        suggestions={["Alex schooling", "Sam schooling"]}
+      />,
+    );
+
+    const combo = screen.getByRole("combobox", { name: "Group" });
+    const listId = combo.getAttribute("list");
+    expect(listId).not.toBeNull();
+    // eslint-disable-next-line testing-library/no-node-access -- datalist and its option elements have no accessible role query in jsdom
+    const datalist = document.getElementById(listId ?? "");
+    expect(datalist?.tagName).toBe("DATALIST");
+    // eslint-disable-next-line testing-library/no-node-access -- option values inside a datalist are read off the datalist element
+    const options = datalist?.querySelectorAll("option") ?? [];
+    expect(Array.from(options, (option) => option.value)).toStrictEqual([
+      "Alex schooling",
+      "Sam schooling",
+    ]);
+  });
 });
