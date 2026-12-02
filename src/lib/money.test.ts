@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  chancePoints,
   currencyFormatOf,
   formatAxisGbp,
   formatChance,
@@ -52,6 +53,19 @@ describe("formatAxisGbp", () => {
     expect(formatAxisGbp(750)).toBe("£750");
     expect(formatAxisGbp(-1500000)).toBe("−£1.5m");
     expect(formatAxisGbp(-250000)).toBe("−£250k");
+  });
+});
+
+describe("chancePoints", () => {
+  it("returns the floored whole percentage points matching formatChance, including IEEE-754 edge cases", () => {
+    expect(chancePoints(0)).toBe(0);
+    expect(chancePoints(0.001)).toBe(1);
+    expect(chancePoints(0.29)).toBe(29);
+    expect(chancePoints(0.57)).toBe(57);
+    expect(chancePoints(0.899)).toBe(89);
+    expect(chancePoints(0.9)).toBe(90);
+    expect(chancePoints(0.999)).toBe(99);
+    expect(chancePoints(1)).toBe(100);
   });
 });
 

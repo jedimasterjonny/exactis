@@ -186,6 +186,12 @@ const chancePercent = new Intl.NumberFormat("en-GB", {
   style: "percent",
 });
 
+// The whole percentage points formatChance shows for a chance, so
+// ranking, deltas and bar endpoints agree with the figure on screen.
+export function chancePoints(value: number): number {
+  return Number.parseInt(formatChance(value), 10);
+}
+
 export function formatChance(value: number): string {
   return chancePercent.format(value > 0 ? Math.max(value, 0.01) : value);
 }
