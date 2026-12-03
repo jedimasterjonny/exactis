@@ -36,7 +36,7 @@ export function FuturesDrawn({ plan, spread }: FuturesDrawnProps): JSX.Element {
     Object.keys(plan.accountRates).length > 0;
   return (
     <SectionCard
-      label={subsectionLabel(chance, 5)}
+      label={subsectionLabel(chance, 6)}
       title="What the futures are drawn from"
     >
       <CardContent className="grid gap-4">

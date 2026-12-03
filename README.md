@@ -15,9 +15,10 @@ in Postgres on Neon and the app on Vercel.
   retirement is on conditions, a draggable retirement age.
 - Chance of success — the plan across a thousand simulated futures of the
   markets, and where it breaks: the retirement age and the share of the spending
-  planned that nine in ten of them last on, and how many last at a retirement
-  age tried and on each share of the spending. Every future is also drawn as a
-  cell of its own, and any one of them can be lived through year by year.
+  planned that nine in ten of them last on, how many last at a retirement age
+  tried and on each share of the spending, and which choices and assumptions
+  move the chance most. Every future is also drawn as a cell of its own, and any
+  one of them can be lived through year by year.
 - Accounts & assets — the owners and children, and every balance, house, car and
   debt.
 - Income & expenses — the income and expense lines, the milestones, and what a

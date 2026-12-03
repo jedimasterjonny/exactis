@@ -141,7 +141,7 @@ describe("FuturesWall", () => {
     expect(
       within(
         screen.getByRole("region", { name: "The futures, one by one" }),
-      ).getByText("Sect. II.vi"),
+      ).getByText("Sect. II.vii"),
     ).toHaveClass("label");
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
     expect(

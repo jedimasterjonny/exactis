@@ -8,7 +8,7 @@ import type { Account } from "@/data/accounts";
 import type { Milestone } from "@/data/milestones";
 import type { Plan, Spread } from "@/data/plan";
 import type { Schedule } from "@/engine/cash-flow";
-import type { Future } from "@/engine/futures";
+import type { Breaks, Future } from "@/engine/futures";
 
 import { Caution } from "@/components/app/molecules/caution";
 import { FuturesBreaks } from "@/components/app/organisms/futures-breaks";
@@ -16,6 +16,7 @@ import { FuturesCount } from "@/components/app/organisms/futures-count";
 import { FuturesDrawn } from "@/components/app/organisms/futures-drawn";
 import { FuturesFan } from "@/components/app/organisms/futures-fan";
 import { FuturesOutcomes } from "@/components/app/organisms/futures-outcomes";
+import { FuturesSensitivity } from "@/components/app/organisms/futures-sensitivity";
 import { FuturesWall } from "@/components/app/organisms/futures-wall";
 import { MilestoneSpreads } from "@/components/app/organisms/milestone-spreads";
 import { ageIn } from "@/data/plan";
@@ -32,6 +33,7 @@ import {
   useLastingAt,
   useLastingOn,
   usePool,
+  useSensitivity,
 } from "@/hooks/use-futures";
 
 interface ChanceBoardProps {
@@ -49,19 +51,23 @@ interface ChanceBoardProps {
 // how many last on each share of the spending and a retirement age to
 // try there, the run fanned over the plan's years, with how many have
 // run out of money by each year's end beneath it once the run is whole,
-// every milestone and when the run reaches it, and the count beneath
-// them. The screen reads the run
-// and hands the futures down, since its header reads them too, so the
-// board reads none of its own. The plan at its own rates is read as a
-// future, for what it is worth at the end beside the middle future and
-// as its owner retires, which the futures that last are graded against.
-// A plan that falls short even at its own rates is said to before what
-// the futures come to, since the chance then reads how often the
-// markets would carry a plan that does not work as it stands. The fan
-// is described by the sentence saying how many futures last, through an
-// id of the board's own. What the run was drawn from follows the count,
-// and every future of the run as a cell of its own, with one lived
-// through, closes the screen, beneath every card a landing could move.
+// every milestone and when the run reaches it, which choices and
+// assumptions move the chance most (FuturesSensitivity, computed once
+// the spending shares land), and the count beneath them. The screen
+// reads the run and hands the futures down, since its header reads them
+// too, so the board reads none of its own. The plan at its own rates is
+// read as a future, for what it is worth at the end beside the middle
+// future and as its owner retires, which the futures that last are
+// graded against. A plan that falls short even at its own rates is said
+// to before what the futures come to, since the chance then reads how
+// often the markets would carry a plan that does not work as it stands.
+// The fan is described by the sentence saying how many futures last,
+// through an id of the board's own. What the run was drawn from follows
+// the count, and every future of the run as a cell of its own, with one
+// lived through, closes the screen, beneath every card a landing could
+// move. BreaksSection and SensitivitySection hold their own worker
+// progress hooks so progress ticks and retirement-age tries never
+// re-render the fan, milestones or wall.
 export function ChanceBoard({
   accounts,
   futures,
@@ -83,6 +89,11 @@ export function ChanceBoard({
     () => gradingOf(asProjected, plan),
     [asProjected, plan],
   );
+  const pool = usePool(accounts, schedule, { plan, spread });
+  const breaks = useBreaks(pool, {
+    futures: isDone ? futures : undefined,
+    plan,
+  });
   return (
     <>
       <AtItsRates future={asProjected} plan={plan} />
@@ -94,17 +105,7 @@ export function ChanceBoard({
         plan={plan}
         reading={reading}
       />
-      {isDone ? (
-        <Searched
-          accounts={accounts}
-          futures={futures}
-          plan={plan}
-          schedule={schedule}
-          spread={spread}
-        />
-      ) : (
-        <FuturesBreaks plan={plan} />
-      )}
+      <BreaksSection breaks={breaks} isDone={isDone} plan={plan} pool={pool} />
       <FuturesFan
         aria-describedby={headlineId}
         futures={futures}
@@ -116,6 +117,14 @@ export function ChanceBoard({
         futures={futures}
         milestones={milestones}
         plan={plan}
+        schedule={schedule}
+      />
+      <SensitivitySection
+        accounts={accounts}
+        baseline={isDone ? reading.chance : undefined}
+        breaks={breaks}
+        plan={plan}
+        pool={pool}
         schedule={schedule}
       />
       <FuturesCount
@@ -174,33 +183,60 @@ function AtItsRates({
   return null;
 }
 
-// Where the plan breaks, over the run searched once it is drawn whole,
-// in a component of its own so the search starts only once the run it
-// searches is drawn, and never on workers beside the run's own; with
-// the retirement age tried there, as useLastingAt holds it, and how
-// many futures last on each share of the spending, as useLastingOn
-// counts them, neither of which changes anything else. The search, the
-// age tried and the shares share one pool of workers, kept for as long
-// as the card is shown over the run.
-function Searched({
-  accounts,
-  futures,
+function BreaksSection({
+  breaks,
+  isDone,
   plan,
-  schedule,
-  spread,
-}: Pick<
-  ChanceBoardProps,
-  "accounts" | "futures" | "plan" | "schedule" | "spread"
->): JSX.Element {
-  const pool = usePool(accounts, schedule, { plan, spread });
-  const breaks = useBreaks(pool, { futures, plan });
+  pool,
+}: {
+  readonly breaks: Breaks | undefined;
+  readonly isDone: boolean;
+  readonly plan: Plan;
+  readonly pool: ReturnType<typeof usePool>;
+}): JSX.Element {
   const tried = useLastingAt(pool, { breaks, plan });
   const { done, lasting } = useLastingOn(pool, { breaks });
-  return (
+  return isDone ? (
     <FuturesBreaks
       plan={plan}
       searched={{ breaks, done, lasting }}
       tried={tried}
+    />
+  ) : (
+    <FuturesBreaks plan={plan} />
+  );
+}
+
+function SensitivitySection({
+  accounts,
+  baseline,
+  breaks,
+  plan,
+  pool,
+  schedule,
+}: {
+  readonly accounts: readonly Account[];
+  readonly baseline: number | undefined;
+  readonly breaks: Breaks | undefined;
+  readonly plan: Plan;
+  readonly pool: ReturnType<typeof usePool>;
+  readonly schedule: Schedule;
+}): JSX.Element {
+  const { done, isCounting, sensitivity } = useSensitivity(pool, {
+    accounts,
+    breaks,
+    plan,
+    schedule,
+  });
+  return (
+    <FuturesSensitivity
+      accounts={accounts}
+      baseline={baseline}
+      done={done}
+      isCounting={isCounting}
+      plan={plan}
+      schedule={schedule}
+      sensitivity={sensitivity}
     />
   );
 }

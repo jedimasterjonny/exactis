@@ -124,7 +124,7 @@ export const tabs: readonly Screen[] = [
 
 // Section numerals are roman, decorative and consistent, never the only
 // way to identify a screen. There are nine screens and no screen has
-// more than six cards, so the numerals are listed rather than worked
+// more than seven cards, so the numerals are listed rather than worked
 // out; a place past the list is written in figures, so it shows rather
 // than vanishing.
 const numerals = [

@@ -173,6 +173,16 @@ describe("ChanceScreen", () => {
     expect(within(fan()).getAllByRole("paragraph").at(-1)).toHaveTextContent(
       "The share out of money is drawn once all the futures are in.",
     );
+    const sensitivity = screen.getByRole("region", {
+      name: "What moves the chance",
+    });
+    expect(within(sensitivity).getAllByRole("paragraph")[0]).toHaveTextContent(
+      "Each change is tried once the spending shares are counted.",
+    );
+    expect(within(sensitivity).getByText("The plan")).toBeInTheDocument();
+    expect(
+      within(sensitivity).queryByRole("progressbar"),
+    ).not.toBeInTheDocument();
     expect(
       await within(screen.getByRole("banner")).findByText(
         "1,000 futures, age 34 to 37",
@@ -240,6 +250,13 @@ describe("ChanceScreen", () => {
     expect(within(breaks()).getAllByRole("paragraph")[0]).toHaveTextContent(
       "The search starts once the futures are drawn.",
     );
+    const sensitivity = screen.getByRole("region", {
+      name: "What moves the chance",
+    });
+    expect(within(sensitivity).getByText("Sect. II.iv")).toHaveClass("label");
+    expect(within(sensitivity).getAllByRole("paragraph")[0]).toHaveTextContent(
+      "Each change is tried once the spending shares are counted.",
+    );
     expect(field("Retirement age to try", breaks())).toBeDisabled();
     expect(started).toHaveLength(2);
     await within(screen.getByRole("banner")).findByText(
@@ -286,6 +303,16 @@ describe("ChanceScreen", () => {
     expect(within(fan()).getAllByRole("paragraph").at(-1)).toHaveTextContent(
       "The share out of money is drawn once all the futures are in.",
     );
+    const sensitivity = screen.getByRole("region", {
+      name: "What moves the chance",
+    });
+    expect(within(sensitivity).getAllByRole("paragraph")[0]).toHaveTextContent(
+      "Each change is tried once the spending shares are counted.",
+    );
+    expect(within(sensitivity).getByText("The plan")).toBeInTheDocument();
+    expect(
+      within(sensitivity).queryByRole("progressbar"),
+    ).not.toBeInTheDocument();
 
     await header.findByText(
       "1,000 futures, age 34 to 37",
