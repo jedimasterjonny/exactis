@@ -276,7 +276,7 @@ export function FuturesWall({
           {isSorted ? "By how they end" : "As drawn"}
         </LabelledSwitch>
       }
-      label={subsectionLabel(chance, 6)}
+      label={subsectionLabel(chance, 7)}
       title="The futures, one by one"
     >
       <CardContent className="grid grid-cols-1 gap-8">

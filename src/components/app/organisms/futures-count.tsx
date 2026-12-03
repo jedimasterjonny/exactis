@@ -50,7 +50,7 @@ export function FuturesCount({
   const held = (figure: string): string => (isEmpty ? "…" : figure);
   return (
     <SectionCard
-      label={subsectionLabel(chance, 4)}
+      label={subsectionLabel(chance, 5)}
       title="How many futures last"
     >
       <CardContent>

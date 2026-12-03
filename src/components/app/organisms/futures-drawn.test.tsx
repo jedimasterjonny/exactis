@@ -40,7 +40,7 @@ describe("FuturesDrawn", () => {
       name: "What the futures are drawn from",
     });
 
-    expect(within(card).getByText("Sect. II.v")).toHaveClass("label");
+    expect(within(card).getByText("Sect. II.vi")).toHaveClass("label");
     expect(
       within(sheet)
         .getAllByRole("row")
