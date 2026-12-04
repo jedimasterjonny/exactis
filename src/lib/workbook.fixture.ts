@@ -24,6 +24,7 @@ export function workbookFrom(
 // place in the list. For tests.
 export function workbookOf(
   sheets: Readonly<Record<string, Written>>,
+  modified?: string,
 ): Uint8Array {
   const strings: string[] = [];
   const names = Object.keys(sheets);
@@ -34,6 +35,9 @@ export function workbookOf(
   const pointed = names.map((_, index) => relationshipOf(index));
   const kept = strings.map((text) => "<si><t>" + text + "</t></si>");
   return workbookFrom({
+    ...(modified !== undefined && {
+      "docProps/core.xml": `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dcterms:modified xsi:type="dcterms:W3CDTF">${modified}</dcterms:modified></cp:coreProperties>`,
+    }),
     "xl/_rels/workbook.xml.rels": `<Relationships>${pointed.join("")}</Relationships>`,
     "xl/sharedStrings.xml": `<sst>${kept.join("")}</sst>`,
     "xl/workbook.xml": `<workbook><sheets>${listed.join("")}</sheets></workbook>`,

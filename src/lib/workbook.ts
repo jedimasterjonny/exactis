@@ -23,6 +23,8 @@ const cellTag = /<c\b([^>]*?)(?:\/>|>(.*?)<\/c>)/gs;
 const itemTag = /<si\b[^>]*?(?:\/>|>(.*?)<\/si>)/gs;
 const textTag = /<t\b[^>]*?(?:\/>|>(.*?)<\/t>)/gs;
 const valueTag = /<v>(.*?)<\/v>/s;
+const modifiedTag =
+  /<dcterms:modified\b[^>]*?(?:\/>|>(.*?)<\/dcterms:modified>)/s;
 const attribute = /\s([\w:]+)="([^"]*)"/g;
 const place = /^([A-Z]+)\d+$/;
 
@@ -41,6 +43,7 @@ const mostFiles = 1000;
 // The parts a workbook is read for, named one by one; its sheets are
 // wanted by the prefix they are kept under instead, in isPartRead.
 const workbookParts: ReadonlySet<string> = new Set([
+  "docProps/core.xml",
   "xl/_rels/workbook.xml.rels",
   "xl/sharedStrings.xml",
   "xl/workbook.xml",
@@ -68,11 +71,22 @@ const entities: ReadonlyMap<string, string> = new Map([
 // see. What the reader cannot find is refused in words naming it, since
 // the screen says why a file was not pulled.
 export function readSheet(workbook: Uint8Array, name: string): readonly Row[] {
+  return readWorkbook(workbook).sheet(name);
+}
+
+// Opens an Excel workbook once, exposing its docProps/core.xml
+// modification timestamp (or null when absent or empty) and a sheet
+// reader backed by the shared unzip and string table.
+export function readWorkbook(workbook: Uint8Array): {
+  readonly modified: null | string;
+  readonly sheet: (name: string) => readonly Row[];
+} {
   const parts = unzipped(workbook, "The workbook is not a zip", isPartRead);
   const strings = stringsOf(parts);
-  return [...partOf(parts, sheetPath(parts, name)).matchAll(rowTag)].map(
-    ([, cells]) => rowOf(cells ?? "", strings),
-  );
+  return {
+    modified: modifiedOf(parts),
+    sheet: (name: string): readonly Row[] => rowsOf(parts, name, strings),
+  };
 }
 
 // The files a zip holds by their paths, or a refusal in the words given
@@ -189,6 +203,16 @@ function isPartRead(path: string): boolean {
   return workbookParts.has(path) || path.startsWith("xl/worksheets/");
 }
 
+function modifiedOf(parts: Unzipped): null | string {
+  if (parts["docProps/core.xml"] === undefined) {
+    return null;
+  }
+  const value = modifiedTag
+    .exec(partOf(parts, "docProps/core.xml"))?.[1]
+    ?.trim();
+  return value === undefined || value === "" ? null : value;
+}
+
 function partOf(parts: Unzipped, path: string): string {
   const part = parts[path];
   if (part === undefined) {
@@ -207,8 +231,19 @@ function rowOf(cells: string, strings: readonly string[]): Row {
   );
 }
 
+function rowsOf(
+  parts: Unzipped,
+  name: string,
+  strings: readonly string[],
+): readonly Row[] {
+  return [...partOf(parts, sheetPath(parts, name)).matchAll(rowTag)].map(
+    ([, cells]) => rowOf(cells ?? "", strings),
+  );
+}
+
 // Where the workbook keeps the sheet of that name: the sheet names the
-// relationship that points at its part, relative to the workbook's.
+// relationship that points at its part, relative to the workbook's or
+// rooted at the package root with a leading slash.
 function sheetPath(parts: Unzipped, name: string): string {
   const sheet = tagsOf(partOf(parts, "xl/workbook.xml"), sheetTag).find(
     (attributes) => attributes.get("name")?.trim() === name,
@@ -225,7 +260,7 @@ function sheetPath(parts: Unzipped, name: string): string {
   if (target === undefined) {
     throw new Refusal(`The workbook does not say where its sheet ${name} is`);
   }
-  return `xl/${target}`;
+  return target.startsWith("/") ? target.slice(1) : `xl/${target}`;
 }
 
 function stringAt(strings: readonly string[], index: number): string {

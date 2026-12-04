@@ -38,43 +38,74 @@ export async function download(
 // and optional outer abort signal (for batch time budgets).
 export async function downloadBounded(
   address: Request | string,
-  {
-    limit = defaultLimit,
-    patience = defaultPatience,
-    signal,
-    what,
-    who,
-  }: DownloadOptions,
+  options: DownloadOptions,
 ): Promise<string | Uint8Array> {
   try {
-    const timeout = AbortSignal.timeout(patience);
-    const response = await fetch(address, {
-      cache: "no-store",
-      redirect: "manual",
-      signal:
-        signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
-    });
+    const response = await fetched(address, options);
     if (!response.ok) {
       await response.body?.cancel();
-      return `${who} answered ${String(response.status)} rather than sending ${what}`;
+      return `${options.who} answered ${String(response.status)} rather than sending ${options.what}`;
     }
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let size = 0;
-    for await (const chunk of response.body ?? []) {
-      size += chunk.length;
-      if (size > limit) {
-        return `${who} sent more than ${limitLabelOf(limit)}, far past the size of ${what}`;
-      }
-      chunks.push(chunk);
-    }
-    return await new Blob(chunks).bytes();
+    return await readBody(response, options);
   } catch {
-    return `${who} did not send ${what}`;
+    return `${options.who} did not send ${options.what}`;
   }
+}
+
+// Hardened fetch that treats HTTP 404 as a clean absence (returning
+// null after cancelling the response body) while reporting redirects,
+// other non-2xx statuses, timeouts, aborts, and byte-limit breaches as
+// human-readable error strings. Used when probing annual edition URLs.
+export async function downloadIfFound(
+  address: Request | string,
+  options: DownloadOptions,
+): Promise<null | string | Uint8Array> {
+  try {
+    const response = await fetched(address, options);
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return `${options.who} answered ${String(response.status)} rather than sending ${options.what}`;
+    }
+    return await readBody(response, options);
+  } catch {
+    return `${options.who} did not send ${options.what}`;
+  }
+}
+
+async function fetched(
+  address: Request | string,
+  { patience = defaultPatience, signal }: DownloadOptions,
+): Promise<Response> {
+  const timeout = AbortSignal.timeout(patience);
+  return fetch(address, {
+    cache: "no-store",
+    redirect: "manual",
+    signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+  });
 }
 
 function limitLabelOf(bytes: number): string {
   return bytes >= 1_000_000
     ? `${String(Math.round(bytes / 1_000_000))} MB`
     : `${String(Math.round(bytes / 1000))} KB`;
+}
+
+async function readBody(
+  response: Response,
+  { limit = defaultLimit, what, who }: DownloadOptions,
+): Promise<string | Uint8Array> {
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    if (size > limit) {
+      return `${who} sent more than ${limitLabelOf(limit)}, far past the size of ${what}`;
+    }
+    chunks.push(chunk);
+  }
+  return new Blob(chunks).bytes();
 }

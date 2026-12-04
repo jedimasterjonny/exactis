@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Refusal } from "@/lib/answer";
 import { workbookFrom, workbookOf } from "@/lib/workbook.fixture";
 
-import { readSheet, unzipped } from "./workbook";
+import { readSheet, readWorkbook, unzipped } from "./workbook";
 
 // A workbook holding one sheet, Sheet1, of the XML given, and the
 // strings given kept once for it.
@@ -325,6 +325,93 @@ describe("readSheet", () => {
     expect(() =>
       readSheet(oneSheet('<row r="1"><c r="4"><v>1</v></c></row>'), "Sheet1"),
     ).toThrow(new Refusal("The workbook has a cell in no column it names"));
+  });
+
+  // Some OOXML producers write root-relative targets such as
+  // "/xl/worksheets/sheet1.xml" instead of "worksheets/sheet1.xml".
+  it("normalizes root-relative sheet relationship targets", () => {
+    const workbook = workbookFrom({
+      "xl/_rels/workbook.xml.rels":
+        '<Relationships><Relationship Id="rId1" Target="/xl/worksheets/sheet1.xml"/></Relationships>',
+      "xl/workbook.xml":
+        '<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      "xl/worksheets/sheet1.xml":
+        '<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>',
+    });
+
+    expect(readSheet(workbook, "Sheet1")).toStrictEqual([new Map([[0, 7]])]);
+  });
+});
+
+describe("readWorkbook", () => {
+  it("reads multiple sheets and docProps/core.xml modified timestamp in one unzip", () => {
+    const workbook = workbookOf(
+      Object.fromEntries([
+        [
+          "Correlation",
+          [
+            ["Asset", "A"],
+            ["A", 1],
+          ],
+        ],
+        ["Expected Risk and Return", [["Asset Class", "Geometric Return"]]],
+      ]),
+      "2026-01-27T22:48:03Z",
+    );
+    const opened = readWorkbook(workbook);
+
+    expect(opened.modified).toBe("2026-01-27T22:48:03Z");
+    expect(opened.sheet("Expected Risk and Return")).toStrictEqual([
+      new Map([
+        [0, "Asset Class"],
+        [1, "Geometric Return"],
+      ]),
+    ]);
+    expect(opened.sheet("Correlation")).toStrictEqual([
+      new Map([
+        [0, "Asset"],
+        [1, "A"],
+      ]),
+      new Map<number, number | string>([
+        [0, "A"],
+        [1, 1],
+      ]),
+    ]);
+  });
+
+  it("returns null modified when docProps/core.xml or dcterms:modified is missing or empty", () => {
+    expect(
+      readWorkbook(workbookOf(Object.fromEntries([["Sheet1", [[1]]]])))
+        .modified,
+    ).toBeNull();
+    expect(
+      readWorkbook(
+        workbookFrom({
+          "docProps/core.xml":
+            "<cp:coreProperties><dcterms:modified/></cp:coreProperties>",
+          "xl/_rels/workbook.xml.rels":
+            '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+          "xl/workbook.xml":
+            '<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+          "xl/worksheets/sheet1.xml":
+            '<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>',
+        }),
+      ).modified,
+    ).toBeNull();
+    expect(
+      readWorkbook(
+        workbookFrom({
+          "docProps/core.xml":
+            "<cp:coreProperties><dcterms:modified>   </dcterms:modified></cp:coreProperties>",
+          "xl/_rels/workbook.xml.rels":
+            '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+          "xl/workbook.xml":
+            '<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+          "xl/worksheets/sheet1.xml":
+            '<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>',
+        }),
+      ).modified,
+    ).toBeNull();
   });
 });
 
