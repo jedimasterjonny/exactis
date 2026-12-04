@@ -3,7 +3,7 @@ import type { Mock } from "vitest";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { download, downloadBounded } from "./download";
+import { download, downloadBounded, downloadIfFound } from "./download";
 
 const address = "https://example.com/latest.zip";
 
@@ -161,5 +161,68 @@ describe("download", () => {
     controller.abort();
     expect(seenSignal?.aborted).toBe(true);
     expect(await pending).toBe("Yahoo Finance did not send quotes");
+  });
+});
+
+describe("downloadIfFound", () => {
+  it("returns null on HTTP 404 after cancelling the body, and streams bytes on 200", async () => {
+    const missing = new Response("Not Found", { status: 404 });
+    sourceSends(missing);
+
+    expect(
+      await downloadIfFound(address, {
+        patience: 4000,
+        what: "its workbook",
+        who: "BNY",
+      }),
+    ).toBeNull();
+    expect(missing.bodyUsed).toBe(true);
+
+    sourceSends(new Response(new Uint8Array([9, 8, 7])));
+
+    expect(
+      await downloadIfFound(address, {
+        patience: 4000,
+        what: "its workbook",
+        who: "BNY",
+      }),
+    ).toStrictEqual(new Uint8Array([9, 8, 7]));
+  });
+
+  it("reports non-404 errors, redirects, byte-limit breaches, and network failures as strings", async () => {
+    const forbidden = new Response("Forbidden", { status: 403 });
+    sourceSends(forbidden);
+
+    expect(
+      await downloadIfFound(address, { what: "its workbook", who: "BNY" }),
+    ).toBe("BNY answered 403 rather than sending its workbook");
+    expect(forbidden.bodyUsed).toBe(true);
+
+    sourceSends(
+      new Response(null, {
+        headers: { location: "https://elsewhere.example.com/" },
+        status: 302,
+      }),
+    );
+    expect(
+      await downloadIfFound(address, { what: "its workbook", who: "BNY" }),
+    ).toBe("BNY answered 302 rather than sending its workbook");
+
+    sourceSends(new Response(new Uint8Array(600_000)));
+    expect(
+      await downloadIfFound(address, {
+        limit: 512_000,
+        what: "its workbook",
+        who: "BNY",
+      }),
+    ).toBe("BNY sent more than 512 KB, far past the size of its workbook");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new DOMException("aborted", "AbortError")),
+    );
+    expect(
+      await downloadIfFound(address, { what: "its workbook", who: "BNY" }),
+    ).toBe("BNY did not send its workbook");
   });
 });
