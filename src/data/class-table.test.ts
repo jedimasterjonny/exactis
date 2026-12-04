@@ -10,7 +10,7 @@ import {
   tableNames,
   tableSedols,
 } from "./class-table";
-import { cma, mappings } from "./cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "./cma.fixture";
 import { targets } from "./targets.fixture";
 
 // August's vintage as the fixture prices it, with the sterling classes
@@ -106,6 +106,107 @@ describe("suggestedClass", () => {
   it("holds each name once", () => {
     expect(new Set(tableNames).size).toBe(tableNames.length);
   });
+
+  // BNY Investments' 2026 GBP classes match disjointly from BlackRock's,
+  // with exact-match-first fallbacks ahead of proxies and UK Gilt 3-5
+  // Year matching Short-dated gilts while BlackRock still leaves it
+  // unmapped.
+  it("suggests each category onto its BNY class with exact-match-first fallbacks", () => {
+    const bnyFull: Cma = {
+      ...bnyCma,
+      assets: [
+        ...bnyCma.assets,
+        { name: "EMU Equity", rate: 0.065, sleeve: "stocks" },
+        { name: "Japan Equity", rate: 0.061, sleeve: "stocks" },
+        { name: "UK Gilt", rate: 0.042, sleeve: "bonds" },
+        { name: "UK Corporate", rate: 0.048, sleeve: "bonds" },
+      ],
+    };
+    const bnyWithout = (...names: readonly string[]): Cma => ({
+      ...bnyFull,
+      assets: bnyFull.assets.filter(({ name }) => !names.includes(name)),
+    });
+    const bnyWith = (name: string): Cma => ({
+      ...bnyFull,
+      assets: [...bnyFull.assets, { name, rate: 0.07, sleeve: "stocks" }],
+    });
+
+    expect(
+      [
+        "World ex-U.K.",
+        "FTSE USA",
+        "FTSE All-Share",
+        "FTSE Emerging",
+        "Europe ex-U.K.",
+        "Japan",
+        "Asia Pacific ex-Japan",
+        "US small cap",
+        "Global small cap",
+        "Global Aggregate",
+        "U.K. gilts",
+        "Index-linked gilts",
+        "Sterling corporate bonds",
+        "Cash",
+        "Short-dated gilts",
+      ].map((name) => [name, suggestedClass(name, bnyFull)]),
+    ).toStrictEqual([
+      ["World ex-U.K.", "Developed ex UK Equity"],
+      ["FTSE USA", "US Equity"],
+      ["FTSE All-Share", "UK Equity"],
+      ["FTSE Emerging", "Emerging Market Equity"],
+      ["Europe ex-U.K.", "EMU Equity"],
+      ["Japan", "Japan Equity"],
+      ["Asia Pacific ex-Japan", "Developed ex UK Equity"],
+      ["US small cap", "US Equity"],
+      ["Global small cap", "Global Equity"],
+      ["Global Aggregate", "Global Aggregate (Hedged)"],
+      ["U.K. gilts", "UK Gilt"],
+      ["Index-linked gilts", "UK Inflation Linked"],
+      ["Sterling corporate bonds", "UK Corporate"],
+      ["Cash", "3 Month Gilt"],
+      ["Short-dated gilts", "UK Gilt 3-5 Year"],
+    ]);
+
+    expect(
+      suggestedClass("Europe ex-U.K.", bnyWith("Europe ex UK Equity")),
+    ).toBe("Europe ex UK Equity");
+    expect(suggestedClass("Europe ex-U.K.", bnyWith("Europe Equity"))).toBe(
+      "Europe Equity",
+    );
+    expect(suggestedClass("US small cap", bnyWith("US Small Cap Equity"))).toBe(
+      "US Small Cap Equity",
+    );
+    expect(suggestedClass("US small cap", bnyWith("US Small Cap"))).toBe(
+      "US Small Cap",
+    );
+    expect(
+      suggestedClass("Global small cap", bnyWith("Global Small Cap Equity")),
+    ).toBe("Global Small Cap Equity");
+    expect(
+      suggestedClass("Global small cap", bnyWith("Global Small Cap")),
+    ).toBe("Global Small Cap");
+    expect(
+      suggestedClass("Pacific ex-Japan", bnyWith("Pacific ex Japan Equity")),
+    ).toBe("Pacific ex Japan Equity");
+    expect(suggestedClass("Japan", bnyWithout("Japan Equity"))).toBe(
+      "Developed ex UK Equity",
+    );
+    expect(
+      suggestedClass(
+        "Global Aggregate",
+        bnyWithout("Global Aggregate (Hedged)"),
+      ),
+    ).toBe("Global Aggregate");
+    expect(
+      suggestedClass("UK equity", {
+        ...bnyWithout("UK Equity"),
+        assets: [
+          ...bnyWithout("UK Equity").assets,
+          { name: "UK Large Cap", rate: 0.07, sleeve: "stocks" },
+        ],
+      }),
+    ).toBe("UK Large Cap");
+  });
 });
 
 describe("suggestedMappings", () => {
@@ -145,6 +246,14 @@ describe("suggestedMappings", () => {
     expect(
       suggestedMappings(august, targets, []).map(({ asset }) => asset),
     ).not.toContain("UK cash");
+  });
+
+  it("maps unmapped categories onto BNY classes while keeping priced BNY choices", () => {
+    const usa = targets.categories.find(({ name }) => name === "FTSE USA");
+
+    expect(suggestedMappings(bnyCma, targets, bnyMappings)).toStrictEqual([
+      { asset: "US Equity", category: usa?.id },
+    ]);
   });
 });
 

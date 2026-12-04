@@ -1,7 +1,7 @@
 import type { Cma, Mapping, Sleeve } from "@/data/cma";
 import type { Target, Targets } from "@/data/targets";
 
-import { globalBonds } from "@/data/cma";
+import { globalBondsByHouse } from "@/data/cma";
 
 // A cut of a fund's index by size, as the S&P's own indices cut the US
 // market: the index it is, the names a category standing for it goes
@@ -43,18 +43,22 @@ interface Standing {
   readonly sleeve: Sleeve;
 }
 
-// The class of BlackRock's sterling block a category is suggested onto
-// by its name, as the manual method mapped Portfolio Performance's
-// categories and as that mapping stood up to the August 2026 workbook,
-// and the LifeStrategy fund the category stands for, as LifeStrategy
-// 80% Equity held its eleven funds in August 2026, LifeStrategy 100%
-// Equity's seven among them in September. Where no class is
-// the category's own, the nearest is named, and where the vintage may
-// or may not price the better one, both are, the better first. A name
-// the table does not hold is suggested onto nothing, since a guess from
-// words alone is worse than a category left to be chosen, and a
-// category standing for no fund is written here with none, since
-// LifeStrategy holds none of what it tracks.
+// The classes of BlackRock's sterling block and BNY Investments' GBP
+// workbook a category is suggested onto by its name, as the manual
+// method mapped Portfolio Performance's categories and as that mapping
+// stood up to the August 2026 BlackRock and 2026 BNY workbooks, and the
+// LifeStrategy fund the category stands for, as LifeStrategy 80% Equity
+// held its eleven funds in August 2026, LifeStrategy 100% Equity's
+// seven among them in September. BlackRock and BNY use disjoint class
+// names, so listing both houses' names on each entry lets suggestedClass
+// match whichever house's vintage is handed to it, better matches
+// first. Where no class is the category's own, the nearest is named,
+// and where a future edition may price a closer one, exact-match-first
+// fallbacks precede the proxy. A name the table does not hold is
+// suggested onto nothing, since a guess from words alone is worse than
+// a category left to be chosen, and a category standing for no fund is
+// written here with none, since LifeStrategy holds none of what it
+// tracks.
 const table: readonly Entry[] = [
   // MSCI World ex UK is the developed world less the UK, as the funds
   // are. An all-cap fund holds some small caps and, for FTSE's, a tenth
@@ -68,18 +72,18 @@ const table: readonly Entry[] = [
       "Global ex-UK",
       "World ex-UK",
     ],
-    ["Global ex-UK large cap equities"],
+    ["Global ex-UK large cap equities", "Developed ex UK Equity"],
     { sedol: "B59G4Q7", sleeve: "stocks" },
   ],
-  // MSCI USA. FTSE North America is a few points Canada, which sterling
-  // does not price. Vanguard US Equity Index Fund, which tracks the
-  // whole US market, cut by size as the S&P 500, MidCap 400 and
-  // SmallCap 600 hold it, at their market caps on 31 August 2026; a
-  // category for US small caps stands for the last two, as it does
-  // below.
+  // MSCI USA for BlackRock and Russell 3000 all-cap US Equity for BNY.
+  // FTSE North America is a few points Canada, which sterling does not
+  // price. Vanguard US Equity Index Fund, which tracks the whole US
+  // market, cut by size as the S&P 500, MidCap 400 and SmallCap 600
+  // hold it, at their market caps on 31 August 2026; a category for US
+  // small caps stands for the last two, as it does below.
   [
     ["S&P 500", "FTSE North America", "FTSE USA", "North America", "US equity"],
-    ["US large cap equities"],
+    ["US large cap equities", "US Equity"],
     {
       cuts: [
         { cap: 68_828_211.97, name: "S&P 500", names: ["S&P 500"] },
@@ -98,53 +102,76 @@ const table: readonly Entry[] = [
       sleeve: "stocks",
     },
   ],
-  // MSCI United Kingdom is large and mid caps. The All-Share's smaller
-  // companies, a sixth of it, have no class of their own. Vanguard FTSE
-  // UK All Share Index Unit Trust.
+  // MSCI United Kingdom is large and mid caps; BNY's UK Equity tracks
+  // FTSE All-Share directly. The All-Share's smaller companies, a sixth
+  // of it, have no class of their own in BlackRock. Vanguard FTSE UK
+  // All Share Index Unit Trust.
   [
     ["UK All Share", "FTSE All-Share", "FTSE 100", "UK equity"],
-    ["UK large cap equities"],
+    ["UK large cap equities", "UK Equity", "UK Large Cap"],
     { sedol: "B3X7QG6", sleeve: "stocks" },
   ],
   // Vanguard Emerging Markets Stock Index Fund.
   [
     ["Emerging Markets", "Global emerging markets", "FTSE Emerging"],
-    ["Emerging large cap equities"],
+    ["Emerging large cap equities", "Emerging Market Equity"],
     { sedol: "B50MZ72", sleeve: "stocks" },
   ],
-  // MSCI Europe holds the UK at a fifth or so. Europe less the UK worked
-  // out of it, or built from the euro area and Switzerland carried in,
-  // comes to 0.1 to 0.2 of a point less, too little on the category's
-  // weight to put a guessed UK share into the arithmetic. Vanguard FTSE
-  // Developed Europe ex-UK Equity Index Fund.
+  // BlackRock's MSCI Europe holds the UK at a fifth or so; Europe less
+  // the UK worked out of it comes to 0.1 to 0.2 of a point less, too
+  // little on the category's weight to put a guessed UK share into the
+  // arithmetic. BNY's 2026 GBP edition prices only EMU Equity, which
+  // omits roughly a third of developed Europe ex-UK (Switzerland and
+  // the Nordics); listing Europe ex UK Equity and Europe Equity ahead
+  // of EMU Equity matches a broader European class automatically if a
+  // later BNY edition adds one. Vanguard FTSE Developed Europe ex-UK
+  // Equity Index Fund.
   [
     ["Developed Europe ex-UK", "FTSE Developed Europe ex-UK", "Europe ex-UK"],
-    ["Europe large cap equities"],
+    [
+      "Europe large cap equities",
+      "Europe ex UK Equity",
+      "Europe Equity",
+      "EMU Equity",
+    ],
     { sedol: "B5B71H8", sleeve: "stocks" },
   ],
   // Sterling's own row while a vintage prices one, as May 2026's did,
   // otherwise the row carried in from the yen; the developed world less
-  // the UK only if neither is there. Vanguard Japan Stock Index Fund.
+  // the UK only if neither is there. BNY prices Japan Equity directly
+  // and falls back to Developed ex UK Equity if absent. Vanguard Japan
+  // Stock Index Fund.
   [
     ["Japan"],
-    ["Japan large cap equities", "Global ex-UK large cap equities"],
+    [
+      "Japan large cap equities",
+      "Global ex-UK large cap equities",
+      "Japan Equity",
+      "Developed ex UK Equity",
+    ],
     { sedol: "B50MZ94", sleeve: "stocks" },
   ],
-  // No class prices the Pacific less Japan. Its markets carried in from
-  // their own blocks and weighted as the index holds them, Australia
-  // three fifths, Hong Kong a fifth and Singapore an eighth, come to
-  // within 0.2 of a point of the developed world less the UK, where
-  // Australia alone would be 1.7 short. Vanguard Pacific ex-Japan Stock
-  // Index Fund.
+  // Neither house prices Pacific ex-Japan directly in 2026. Its markets
+  // carried in from their own blocks and weighted as the index holds
+  // them, Australia three fifths, Hong Kong a fifth and Singapore an
+  // eighth, come to within 0.2 of a point of the developed world less
+  // the UK, where Australia alone would be 1.7 short; BNY falls back to
+  // Developed ex UK Equity with Pacific ex Japan Equity ahead of it for
+  // future editions. Vanguard Pacific ex-Japan Stock Index Fund.
   [
     ["Pacific ex-Japan", "Asia Pacific ex-Japan"],
-    ["Global ex-UK large cap equities"],
+    [
+      "Global ex-UK large cap equities",
+      "Pacific ex Japan Equity",
+      "Developed ex UK Equity",
+    ],
     { sedol: "B523L31", sleeve: "stocks" },
   ],
-  // MSCI USA Small Cap, carried in from the dollar. Its upper band
-  // reaches well into the S&P 400's mid caps, so it stands for both.
-  // Global small caps price 1.15 points richer in sterling, and drift
-  // two points between blocks as their hedging does.
+  // MSCI USA Small Cap for BlackRock, carried in from the dollar. Its
+  // upper band reaches well into the S&P 400's mid caps, so it stands
+  // for both. BNY's 2026 edition prices no US small-cap row and falls
+  // back to US Equity (Russell 3000 all-cap), with exact-match-first
+  // US small-cap names ahead of it.
   [
     [
       "S&P 400",
@@ -153,26 +180,45 @@ const table: readonly Entry[] = [
       "S&P SmallCap 600",
       "US small cap",
     ],
-    ["US small cap equities", "Global small cap equities"],
+    [
+      "US small cap equities",
+      "Global small cap equities",
+      "US Small Cap Equity",
+      "US Small Cap",
+      "US Equity",
+    ],
   ],
-  [["Global small cap", "World small cap"], ["Global small cap equities"]],
+  // BNY's 2026 edition prices no dedicated global small-cap row and
+  // falls back to Global Equity (MSCI ACWI IMI, which includes global
+  // small caps), with exact-match-first global small-cap names ahead of
+  // it.
+  [
+    ["Global small cap", "World small cap"],
+    [
+      "Global small cap equities",
+      "Global Small Cap Equity",
+      "Global Small Cap",
+      "Global Equity",
+    ],
+  ],
   // The funds hedge to sterling, as global bond funds sold here almost
   // all do, so the hedged form is taken while the vintage gives one.
   // Vanguard Global Bond Index Fund, hedged to sterling.
   [
     ["Global Bonds", "Global bonds, hedged", "Global Aggregate"],
-    globalBonds,
+    [...globalBondsByHouse.blackrock, ...globalBondsByHouse.bny],
     { sedol: "B50W2R1", sleeve: "bonds" },
   ],
   // Vanguard UK Government Bond Index Fund.
   [
     ["UK Government Bond", "UK gilts", "Gilts"],
-    ["UK gilts (all maturities)"],
+    ["UK gilts (all maturities)", "UK Gilt"],
     { sedol: "B1S7537", sleeve: "bonds" },
   ],
   // BlackRock prices linkers as a five-year-and-over liability proxy
-  // rather than an index a fund tracks; there is no other. Vanguard UK
-  // Inflation-Linked Gilt Index Fund.
+  // rather than an index a fund tracks; there is no other. BNY prices
+  // UK Inflation Linked directly. Vanguard UK Inflation-Linked Gilt
+  // Index Fund.
   [
     [
       "UK Inflation-Linked Gilt",
@@ -180,7 +226,7 @@ const table: readonly Entry[] = [
       "UK index-linked gilts, 5y+",
       "Index-linked gilts",
     ],
-    ["UK index-linked gilts (5+ year)"],
+    ["UK index-linked gilts (5+ year)", "UK Inflation Linked"],
     { sedol: "B45Q903", sleeve: "bonds" },
   ],
   // The funds track sterling non-government bonds, a third of them
@@ -193,10 +239,18 @@ const table: readonly Entry[] = [
       "UK corporate bonds",
       "Sterling corporate bonds",
     ],
-    ["UK corporate bonds (all maturities)"],
+    ["UK corporate bonds (all maturities)", "UK Corporate"],
     { sedol: "B1S74Q3", sleeve: "bonds" },
   ],
-  [["Cash", "UK cash"], ["UK cash"]],
+  // BlackRock prices UK cash at zero volatility; BNY's nearest row is
+  // 3 Month Gilt, which carries small positive short-rate volatility.
+  [
+    ["Cash", "UK cash"],
+    ["UK cash", "3 Month Gilt"],
+  ],
+  // BlackRock prices no short-dated gilt class (leaving the category to
+  // be chosen by hand); BNY prices UK Gilt 3-5 Year directly.
+  [["Short-dated gilts"], ["UK Gilt 3-5 Year"]],
 ];
 
 // The classes each name is suggested onto, by the name as a key.

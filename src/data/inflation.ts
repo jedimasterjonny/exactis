@@ -1,5 +1,9 @@
 import type { Month } from "@/data/schedule";
 
+// The CMA horizons the plan matches Bank of England implied inflation
+// against: ten years for BNY Investments and twenty for BlackRock.
+export type CmaHorizon = 10 | 20;
+
 // The Bank of England's implied inflation curve as it stood on a day:
 // the day, as an ISO date, and the rate the gilt market implies at each
 // maturity the plan reads, held as a fraction as every rate here is.
@@ -55,7 +59,10 @@ export const rpiWedge = 0.0065;
 // so as pension schemes' liability hedging bids up long linkers; the
 // premium is put at a fifth to a half of a point, and three tenths is
 // held. It is the least certain input, and the one that moves the
-// answer most.
+// answer most. The same standing three tenths is held at the ten-year
+// horizon as at twenty, though liability-hedging demand can steepen
+// the twenty-year premium over the ten-year point by roughly 10 to 20
+// basis points.
 const premium = 0.003;
 
 // How far prices stray in a year from the inflation the plan takes, as
@@ -73,21 +80,21 @@ export const rpiAligned: Month = { month: 1, year: 2030 };
 
 const yearLength = 365.25 * 86_400_000;
 
-// The inflation a curve gives, in three steps. The implied rate at
-// the horizon is the market's breakeven on RPI; only the years of the
-// horizon before RPI is aligned with CPIH carry RPI's wedge, so that
-// share of it is taken off, and none once the day is past February
-// 2030; and the premium for protection is taken off last.
-export function inflationOf(curve: Curve): Inflation {
-  const implied = curve.implied[horizon];
+// The inflation a curve gives at a CMA horizon, in three steps. The
+// implied rate at the horizon is the market's breakeven on RPI; only
+// the years of the horizon before RPI is aligned with CPIH carry RPI's
+// wedge, so that share of it is taken off, and none once the day is
+// past February 2030; and the premium for protection is taken off last.
+export function inflationOf(curve: Curve, at: CmaHorizon = horizon): Inflation {
+  const implied = curve.implied[at];
   const years = Math.min(
-    horizon,
+    at,
     Math.max(
       0,
       (Date.UTC(rpiAligned.year, rpiAligned.month) - Date.parse(curve.asOf)) /
         yearLength,
     ),
   );
-  const wedge = (years / horizon) * rpiWedge;
+  const wedge = (years / at) * rpiWedge;
   return { implied, premium, rate: implied - wedge - premium, wedge, years };
 }

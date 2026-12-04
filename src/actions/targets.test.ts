@@ -339,7 +339,7 @@ describe("syncTargetsFromPortfolio", () => {
 
     expect(await syncTargetsFromPortfolio()).toStrictEqual(
       refused(
-        "Global equity has no CMA class, so this allocation cannot be synced while the plan runs on the CMA's rates. Choose custom rates, sync it and give its new categories a class, then choose From CMA again",
+        "Global equity has no BlackRock CMA class, so this allocation cannot be synced while the plan runs on the CMA's rates. Choose custom rates, sync it and give its new categories a class, then choose From CMA again",
       ),
     );
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });

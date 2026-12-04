@@ -123,7 +123,7 @@ describe("pullCma", () => {
 
     expect(await pullCma()).toStrictEqual(
       refused(
-        "Global bonds, hedged is mapped onto a class the August 2026 CMA does not price, so this vintage cannot be kept while the plan runs on the CMA's rates. Choose custom rates, pull it and map onto its classes, then choose From CMA again",
+        "Global bonds, hedged is mapped onto a class the August 2026 BlackRock CMA does not price, so this vintage cannot be kept while the plan runs on the CMA's rates. Choose custom rates, pull it and map onto its classes, then choose From CMA again",
       ),
     );
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });

@@ -1,25 +1,48 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { AccountGrowth, Blend, Cma, DerivedSet, Mapping } from "./cma";
+import type {
+  AccountGrowth,
+  AccountGrowthSources,
+  Blend,
+  Cma,
+  CmaHouse,
+  CmaSources,
+  ComparedHouses,
+  DerivedSet,
+  HouseEvaluation,
+  Mapping,
+  SpreadSources,
+} from "./cma";
 import type { Targets } from "./targets";
 
 import {
   accountGrowthOf,
   accountTargetsOf,
   blendsOf,
+  cmaHouses,
+  cmaModes,
   cmaRates,
+  comparedHousesOf,
   derivedSet,
+  globalBondsByHouse,
+  houseEvaluationOf,
+  houseHorizon,
+  lowerHouseOf,
   rebalancingOf,
   riskOf,
   spreadOf,
   stocksMoved,
+  usesBlackRock,
+  usesBny,
   vintageMonth,
   vintageName,
 } from "./cma";
-import { cma, mappings } from "./cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "./cma.fixture";
 import { inflationOf } from "./inflation";
 import { curve } from "./inflation.fixture";
+import { loggedSpread } from "./plan";
+import { nominalRate, planRate, realRate } from "./rates";
 import { targets } from "./targets.fixture";
 
 // August's vintage as one pulled before volatilities were read: every
@@ -47,11 +70,66 @@ function blended(
   allocation: Targets = targets,
   mapped: readonly Mapping[] = mappings,
 ): { readonly bonds: Blend; readonly stocks: Blend } {
-  const blends = blendsOf(vintage, allocation, mapped);
+  const blends = blendsOf(vintage, { mappings: mapped, targets: allocation });
   if ("short" in blends) {
     throw new Error(blends.short);
   }
   return blends;
+}
+
+// BNY blends helper for tests.
+function blendedBny(
+  vintage: Cma = bnyCma,
+  allocation: Targets = targets,
+  mapped: readonly Mapping[] = bnyMappings,
+): { readonly bonds: Blend; readonly stocks: Blend } {
+  const blends = blendsOf(vintage, {
+    house: "bny",
+    mappings: mapped,
+    targets: allocation,
+  });
+  if ("short" in blends) {
+    throw new Error(blends.short);
+  }
+  return blends;
+}
+
+// Unwraps a successful ComparedHouses or throws on Shortfall.
+function comparedOf(
+  sources: CmaSources,
+  split: null | { readonly stocks: number } = null,
+): ComparedHouses {
+  const result = comparedHousesOf(sources, split);
+  if ("short" in result) {
+    throw new Error(result.short);
+  }
+  return result;
+}
+
+// Unwraps a successful DerivedSet or throws on Shortfall.
+function derivedOf(
+  sources: CmaSources,
+  split: null | { readonly stocks: number } = null,
+  lockedHouse?: CmaHouse,
+): DerivedSet {
+  const result = derivedSet(sources, split, lockedHouse);
+  if ("short" in result) {
+    throw new Error(result.short);
+  }
+  return result;
+}
+
+// Unwraps a successful HouseEvaluation or throws on Shortfall.
+function evaluatedOf(
+  house: CmaHouse,
+  sources: CmaSources,
+  split: null | { readonly stocks: number } = null,
+): HouseEvaluation {
+  const result = houseEvaluationOf(house, sources, split);
+  if ("short" in result) {
+    throw new Error(result.short);
+  }
+  return result;
 }
 
 // The reference allocation with every category's share moved into the
@@ -70,9 +148,10 @@ function onlyIn(...names: readonly string[]): Targets {
 // moved onto the class given.
 function remapped(
   classes: Readonly<Record<string, null | string>>,
+  base: readonly Mapping[] = mappings,
 ): readonly Mapping[] {
   return targets.categories.flatMap(({ id, name }) => {
-    const mapped = mappings.find(({ category }) => category === id);
+    const mapped = base.find(({ category }) => category === id);
     if (!(name in classes)) {
       return mapped === undefined ? [] : [mapped];
     }
@@ -155,49 +234,62 @@ describe("blendsOf", () => {
   });
 
   it("makes no blend without a target allocation", () => {
-    expect(blendsOf(cma, null, mappings)).toStrictEqual({
+    expect(blendsOf(cma, { mappings, targets: null })).toStrictEqual({
       short: "No target allocation is synced to weight the CMA by",
     });
   });
 
   it("names the categories asking for a share that are mapped onto no class", () => {
     expect(
-      blendsOf(cma, targets, remapped({ "UK equity": null })),
-    ).toStrictEqual({ short: "UK equity has no CMA class" });
+      blendsOf(cma, { mappings: remapped({ "UK equity": null }), targets }),
+    ).toStrictEqual({ short: "UK equity has no BlackRock CMA class" });
     expect(
-      blendsOf(
-        cma,
+      blendsOf(cma, {
+        mappings: remapped({ "Global small cap": null, "UK equity": null }),
         targets,
-        remapped({ "Global small cap": null, "UK equity": null }),
-      ),
+      }),
     ).toStrictEqual({
-      short: "UK equity and Global small cap have no CMA class",
+      short: "UK equity and Global small cap have no BlackRock CMA class",
     });
+    expect(
+      blendsOf(bnyCma, {
+        house: "bny",
+        mappings: remapped({ "UK equity": null }, bnyMappings),
+        targets,
+      }),
+    ).toStrictEqual({ short: "UK equity has no BNY CMA class" });
   });
 
   it("names the categories mapped onto a class the vintage does not price", () => {
     expect(
-      blendsOf(
-        cma,
+      blendsOf(cma, {
+        mappings: remapped({ "UK equity": "Canada large cap equities" }),
         targets,
-        remapped({ "UK equity": "Canada large cap equities" }),
-      ),
+      }),
     ).toStrictEqual({
       short:
-        "UK equity is mapped onto a class the August 2026 CMA does not price",
+        "UK equity is mapped onto a class the August 2026 BlackRock CMA does not price",
     });
     expect(
-      blendsOf(
-        cma,
-        targets,
-        remapped({
+      blendsOf(cma, {
+        mappings: remapped({
           "Global small cap": "Australia large cap equities",
           "UK equity": "Canada large cap equities",
         }),
-      ),
+        targets,
+      }),
     ).toStrictEqual({
       short:
-        "UK equity and Global small cap are mapped onto a class the August 2026 CMA does not price",
+        "UK equity and Global small cap are mapped onto a class the August 2026 BlackRock CMA does not price",
+    });
+    expect(
+      blendsOf(bnyCma, {
+        house: "bny",
+        mappings: remapped({ "UK equity": "Unknown BNY Class" }, bnyMappings),
+        targets,
+      }),
+    ).toStrictEqual({
+      short: "UK equity is mapped onto a class the 2026 BNY CMA does not price",
     });
   });
 
@@ -205,15 +297,14 @@ describe("blendsOf", () => {
   // since mapping it is the first thing to do.
   it("names the categories with no class before those whose class is not priced", () => {
     expect(
-      blendsOf(
-        cma,
-        targets,
-        remapped({
+      blendsOf(cma, {
+        mappings: remapped({
           "Global small cap": null,
           "UK equity": "Canada large cap equities",
         }),
-      ),
-    ).toStrictEqual({ short: "Global small cap has no CMA class" });
+        targets,
+      }),
+    ).toStrictEqual({ short: "Global small cap has no BlackRock CMA class" });
   });
 
   // UK equity alone is all in equities, at UK large caps' 8.156%, with
@@ -308,9 +399,27 @@ describe("blendsOf", () => {
   });
 
   it("makes no blend when nothing asks for a share", () => {
-    expect(blendsOf(cma, onlyIn(), mappings)).toStrictEqual({
+    expect(blendsOf(cma, { mappings, targets: onlyIn() })).toStrictEqual({
       short: "Nothing in the target allocation asks for a share",
     });
+  });
+
+  // BNY stands bonds in at Global Aggregate (Hedged), falling back to
+  // Global Aggregate when unhedged only.
+  it("stands BNY bonds in at BNY global bonds for all-equity allocations", () => {
+    const hedged = blendedBny(bnyCma, onlyIn("UK equity"));
+    expect(hedged.bonds.parts[0]?.asset.name).toBe("Global Aggregate (Hedged)");
+    expect(hedged.bonds.share).toBe(0);
+
+    const unhedgedOnly: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.filter(
+        ({ name }) => name !== "Global Aggregate (Hedged)",
+      ),
+    };
+    expect(
+      blendedBny(unhedgedOnly, onlyIn("UK equity")).bonds.parts[0]?.asset.name,
+    ).toBe("Global Aggregate");
   });
 
   // Global bonds mapped onto UK equities blend into stocks however the
@@ -463,7 +572,7 @@ describe("derivedSet", () => {
 
   it("derives none before a vintage or a curve is pulled, or while the vintage makes no blend", () => {
     expect(derivedSet({ ...sources, cma: null })).toStrictEqual({
-      short: "No CMA is pulled",
+      short: "No BlackRock CMA is pulled",
     });
     expect(derivedSet({ ...sources, curve: null })).toStrictEqual({
       short: "No inflation curve is pulled",
@@ -583,18 +692,171 @@ describe("riskOf", () => {
     expect(risked(onlyIn("FTSE All-Share", "UK equity"), unread)).toStrictEqual(
       {
         short:
-          "The August 2026 CMA was pulled before its volatilities were read",
+          "The August 2026 BlackRock CMA was pulled before its volatilities were read",
       },
     );
     expect(
       risked(onlyIn("FTSE All-Share", "UK equity"), ukUnrisked),
     ).toStrictEqual({
-      short: "The August 2026 CMA gives UK large cap equities no volatility",
+      short:
+        "The August 2026 BlackRock CMA gives UK large cap equities no volatility",
     });
     expect(risked(onlyIn("UK equity"), uncorrelated)).toStrictEqual({
       short:
-        "The August 2026 CMA does not say how bonds and equities move together",
+        "The August 2026 BlackRock CMA does not say how bonds and equities move together",
     });
+
+    // A non-matrix vintage whose risked class omits factor correlations
+    // or carries non-finite volatility or correlations reports a shortfall
+    // rather than producing NaN.
+    const unfactored: Cma = {
+      ...cma,
+      assets: cma.assets.map((asset) =>
+        asset.name === "UK large cap equities"
+          ? { ...asset, risk: { volatility: 0.16 } }
+          : asset,
+      ),
+    };
+    const badFactor: Cma = {
+      ...cma,
+      assets: cma.assets.map((asset) =>
+        asset.name === "UK large cap equities"
+          ? {
+              ...asset,
+              risk: { bonds: Number.NaN, stocks: 0.8, volatility: 0.16 },
+            }
+          : asset,
+      ),
+    };
+    const badVol: Cma = {
+      ...cma,
+      assets: cma.assets.map((asset) =>
+        asset.name === "UK large cap equities"
+          ? { ...asset, risk: { bonds: -0.1, stocks: 0.8, volatility: -0.1 } }
+          : asset,
+      ),
+    };
+    expect(risked(onlyIn("UK equity"), unfactored)).toStrictEqual({
+      short:
+        "The August 2026 BlackRock CMA gives UK large cap equities no correlation with bonds and equities",
+    });
+    expect(risked(onlyIn("UK equity"), badFactor)).toStrictEqual({
+      short:
+        "The August 2026 BlackRock CMA gives UK large cap equities no correlation with bonds and equities",
+    });
+    expect(risked(onlyIn("UK equity"), badVol)).toStrictEqual({
+      short:
+        "The August 2026 BlackRock CMA gives UK large cap equities no volatility",
+    });
+  });
+
+  // BNY's exact pairwise correlation matrix computes sleeve volatilities
+  // and cross-sleeve correlation directly, short-circuiting identical
+  // classes to 1 and refusing malformed or mismatched matrices.
+  it("computes sleeve risk from an exact pairwise correlation matrix and rejects malformed matrices", () => {
+    // Half in UK Equity (14%) and half in Developed ex UK Equity (15%)
+    // with exact correlation 0.78: 0.25*0.14^2 + 0.25*0.15^2 +
+    // 2*0.25*0.14*0.15*0.78 = 0.018715.
+    const stockRisk = riskOf(
+      bnyCma,
+      blendedBny(bnyCma, onlyIn("UK equity", "FTSE Global All Cap ex-UK")),
+      "bny",
+    );
+    expect(stockRisk).toMatchObject({
+      bonds: 0.045,
+      stocks: expect.closeTo(Math.sqrt(0.018715), 12) as unknown,
+    });
+
+    // Two categories mapped to UK Equity combine as one class (i === j
+    // short-circuits to 1 even if a caller passes an off-1 diagonal).
+    const sameClass = riskOf(
+      bnyCma,
+      blendedBny(bnyCma, onlyIn("FTSE All-Share", "UK equity")),
+      "bny",
+    );
+    expect(sameClass).toMatchObject({ stocks: 0.14 });
+
+    // UK Equity (14%) and Global Aggregate (Hedged) (4.5%) have exact
+    // pairwise correlation 0.12.
+    const cross = riskOf(
+      bnyCma,
+      blendedBny(bnyCma, onlyIn("UK equity", "Global bonds, hedged")),
+      "bny",
+    );
+    expect(cross).toStrictEqual({
+      bonds: 0.045,
+      correlation: expect.closeTo(0.12, 12) as unknown,
+      stocks: 0.14,
+    });
+
+    const bnyBlends = blendedBny(bnyCma, onlyIn("UK equity"));
+    const emptyRows: Cma = { ...bnyCma, correlations: [] };
+    const shortRows: Cma = {
+      ...bnyCma,
+      correlations: bnyCma.correlations?.slice(1) ?? [],
+    };
+    const asymmetric: Cma = {
+      ...bnyCma,
+      correlations: (bnyCma.correlations ?? []).map((row, index) =>
+        index === 0 ? row.map((v, col) => (col === 1 ? 0.2 : v)) : row,
+      ),
+    };
+    const extraRows: Cma = {
+      ...bnyCma,
+      correlations: [
+        ...(bnyCma.correlations ?? []),
+        bnyCma.correlations?.[0] ?? [],
+      ],
+    };
+    const wideRow: Cma = {
+      ...bnyCma,
+      correlations: (bnyCma.correlations ?? []).map((row, index) =>
+        index === 0 ? [...row, 0] : row,
+      ),
+    };
+    const shortRow: Cma = {
+      ...bnyCma,
+      correlations: (bnyCma.correlations ?? []).map((row, index) =>
+        index === 0 ? row.slice(1) : row,
+      ),
+    };
+    const outOfRange: Cma = {
+      ...bnyCma,
+      correlations: (bnyCma.correlations ?? []).map((row, index) =>
+        index === 0 ? row.map((v, col) => (col === 1 ? 1.2 : v)) : row,
+      ),
+    };
+    const unknownPart = {
+      ...bnyBlends,
+      stocks: {
+        ...bnyBlends.stocks,
+        parts: [
+          {
+            asset: {
+              name: "Missing Asset",
+              rate: 0.05,
+              risk: { volatility: 0.1 },
+              sleeve: "stocks" as const,
+            },
+            weight: 1,
+          },
+        ],
+      },
+    };
+    for (const [vintage, input] of [
+      [emptyRows, bnyBlends],
+      [shortRows, bnyBlends],
+      [asymmetric, bnyBlends],
+      [extraRows, bnyBlends],
+      [wideRow, bnyBlends],
+      [shortRow, bnyBlends],
+      [outOfRange, bnyBlends],
+      [bnyCma, unknownPart],
+    ] as const) {
+      expect(riskOf(vintage, input, "bny")).toStrictEqual({
+        short: "The 2026 BNY CMA gives an incomplete correlation matrix",
+      });
+    }
   });
 });
 
@@ -703,7 +965,7 @@ describe("spreadOf", () => {
 
   it("spreads nothing before a vintage is pulled, while it makes no blend or gives no risk, or while the plan holds what the target allocation does not", () => {
     expect(spreadOf({ cma: null, mappings, targets }, live(0.8))).toStrictEqual(
-      { short: "No CMA is pulled" },
+      { short: "No BlackRock CMA is pulled" },
     );
     expect(
       spreadOf({ cma: vintages, mappings, targets: null }, live(0.8)),
@@ -720,7 +982,8 @@ describe("spreadOf", () => {
         live(1),
       ),
     ).toStrictEqual({
-      short: "The August 2026 CMA was pulled before its volatilities were read",
+      short:
+        "The August 2026 BlackRock CMA was pulled before its volatilities were read",
     });
     expect(
       spreadOf(
@@ -792,14 +1055,16 @@ describe("stocksMoved", () => {
 });
 
 describe("vintageMonth", () => {
-  it("names a vintage by its month cut short and its year", () => {
+  it("names BlackRock by short month and year, and BNY by edition year", () => {
     expect(vintageMonth(cma)).toBe("Aug 2026");
+    expect(vintageMonth(bnyCma, "bny")).toBe("2026");
   });
 });
 
 describe("vintageName", () => {
-  it("names a vintage by its month in full and its year", () => {
+  it("names BlackRock by full month and year, and BNY by edition year", () => {
     expect(vintageName(cma)).toBe("August 2026");
+    expect(vintageName(bnyCma, "bny")).toBe("2026");
   });
 });
 
@@ -935,7 +1200,7 @@ describe("accountGrowthOf", () => {
         plan,
         "Brokerage ISA",
       ),
-    ).toStrictEqual({ kind: "fallback", reason: "No CMA is pulled" });
+    ).toStrictEqual({ kind: "fallback", reason: "No BlackRock CMA is pulled" });
   });
 
   // Single-category UK equity (8.156% less 0.20% fees = 7.956%), multi-
@@ -1001,7 +1266,10 @@ describe("accountGrowthOf", () => {
         plan,
         "UK ISA",
       ),
-    ).toStrictEqual({ kind: "fallback", reason: "UK equity has no CMA class" });
+    ).toStrictEqual({
+      kind: "fallback",
+      reason: "UK equity has no BlackRock CMA class",
+    });
 
     const ukUnrisked: Cma = {
       ...cma,
@@ -1023,7 +1291,8 @@ describe("accountGrowthOf", () => {
       ),
     ).toStrictEqual({
       kind: "fallback",
-      reason: "The August 2026 CMA gives UK large cap equities no volatility",
+      reason:
+        "The August 2026 BlackRock CMA gives UK large cap equities no volatility",
     });
 
     const totalLoss: Cma = {
@@ -1168,5 +1437,708 @@ describe("accountGrowthOf", () => {
       kind: "fallback",
       reason: "Holds no stocks for the glide path",
     });
+  });
+
+  // Multi-source accountGrowthOf: BNY mode, Average mode, partial-risk
+  // spread omission, missing BNY CMA fallback, and Option A global lock
+  // under Lower of the two (both flat and along a glide path where a
+  // later year or bespoke account would otherwise cross over).
+  it("supports BNY, Average, and globally locked Lower of the two modes for bespoke accounts", () => {
+    const held = targetsWithHoldings({
+      "Global bonds, hedged": [{ name: "Bond Heavy", value: 10000 }],
+      "UK equity": [{ name: "UK Only", value: 40000 }],
+    });
+    const dualBase: AccountGrowthSources = {
+      ...baseSources,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      targets: held,
+    };
+
+    expect(
+      accountGrowthOf(
+        { ...dualBase, bny: null, cmaMode: "bny" },
+        plan,
+        "UK Only",
+      ),
+    ).toStrictEqual({ kind: "fallback", reason: "No BNY CMA is pulled" });
+
+    expect(
+      accountGrowthOf(
+        { ...dualBase, cmaMode: "lower", curve: null },
+        plan,
+        "UK Only",
+      ),
+    ).toStrictEqual({
+      kind: "fallback",
+      reason: "No inflation curve is pulled",
+    });
+
+    const bnyUk = bespokeOf(
+      accountGrowthOf({ ...dualBase, cmaMode: "bny" }, plan, "UK Only"),
+    );
+    const expectedBny = derivedOf({
+      ...dualBase,
+      cmaMode: "bny",
+      targets: onlyIn("UK equity"),
+    });
+    expect(bnyUk.rate.rate).toBeCloseTo(
+      planRate(
+        expectedBny.rates,
+        expectedBny.allocation,
+        expectedBny.rebalancing,
+      ),
+      12,
+    );
+    expect(bnyUk.spread?.rate).toBeGreaterThan(0);
+
+    const avgUk = bespokeOf(
+      accountGrowthOf({ ...dualBase, cmaMode: "average" }, plan, "UK Only"),
+    );
+    const expectedAvg = derivedOf({
+      ...dualBase,
+      cmaMode: "average",
+      targets: onlyIn("UK equity"),
+    });
+    expect(avgUk.rate.rate).toBeCloseTo(
+      planRate(
+        expectedAvg.rates,
+        expectedAvg.allocation,
+        expectedAvg.rebalancing,
+      ),
+      12,
+    );
+
+    // Partial risk (unread BlackRock + risked BNY) omits spread while
+    // keeping deterministic bespoke rate.
+    const partialAvg = bespokeOf(
+      accountGrowthOf(
+        {
+          ...dualBase,
+          cma: { latest: unread, previous: null },
+          cmaMode: "average",
+        },
+        plan,
+        "UK Only",
+      ),
+    );
+    expect("spread" in partialAvg).toBe(false);
+
+    // Option A global lock: make BNY higher on UK Equity (10%) so UK
+    // Only on its own would pick BlackRock, while on the global 80/20
+    // household target allocation BNY is still lower overall. Verify UK
+    // Only stays locked onto BNY both flat and along a glide path.
+    const skewedBny: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.map((asset) =>
+        asset.name === "UK Equity" ? { ...asset, rate: 0.1 } : asset,
+      ),
+    };
+    const skewedSources: AccountGrowthSources = {
+      ...dualBase,
+      bny: { latest: skewedBny, previous: null },
+      cmaMode: "lower",
+    };
+    expect(lowerHouseOf(skewedSources)).toBe("bny");
+    expect(
+      lowerHouseOf({ ...skewedSources, targets: onlyIn("UK equity") }),
+    ).toBe("blackrock");
+    const lockedFlat = bespokeOf(
+      accountGrowthOf(skewedSources, plan, "UK Only"),
+    );
+    const expectedLockedFlat = derivedOf(
+      { ...skewedSources, targets: onlyIn("UK equity") },
+      null,
+      "bny",
+    );
+    expect(lockedFlat.rate.rate).toBeCloseTo(
+      planRate(
+        expectedLockedFlat.rates,
+        expectedLockedFlat.allocation,
+        expectedLockedFlat.rebalancing,
+      ),
+      12,
+    );
+
+    const glidedLocked = bespokeOf(
+      accountGrowthOf(
+        {
+          ...skewedSources,
+          glide: [
+            { age: 34, bonds: 0.2 },
+            { age: 36, bonds: 0.5 },
+          ],
+        },
+        plan,
+        "UK Only",
+      ),
+    );
+    const expectedYear2 = derivedOf(
+      { ...skewedSources, targets: onlyIn("UK equity") },
+      { stocks: 0.5 },
+      "bny",
+    );
+    expect(glidedLocked.rate.byYear?.[2]).toBeCloseTo(
+      planRate(
+        expectedYear2.rates,
+        expectedYear2.allocation,
+        expectedYear2.rebalancing,
+      ),
+      12,
+    );
+  });
+});
+
+describe("multi-source CMA modes", () => {
+  const dualSources: CmaSources = {
+    bny: { latest: bnyCma, previous: null },
+    bnyMappings,
+    cma: { latest: cma, previous: null },
+    curve,
+    deductions: { dividends: 0.02, fees: 0.002 },
+    mappings,
+    targets,
+  };
+
+  it("exposes house metadata, global bond stand-ins, and mode predicates", () => {
+    expect(cmaHouses).toStrictEqual(["blackrock", "bny"]);
+    expect(cmaModes).toStrictEqual(["blackrock", "bny", "average", "lower"]);
+    expect(houseHorizon).toStrictEqual({ blackrock: 20, bny: 10 });
+    expect(globalBondsByHouse.bny).toStrictEqual([
+      "Global Aggregate (Hedged)",
+      "Global Aggregate",
+    ]);
+    expect(cmaModes.map(usesBlackRock)).toStrictEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    expect(cmaModes.map(usesBny)).toStrictEqual([false, true, true, true]);
+  });
+
+  // Gross-first 10y -> 20y Fisher re-expression preserves BNY's 10y
+  // real return on the 20y inflation curve, scales rebalancing and
+  // stated volatility by kappa, and leaves BlackRock bit-for-bit exact.
+  it("re-expresses BNY onto 20y BoE inflation gross-first while leaving BlackRock untouched", () => {
+    const pi20 = inflationOf(curve, 20).rate;
+    const pi10 = inflationOf(curve, 10).rate;
+    const kappa = (1 + pi20) / (1 + pi10);
+
+    const br = evaluatedOf("blackrock", dualSources);
+    const bny = evaluatedOf("bny", dualSources);
+
+    expect(br.scale).toBe(1);
+    expect(br.gross20).toStrictEqual(br.gross);
+    expect(br.rates).toStrictEqual(
+      cmaRates(blended(), dualSources.deductions, pi20),
+    );
+
+    expect(bny.horizonInflation).toBe(pi10);
+    expect(bny.planInflation).toBe(pi20);
+    expect(bny.scale).toBeCloseTo(kappa, 15);
+    expect(bny.gross20.stocks).toBeCloseTo(
+      nominalRate(realRate(bny.gross.stocks, pi10), pi20),
+      15,
+    );
+    expect(bny.gross20.bonds).toBeCloseTo(
+      nominalRate(realRate(bny.gross.bonds, pi10), pi20),
+      15,
+    );
+    expect(realRate(bny.gross20.stocks, pi20)).toBeCloseTo(
+      realRate(bny.gross.stocks, pi10),
+      14,
+    );
+    expect(bny.rates.stocks).toBeCloseTo(bny.gross20.stocks - 0.002 - 0.02, 15);
+    expect(bny.rates.bonds).toBeCloseTo(bny.gross20.bonds - 0.002, 15);
+
+    const bnyRisk = riskOf(bnyCma, blendedBny(), "bny");
+    const rawReb =
+      "short" in bnyRisk ? 0 : rebalancingOf(blendedBny(), bnyRisk).portfolio;
+    expect(bny.rebalancing.portfolio).toBeCloseTo(kappa * rawReb, 15);
+    expect(bny.statedVolatility).not.toBeNull();
+
+    // Missing BNY vintage, missing BNY mappings, missing curve, and
+    // unheld glide sleeve return clear house-named shortfalls.
+    expect(
+      houseEvaluationOf("bny", { ...dualSources, bny: null }),
+    ).toStrictEqual({ short: "No BNY CMA is pulled" });
+    expect(
+      houseEvaluationOf("bny", {
+        bny: dualSources.bny ?? null,
+        cma: dualSources.cma,
+        curve: dualSources.curve,
+        deductions: dualSources.deductions,
+        mappings: dualSources.mappings,
+        targets: dualSources.targets,
+      }),
+    ).toStrictEqual({
+      short:
+        "FTSE Global All Cap ex-UK, Global emerging markets, UK equity, Global small cap, Global bonds, hedged, Index-linked gilts and Short-dated gilts have no BNY CMA class",
+    });
+    expect(
+      houseEvaluationOf("bny", { ...dualSources, curve: null }),
+    ).toStrictEqual({ short: "No inflation curve is pulled" });
+    expect(
+      houseEvaluationOf(
+        "bny",
+        { ...dualSources, targets: onlyIn("Short-dated gilts") },
+        { stocks: 0.6 },
+      ),
+    ).toStrictEqual({
+      short:
+        "The glide path holds stocks the target allocation holds none of, so nothing says what they return",
+    });
+  });
+
+  // comparedHousesOf enforces sleeve consistency, bond stand-in parity,
+  // partial-risk symmetry, and tie-breaking in favour of BlackRock.
+  it("compares both houses with sleeve parity, partial-risk symmetry, and BlackRock tie-breaking", () => {
+    const compared = comparedOf(dualSources);
+    expect(compared.hasBothRisks).toBe(true);
+    expect(compared.lowerHouse).toBe("bny");
+    expect(compared.real.bny.portfolio).toBeLessThan(
+      compared.real.blackrock.portfolio,
+    );
+    expect(lowerHouseOf(dualSources)).toBe("bny");
+
+    // Shift BNY rates upward so BlackRock becomes the lower house.
+    const richBny: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.map((asset) => ({
+        ...asset,
+        rate: asset.rate + 0.03,
+      })),
+    };
+    expect(
+      lowerHouseOf({
+        ...dualSources,
+        bny: { latest: richBny, previous: null },
+      }),
+    ).toBe("blackrock");
+
+    // Exact tie breaks in favour of BlackRock.
+    const brUk = evaluatedOf("blackrock", {
+      ...dualSources,
+      targets: onlyIn("UK equity"),
+    });
+    const pi10 = inflationOf(curve, 10).rate;
+    const pi20 = inflationOf(curve, 20).rate;
+    const tiedBnyRate = nominalRate(realRate(brUk.gross.stocks, pi20), pi10);
+    const tiedBny: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.map((asset) =>
+        asset.name === "UK Equity" ? { ...asset, rate: tiedBnyRate } : asset,
+      ),
+    };
+    expect(
+      lowerHouseOf({
+        ...dualSources,
+        bny: { latest: tiedBny, previous: null },
+        targets: onlyIn("UK equity"),
+      }),
+    ).toBe("blackrock");
+
+    // Partial-risk symmetry: unread BlackRock zeroes rebalancing and
+    // nulls volatility on BOTH houses.
+    const partial = comparedOf({
+      ...dualSources,
+      cma: { latest: unread, previous: null },
+    });
+    expect(partial.hasBothRisks).toBe(false);
+    expect(partial.rebalancing.blackrock.portfolio).toBe(0);
+    expect(partial.rebalancing.bny.portfolio).toBe(0);
+    expect(partial.volatility).toStrictEqual({ blackrock: null, bny: null });
+
+    // Per-category sleeve conflict (single and plural) is refused, while
+    // a zero-share category mapped to a different sleeve is allowed.
+    expect(
+      comparedHousesOf({
+        ...dualSources,
+        bnyMappings: remapped({ "UK equity": "UK Gilt 3-5 Year" }, bnyMappings),
+      }),
+    ).toStrictEqual({
+      short: "UK equity is mapped to different sleeves in BlackRock and BNY",
+    });
+    expect(
+      comparedHousesOf({
+        ...dualSources,
+        bnyMappings: remapped(
+          {
+            "Global small cap": "UK Gilt 3-5 Year",
+            "UK equity": "UK Gilt 3-5 Year",
+          },
+          bnyMappings,
+        ),
+      }),
+    ).toStrictEqual({
+      short:
+        "UK equity and Global small cap are mapped to different sleeves in BlackRock and BNY",
+    });
+    expect(
+      comparedHousesOf({
+        ...dualSources,
+        bnyMappings: remapped(
+          { "FTSE All-Share": "UK Gilt 3-5 Year" },
+          bnyMappings,
+        ),
+      }),
+    ).not.toHaveProperty("short");
+
+    // Bond stand-in parity mismatch on 100%-equity allocation.
+    const bnyUnbonded: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.filter(
+        ({ name }) => !name.startsWith("Global Aggregate"),
+      ),
+      correlations: (bnyCma.correlations ?? [])
+        .filter((_, r) => r !== 5 && r !== 6)
+        .map((row) => row.filter((_, c) => c !== 5 && c !== 6)),
+    };
+    expect(
+      comparedHousesOf({
+        ...dualSources,
+        bny: { latest: bnyUnbonded, previous: null },
+        targets: onlyIn("UK equity"),
+      }),
+    ).toStrictEqual({
+      short: "Only one of BlackRock and BNY prices a stand-in bond class",
+    });
+
+    // Missing sources & glide unheld shortfalls.
+    expect(lowerHouseOf({ ...dualSources, cma: null })).toStrictEqual({
+      short: "No BlackRock CMA is pulled",
+    });
+    expect(lowerHouseOf({ ...dualSources, bny: null })).toStrictEqual({
+      short: "No BNY CMA is pulled",
+    });
+    expect(lowerHouseOf({ ...dualSources, targets: null })).toStrictEqual({
+      short: "No target allocation is synced to weight the CMA by",
+    });
+    expect(
+      lowerHouseOf({
+        ...dualSources,
+        mappings: remapped({ "UK equity": null }),
+      }),
+    ).toStrictEqual({ short: "UK equity has no BlackRock CMA class" });
+    expect(
+      lowerHouseOf({
+        ...dualSources,
+        bnyMappings: remapped({ "UK equity": null }, bnyMappings),
+      }),
+    ).toStrictEqual({ short: "UK equity has no BNY CMA class" });
+    expect(
+      lowerHouseOf({
+        bny: dualSources.bny ?? null,
+        cma: dualSources.cma,
+        curve: dualSources.curve,
+        deductions: dualSources.deductions,
+        mappings: dualSources.mappings,
+        targets: dualSources.targets,
+      }),
+    ).toHaveProperty("short");
+    expect(lowerHouseOf({ ...dualSources, curve: null })).toStrictEqual({
+      short: "No inflation curve is pulled",
+    });
+    expect(
+      lowerHouseOf(
+        { ...dualSources, targets: onlyIn("Short-dated gilts") },
+        { stocks: 0.6 },
+      ),
+    ).toStrictEqual({
+      short:
+        "The glide path holds stocks the target allocation holds none of, so nothing says what they return",
+    });
+  });
+
+  // derivedSet across BNY, Average, and Lower (including R2-B1: passing
+  // lockedHouse overrides only house selection, never two-house
+  // validation or partial-risk symmetry).
+  it("derives rates in BNY, Average, and Lower modes and preserves validation when lockedHouse is supplied", () => {
+    const compared = comparedOf(dualSources);
+
+    const bnySet = derivedOf({ ...dualSources, cmaMode: "bny" });
+    expect(bnySet.rates).toStrictEqual(compared.bny.rates);
+    expect(bnySet.rebalancing).toBe(compared.bny.rebalancing.portfolio);
+
+    const avgSet = derivedOf({ ...dualSources, cmaMode: "average" });
+    expect(avgSet.rates.stocks).toBeCloseTo(
+      (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) / 2 -
+        0.002 -
+        0.02,
+      15,
+    );
+    expect(avgSet.rates.bonds).toBeCloseTo(
+      (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2 -
+        0.002,
+      15,
+    );
+    expect(avgSet.rebalancing).toBeCloseTo(
+      (compared.rebalancing.blackrock.portfolio +
+        compared.rebalancing.bny.portfolio) /
+        2,
+      15,
+    );
+
+    const lowerAuto = derivedOf({ ...dualSources, cmaMode: "lower" });
+    expect(lowerAuto.rates).toStrictEqual(compared.bny.rates);
+    expect(lowerAuto.rebalancing).toBe(compared.rebalancing.bny.portfolio);
+
+    // Passing lockedHouse="blackrock" selects BlackRock even when BNY is
+    // lower, yet still enforces two-house validation and partial-risk
+    // symmetry (R2-B1).
+    const lowerLocked = derivedOf(
+      { ...dualSources, cmaMode: "lower" },
+      null,
+      "blackrock",
+    );
+    expect(lowerLocked.rates).toStrictEqual(compared.blackrock.rates);
+    expect(lowerLocked.rebalancing).toBe(
+      compared.rebalancing.blackrock.portfolio,
+    );
+
+    expect(
+      derivedSet(
+        { ...dualSources, bny: null, cmaMode: "lower" },
+        null,
+        "blackrock",
+      ),
+    ).toStrictEqual({ short: "No BNY CMA is pulled" });
+    expect(
+      derivedSet({ ...dualSources, bny: null, cmaMode: "average" }),
+    ).toStrictEqual({ short: "No BNY CMA is pulled" });
+    expect(
+      derivedSet({ ...dualSources, bny: null, cmaMode: "bny" }),
+    ).toStrictEqual({ short: "No BNY CMA is pulled" });
+
+    const bnyUnread: Cma = {
+      asOf: bnyCma.asOf,
+      assets: bnyCma.assets.map(({ name, rate, sleeve }) => ({
+        name,
+        rate,
+        sleeve,
+      })),
+      vintage: bnyCma.vintage,
+    };
+    const lockedPartial = derivedOf(
+      {
+        ...dualSources,
+        bny: { latest: bnyUnread, previous: null },
+        cmaMode: "lower",
+      },
+      null,
+      "blackrock",
+    );
+    expect(lockedPartial.rebalancing).toBe(0);
+  });
+
+  // spreadOf across BNY, Average, and Lower modes under both CMA and
+  // custom rates (including risk-only max(sigma_BR, sigma_BNY) under
+  // custom rates without needing a curve).
+  it("computes log spreads across all CMA modes and takes risk-only max under custom rates in Lower mode", () => {
+    const compared = comparedOf(dualSources);
+    const derived = derivedOf(dualSources);
+    const bnySpreadSources: SpreadSources = {
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cma: { latest: cma, previous: null },
+      curve,
+      deductions: dualSources.deductions,
+      mappings,
+      rateSet: "cma",
+      targets,
+    };
+
+    const brSpread = spreadOf(
+      { ...bnySpreadSources, cmaMode: "blackrock" },
+      derived,
+    );
+    const bnySpread = spreadOf(
+      { ...bnySpreadSources, cmaMode: "bny" },
+      derived,
+    );
+    const avgSpread = spreadOf(
+      { ...bnySpreadSources, cmaMode: "average" },
+      derived,
+    );
+    const lowerSpread = spreadOf(
+      { ...bnySpreadSources, cmaMode: "lower" },
+      derived,
+    );
+    const lockedBrSpread = spreadOf(
+      { ...bnySpreadSources, cmaMode: "lower" },
+      derived,
+      "blackrock",
+    );
+
+    const rate = planRate(
+      derived.rates,
+      derived.allocation,
+      derived.rebalancing,
+    );
+    const brVol = compared.volatility.blackrock ?? 0;
+    const bnyVol = compared.volatility.bny ?? 0;
+
+    expect("rate" in brSpread && brSpread.rate).toBeCloseTo(
+      loggedSpread(rate, brVol),
+      12,
+    );
+    expect("rate" in bnySpread && bnySpread.rate).toBeCloseTo(
+      loggedSpread(rate, bnyVol),
+      12,
+    );
+    expect("rate" in avgSpread && avgSpread.rate).toBeCloseTo(
+      loggedSpread(rate, (brVol + bnyVol) / 2),
+      12,
+    );
+    expect("rate" in lowerSpread && lowerSpread.rate).toBeCloseTo(
+      loggedSpread(rate, bnyVol),
+      12,
+    );
+    expect("rate" in lockedBrSpread && lockedBrSpread.rate).toBeCloseTo(
+      loggedSpread(rate, brVol),
+      12,
+    );
+
+    // Custom rates + Lower of the two takes risk-only max(sigma_BR,
+    // sigma_BNY) without requiring a curve or deductions.
+    const customLower = spreadOf(
+      {
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings,
+        cma: { latest: cma, previous: null },
+        cmaMode: "lower",
+        mappings,
+        rateSet: "custom",
+        targets,
+      },
+      derived,
+    );
+    const rawBnyVol = bnyVol / compared.bny.scale;
+    expect("rate" in customLower && customLower.rate).toBeCloseTo(
+      loggedSpread(rate, Math.max(brVol, rawBnyVol)),
+      12,
+    );
+
+    // Custom rates + Average takes the mean of BlackRock and raw BNY
+    // volatilities without requiring a BoE curve.
+    const customAverage = spreadOf(
+      {
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings,
+        cma: { latest: cma, previous: null },
+        cmaMode: "average",
+        curve: null,
+        mappings,
+        rateSet: "custom",
+        targets,
+      },
+      derived,
+    );
+    expect("rate" in customAverage && customAverage.rate).toBeCloseTo(
+      loggedSpread(rate, (brVol + rawBnyVol) / 2),
+      12,
+    );
+
+    // BNY mode under custom rates uses unscaled BNY volatility.
+    const customBny = spreadOf(
+      {
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings,
+        cma: null,
+        cmaMode: "bny",
+        mappings: [],
+        rateSet: "custom",
+        targets,
+      },
+      derived,
+    );
+    expect("rate" in customBny && customBny.rate).toBeCloseTo(
+      loggedSpread(rate, rawBnyVol),
+      12,
+    );
+
+    // Shortfalls in spreadOf for BNY and dual modes.
+    expect(
+      spreadOf({ ...bnySpreadSources, bny: null, cmaMode: "bny" }, derived),
+    ).toStrictEqual({ short: "No BNY CMA is pulled" });
+    expect(
+      spreadOf(
+        {
+          bny: bnySpreadSources.bny ?? null,
+          cma: bnySpreadSources.cma,
+          cmaMode: "bny",
+          curve: bnySpreadSources.curve ?? null,
+          mappings: bnySpreadSources.mappings,
+          rateSet: "cma",
+          targets: bnySpreadSources.targets,
+        },
+        derived,
+      ),
+    ).toHaveProperty("short");
+    expect(
+      spreadOf({ ...bnySpreadSources, bny: null, cmaMode: "average" }, derived),
+    ).toStrictEqual({ short: "No BNY CMA is pulled" });
+    expect(
+      spreadOf(
+        {
+          ...bnySpreadSources,
+          cma: { latest: unread, previous: null },
+          cmaMode: "average",
+        },
+        derived,
+      ),
+    ).toStrictEqual({
+      short:
+        "The August 2026 BlackRock CMA was pulled before its volatilities were read",
+    });
+    const bnyUnread: Cma = {
+      asOf: bnyCma.asOf,
+      assets: bnyCma.assets.map(({ name, rate: r, sleeve }) => ({
+        name,
+        rate: r,
+        sleeve,
+      })),
+      vintage: bnyCma.vintage,
+    };
+    expect(
+      spreadOf(
+        {
+          ...bnySpreadSources,
+          bny: { latest: bnyUnread, previous: null },
+          cmaMode: "average",
+        },
+        derived,
+      ),
+    ).toStrictEqual({
+      short: "The 2026 BNY CMA was pulled before its volatilities were read",
+    });
+    expect(
+      spreadOf(
+        {
+          ...bnySpreadSources,
+          cmaMode: "average",
+          targets: onlyIn("Global bonds, hedged"),
+        },
+        { ...derived, allocation: { stocks: 0.6 } },
+      ),
+    ).toStrictEqual({
+      short:
+        "The plan holds stocks the target allocation holds none of, so nothing says how far they stray",
+    });
+    expect(
+      spreadOf(
+        {
+          bny: { latest: bnyCma, previous: null },
+          bnyMappings,
+          cma: { latest: cma, previous: null },
+          cmaMode: "lower",
+          mappings,
+          rateSet: "cma",
+          targets,
+        },
+        derived,
+      ),
+    ).toStrictEqual({ short: "No inflation curve is pulled" });
   });
 });

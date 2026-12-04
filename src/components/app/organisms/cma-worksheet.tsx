@@ -184,7 +184,7 @@ function Blended({
   readonly split: Allocation | null;
   readonly targets: Targets;
 }): JSX.Element {
-  const blends = blendsOf(cma, targets, mappings);
+  const blends = blendsOf(cma, { mappings, targets });
   if ("short" in blends) {
     return (
       <Caution title="The CMA cannot be blended yet">

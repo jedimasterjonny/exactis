@@ -95,7 +95,7 @@ describe("the household store", () => {
       rateSet: "custom",
       schedule: { expenses: [], income: [] },
       split: allInStocks,
-      spread: { short: "No CMA is pulled" },
+      spread: { short: "No BlackRock CMA is pulled" },
       targets: null,
     });
   });

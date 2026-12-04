@@ -367,7 +367,7 @@ describe("CmaWorksheet", () => {
     renderSheet({ mappings: mappings.slice(1) });
 
     expect(screen.getByRole("note")).toHaveTextContent(
-      "The CMA cannot be blended yetFTSE Global All Cap ex-UK has no CMA class. Fix it on the Target allocation tab.",
+      "The CMA cannot be blended yetFTSE Global All Cap ex-UK has no BlackRock CMA class. Fix it on the Target allocation tab.",
     );
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
