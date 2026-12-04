@@ -624,7 +624,9 @@ describe("saveRateSet", () => {
 
   it("refuses the CMA's rates while the CMA gives none, saying what is missing, and keeps nothing", async () => {
     await expect(saveRateSet("cma")).resolves.toStrictEqual(
-      refused("No CMA is pulled, so the plan cannot run on the CMA's rates"),
+      refused(
+        "No BlackRock CMA is pulled, so the plan cannot run on the CMA's rates",
+      ),
     );
 
     await keepAfter(

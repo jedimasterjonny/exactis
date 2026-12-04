@@ -80,7 +80,8 @@ export default async function Cogitator({
   const { accounts, cma, mappings, plan, schedule, split, targets } = household;
   const branch = opened?.isKept === true ? opened.name : null;
   const portfolio = portfolioOf(owned, household, branch !== null);
-  const blends = cma === null ? null : blendsOf(cma.latest, targets, mappings);
+  const blends =
+    cma === null ? null : blendsOf(cma.latest, { mappings, targets });
   const targeted =
     blends === null || "short" in blends ? null : blends.bonds.share;
   const now = 1 - split.stocks;

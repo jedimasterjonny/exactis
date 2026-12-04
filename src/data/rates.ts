@@ -79,6 +79,13 @@ export function bondsAt(glide: readonly Anchor[], age: number): null | number {
   );
 }
 
+// What a real rate comes to once prices rise by the inflation given:
+// the Fisher inverse of realRate, compounding the two back into a
+// nominal rate.
+export function nominalRate(real: number, inflation: number): number {
+  return (1 + real) * (1 + inflation) - 1;
+}
+
 // The rate every account on the plan rate grows at: what stocks return
 // in all and what bonds return, each in the share the split holds of it,
 // and what rebalancing earns over that blend, which the derived set

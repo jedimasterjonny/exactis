@@ -1,12 +1,18 @@
-import type { Curve } from "@/data/inflation";
+import type { CmaHorizon, Curve } from "@/data/inflation";
 import type { AccountRate, AccountSpread, Plan, Spread } from "@/data/plan";
 import type { Across, Allocation, Anchor, Rates, RateSet } from "@/data/rates";
 import type { Month } from "@/data/schedule";
 import type { Target, Targets } from "@/data/targets";
 
-import { inflationOf, inflationSpread } from "@/data/inflation";
+import { horizon, inflationOf, inflationSpread } from "@/data/inflation";
 import { ageIn, loggedSpread } from "@/data/plan";
-import { bondsAt, planRate } from "@/data/rates";
+import {
+  bondsAt,
+  nominalRate,
+  planRate,
+  realRate,
+  resultsOf,
+} from "@/data/rates";
 import { rules } from "@/data/rules";
 import { monthName } from "@/lib/months";
 
@@ -23,16 +29,22 @@ export type AccountGrowth =
     }
   | { readonly kind: "fallback"; readonly reason: string };
 
-// An asset class as BlackRock's capital market assumptions price it in
+// Everything accountGrowthOf reads to derive a linked portfolio
+// account's bespoke return and volatility.
+export interface AccountGrowthSources extends CmaSources {
+  readonly glide: readonly Anchor[];
+  readonly rateSet: RateSet;
+}
+
+// An asset class as a house's capital market assumptions price it in
 // sterling: its name, the class of the plan its return blends into,
-// and the return expected of it a year over the horizon, a fraction,
-// nominal and geometric as BlackRock quotes it. One hedged to sterling,
+// and the return expected of it a year over the house's horizon, a
+// fraction, nominal and geometric as quoted. One hedged to sterling,
 // which BlackRock prices hedged only in dollars, names the class it is
-// the hedged form of, and one BlackRock prices only in another
-// currency, carried into sterling, names that currency. Each carries
-// how far BlackRock expects it to stray, and none was kept by a vintage
-// pulled before that was read, or for a class BlackRock gives no
-// volatility.
+// the hedged form of, and one priced only in another currency, carried
+// into sterling, names that currency. Each carries how far the house
+// expects it to stray, and none was kept by a vintage pulled before
+// that was read, or for a class given no volatility.
 export interface Asset {
   readonly carriedFrom?: string;
   readonly hedges?: string;
@@ -59,28 +71,70 @@ export interface Blend {
 export type Blends =
   Shortfall | { readonly bonds: Blend; readonly stocks: Blend };
 
-// A vintage of BlackRock's capital market assumptions: the month it was
-// published in, the day its data are as of, as an ISO date, and the
-// asset classes it prices in sterling that a fund can hold, in the
-// order its workbook lists them; and how government bonds and equities
-// move together, their correlation, which every class's correlations
-// with the two are read against, none for a vintage pulled before it
-// was read or a workbook that does not say.
+// A vintage of a house's capital market assumptions: the month it was
+// published in (January for BNY's annual edition), the day its data
+// are as of, as an ISO date, and the asset classes it prices in
+// sterling that a fund can hold, in the order its workbook lists them;
+// and either how government bonds and equities move together for
+// BlackRock's two-factor risk approximation, or the exact symmetric
+// asset-by-asset correlation matrix for BNY, none for a vintage pulled
+// before risk was read or a workbook that does not say.
 export interface Cma {
   readonly asOf: string;
   readonly assets: readonly Asset[];
   readonly correlation?: number;
+  readonly correlations?: readonly (readonly number[])[];
   readonly vintage: Month;
+}
+
+// A capital market assumption publisher the app automates pulls from.
+export type CmaHouse = (typeof cmaHouses)[number];
+
+// How CMA-derived rates are formed when From CMA is live: from
+// BlackRock alone, from BNY alone, averaged equally across both, or
+// globally locked onto whichever house gives the lower portfolio real
+// return at the opening split.
+export type CmaMode = (typeof cmaModes)[number];
+
+// The sources a CMA evaluation reads to derive returns, rebalancing,
+// and cross-house comparisons.
+export interface CmaSources {
+  readonly bny?: null | Vintages;
+  readonly bnyMappings?: readonly Mapping[];
+  readonly cma: null | Vintages;
+  readonly cmaMode?: CmaMode;
+  readonly curve: Curve | null;
+  readonly deductions: Deductions;
+  readonly mappings: readonly Mapping[];
+  readonly targets: null | Targets;
+}
+
+// Both houses evaluated together on the common twenty-year plan
+// inflation basis, with per-category sleeve consistency, bond stand-in
+// parity, and partial-risk symmetry enforced: rebalancing and
+// volatility are included only when both houses provide valid risk.
+export interface ComparedHouses {
+  readonly allocation: Allocation;
+  readonly blackrock: HouseEvaluation;
+  readonly bny: HouseEvaluation;
+  readonly hasBothRisks: boolean;
+  readonly lowerHouse: CmaHouse;
+  readonly real: { readonly blackrock: Across; readonly bny: Across };
+  readonly rebalancing: { readonly blackrock: Across; readonly bny: Across };
+  readonly volatility: {
+    readonly blackrock: null | number;
+    readonly bny: null | number;
+  };
 }
 
 // What comes off a blend's return in all to make a growth rate, each a
 // fraction a year: the yield split out of stocks' return, which the plan
 // adds back on top of their growth, and the fees charged on every fund,
-// which BlackRock's index returns are gross of and the plan charges
-// nowhere else. Neither moves when a source is pulled, so they keep the
-// day they were last typed or confirmed still right, as an ISO date, to
-// say how long they have stood; none for the ones a household opens
-// with, or kept before the day was.
+// which index returns are gross of and the plan charges nowhere else.
+// Neither moves when a source is pulled, so they keep the day they were
+// last typed or confirmed still right, as an ISO date, to say how long
+// they have stood; none for the ones a household opens with, or kept
+// before the day was.
 export interface Deductions {
   readonly dividends: number;
   readonly fees: number;
@@ -99,6 +153,28 @@ export interface DerivedSet {
   readonly rebalancing: number;
 }
 
+// One house's complete evaluation on the common twenty-year plan
+// inflation basis, at the target allocation's split or a given split:
+// its blends, matched horizon inflation, gross returns (native and
+// re-expressed onto twenty-year inflation), net twenty-year rates,
+// risk, twenty-year-basis rebalancing, and twenty-year-basis stated
+// portfolio volatility.
+export interface HouseEvaluation {
+  readonly allocation: Allocation;
+  readonly blends: { readonly bonds: Blend; readonly stocks: Blend };
+  readonly gross: { readonly bonds: number; readonly stocks: number };
+  readonly gross20: { readonly bonds: number; readonly stocks: number };
+  readonly held: { readonly bonds: Blend; readonly stocks: Blend };
+  readonly horizonInflation: number;
+  readonly house: CmaHouse;
+  readonly planInflation: number;
+  readonly rates: Rates;
+  readonly rebalancing: Across;
+  readonly risk: Shortfall | SleeveRisk;
+  readonly scale: number;
+  readonly statedVolatility: null | number;
+}
+
 // A category of the target allocation mapped onto an asset class a
 // vintage prices: the category by the id Portfolio Performance gives
 // it, which a file saved again keeps, and the class by its name.
@@ -107,13 +183,14 @@ export interface Mapping {
   readonly category: string;
 }
 
-// How far an asset class strays in a year as BlackRock expects it to:
-// the standard deviation of its return a year, a fraction, and how it
-// moves with government bonds and with equities, its correlation with
-// each, the two every class BlackRock prices is correlated with.
+// How far an asset class strays in a year as a house expects it to:
+// the standard deviation of its return a year, a fraction, and for
+// BlackRock's two-factor model how it moves with government bonds and
+// with equities, omitted for BNY where the vintage carries the full
+// pairwise correlation matrix.
 export interface Risk {
-  readonly bonds: number;
-  readonly stocks: number;
+  readonly bonds?: number;
+  readonly stocks?: number;
   readonly volatility: number;
 }
 
@@ -135,12 +212,38 @@ export interface SleeveRisk {
   readonly stocks: number;
 }
 
+// The sources spreadOf reads to derive how far the plan's rates stray.
+export interface SpreadSources {
+  readonly bny?: null | Vintages;
+  readonly bnyMappings?: readonly Mapping[];
+  readonly cma: null | Vintages;
+  readonly cmaMode?: CmaMode;
+  readonly curve?: Curve | null;
+  readonly deductions?: Deductions;
+  readonly mappings: readonly Mapping[];
+  readonly rateSet?: RateSet;
+  readonly targets: null | Targets;
+}
+
 // The vintages of the capital market assumptions the household keeps:
 // the latest pulled, and the one it replaced, or none before a second
 // vintage is pulled, kept so what a new vintage moves can be read.
 export interface Vintages {
   readonly latest: Cma;
   readonly previous: Cma | null;
+}
+
+// Both houses' validated blends once sleeve consistency and bond
+// stand-in parity have passed.
+interface DualBlends {
+  readonly blackrock: {
+    readonly blends: { readonly bonds: Blend; readonly stocks: Blend };
+    readonly cma: Cma;
+  };
+  readonly bny: {
+    readonly blends: { readonly bonds: Blend; readonly stocks: Blend };
+    readonly cma: Cma;
+  };
 }
 
 // One split's evaluation for a linked portfolio account: either its
@@ -154,6 +257,18 @@ type EvaluatedSplit =
       readonly spread?: number;
       readonly stocks: number;
     };
+
+// A risked part whose class carries BlackRock's two factor
+// correlations.
+interface FactoredPart extends Part {
+  readonly asset: Asset & {
+    readonly risk: {
+      readonly bonds: number;
+      readonly stocks: number;
+      readonly volatility: number;
+    };
+  };
+}
 
 // A category as it blends into its sleeve: the category, the class it
 // is mapped onto, and its weight in the sleeve, its share of the whole
@@ -170,17 +285,31 @@ interface Risked extends Part {
   readonly asset: Asset & { readonly risk: Risk };
 }
 
-export const sleeves = ["bonds", "stocks"] as const;
+export const cmaHouses = ["blackrock", "bny"] as const;
 
-// Global bonds as BlackRock's sterling block prices them, the form
+export const cmaModes = ["blackrock", "bny", "average", "lower"] as const;
+
+// Global bonds as each house's sterling block prices them, the form
 // hedged to sterling first, which the funds sold here almost all hold,
 // then the unhedged form for a vintage pricing no hedged one: what a
 // category tracking global bonds is suggested onto, and what bonds
 // nothing in the target allocation blends into stand in at.
-export const globalBonds = [
-  "Global aggregate bonds (GBP hedged)",
-  "Global aggregate bonds",
-] as const;
+export const globalBondsByHouse: Readonly<Record<CmaHouse, readonly string[]>> =
+  {
+    blackrock: [
+      "Global aggregate bonds (GBP hedged)",
+      "Global aggregate bonds",
+    ],
+    bny: ["Global Aggregate (Hedged)", "Global Aggregate"],
+  };
+
+// The Bank of England implied inflation maturity each house's expected
+// returns are matched against before re-expression onto the twenty-year
+// plan basis.
+export const houseHorizon: Readonly<Record<CmaHouse, CmaHorizon>> = {
+  blackrock: 20,
+  bny: 10,
+};
 
 // What a household deducts from the CMA's returns before anything is
 // typed. Fees of 0.20%, a round figure for fund charges and a flat
@@ -191,35 +320,37 @@ export const globalBonds = [
 // and yield, never its total.
 export const openingDeductions: Deductions = { dividends: 0.02, fees: 0.002 };
 
+export const sleeves = ["bonds", "stocks"] as const;
+
 // Names as a sentence lists them, "A, B and C".
 const listed = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
+const zeroRebalancing: Across = { bonds: 0, portfolio: 0, stocks: 0 };
 
 // What a linked saving grows at from its Portfolio Performance
 // securities account's own holdings under the CMA method, or why it
 // falls back to the global plan rate. Along a glide path, the account
 // keeps its own within-sleeve mix while its stocks/bonds split follows
-// the global glide path year by year.
+// the global glide path year by year. Under Lower of the two, the
+// winning house is locked once at the household's own opening split
+// before switching to the account's holdings.
 export function accountGrowthOf(
-  {
+  sources: AccountGrowthSources,
+  plan: Pick<Plan, "born" | "from" | "years">,
+  portfolio: string,
+): AccountGrowth {
+  const {
+    bny,
+    bnyMappings,
     cma,
+    cmaMode,
     curve,
     deductions,
     glide,
     mappings,
     rateSet,
     targets,
-  }: {
-    readonly cma: null | Vintages;
-    readonly curve: Curve | null;
-    readonly deductions: Deductions;
-    readonly glide: readonly Anchor[];
-    readonly mappings: readonly Mapping[];
-    readonly rateSet: RateSet;
-    readonly targets: null | Targets;
-  },
-  plan: Pick<Plan, "born" | "from" | "years">,
-  portfolio: string,
-): AccountGrowth {
+  } = sources;
   if (rateSet !== "cma") {
     return { kind: "fallback", reason: "Custom rates are live" };
   }
@@ -233,21 +364,38 @@ export function accountGrowthOf(
       reason: "No categorised holdings synced from Portfolio",
     };
   }
-  if (cma === null) {
-    return { kind: "fallback", reason: "No CMA is pulled" };
+  const mode: CmaMode = cmaMode ?? "blackrock";
+  const active = activeVintages(mode, cma, bny ?? null);
+  if ("short" in active) {
+    return { kind: "fallback", reason: active.short };
   }
-  const hasRisks =
-    cma.latest.correlation !== undefined &&
-    cma.latest.assets.some(({ risk }) => risk !== undefined);
-  const accountSources = {
+  let lockedHouse: CmaHouse | undefined;
+  if (mode === "lower") {
+    const openingBonds = bondsAt(glide, ageIn(plan.from, plan));
+    const openingSplit =
+      openingBonds === null ? null : { stocks: 1 - openingBonds };
+    const resolved = lowerHouseOf(sources, openingSplit);
+    if (typeof resolved !== "string") {
+      return { kind: "fallback", reason: resolved.short };
+    }
+    lockedHouse = resolved;
+  }
+  const hasRisks = active.every(hasHouseRisks);
+  const accountSources: CmaSources = {
+    ...(bny !== undefined && { bny }),
+    ...(bnyMappings !== undefined && { bnyMappings }),
     cma,
+    cmaMode: mode,
     curve,
     deductions,
     mappings,
     targets: accountTargets,
   };
   if (glide.length === 0) {
-    const evaluated = evaluateAtSplit(accountSources, null, hasRisks);
+    const evaluated = evaluateAtSplit(accountSources, null, {
+      hasRisks,
+      lockedHouse,
+    });
     return evaluated.kind === "fallback"
       ? evaluated
       : {
@@ -259,7 +407,12 @@ export function accountGrowthOf(
           stocks: evaluated.stocks,
         };
   }
-  return glidedAccountGrowth(accountSources, { glide, hasRisks, plan });
+  return glidedAccountGrowth(accountSources, {
+    glide,
+    hasRisks,
+    lockedHouse,
+    plan,
+  });
 }
 
 // A synthetic target allocation weighted by one Portfolio Performance
@@ -319,19 +472,26 @@ export function accountTargetsOf(
 // moves is kept apart as the adjustment, so the screen can show it, the
 // two adding up to the class's own return. Bonds nothing blends into,
 // as in an allocation all in equities, stand in at the first of the
-// global bond classes the vintage prices, the whole of the sleeve and
-// none of the whole. Any other sleeve nothing blends into stands in at the
-// other sleeve's return with no parts and none of the whole, so the rate
-// it gives the plan weighs nothing in what the plan earns, and the
-// screen, finding no parts, shows it as empty. There is no blend without
-// a target allocation, with a category asking for a share and mapped
-// onto no class, or onto one the vintage does not price, or with nothing
-// asking for a share at all, and each is said in words naming what is
-// missing, since the screen says why.
+// house's global bond classes the vintage prices, the whole of the
+// sleeve and none of the whole. Any other sleeve nothing blends into
+// stands in at the other sleeve's return with no parts and none of the
+// whole, so the rate it gives the plan weighs nothing in what the plan
+// earns, and the screen, finding no parts, shows it as empty. There is
+// no blend without a target allocation, with a category asking for a
+// share and mapped onto no class, or onto one the vintage does not
+// price, or with nothing asking for a share at all, and each is said in
+// words naming what is missing, since the screen says why.
 export function blendsOf(
   cma: Cma,
-  targets: null | Targets,
-  mappings: readonly Mapping[],
+  {
+    house = "blackrock",
+    mappings,
+    targets,
+  }: {
+    readonly house?: CmaHouse;
+    readonly mappings: readonly Mapping[];
+    readonly targets: null | Targets;
+  },
 ): Blends {
   if (targets === null) {
     return { short: "No target allocation is synced to weight the CMA by" };
@@ -354,14 +514,15 @@ export function blendsOf(
   const unmapped = missing.filter(
     ({ id }) => !mappings.some(({ category }) => category === id),
   );
+  const label = houseLabel(house);
   if (unmapped.length > 0) {
     return {
-      short: `${listed.format(unmapped.map(({ name }) => name))} ${unmapped.length === 1 ? "has" : "have"} no CMA class`,
+      short: `${listed.format(unmapped.map(({ name }) => name))} ${unmapped.length === 1 ? "has" : "have"} no ${label} CMA class`,
     };
   }
   if (missing.length > 0) {
     return {
-      short: `${listed.format(missing.map(({ name }) => name))} ${missing.length === 1 ? "is" : "are"} mapped onto a class the ${vintageName(cma)} CMA does not price`,
+      short: `${listed.format(missing.map(({ name }) => name))} ${missing.length === 1 ? "is" : "are"} mapped onto a class the ${vintageName(cma, house)} ${label} CMA does not price`,
     };
   }
   const bySleeve = Object.groupBy(priced, ({ asset }) => asset.sleeve);
@@ -373,7 +534,7 @@ export function blendsOf(
   }
   const empty = { ...standIn, parts: [], share: 0 };
   return {
-    bonds: bonds ?? bondsStandIn(named) ?? empty,
+    bonds: bonds ?? bondsStandIn(named, house) ?? empty,
     stocks: stocks ?? empty,
   };
 }
@@ -395,63 +556,135 @@ export function cmaRates(
   };
 }
 
-// What the household's latest vintage gives the plan to run on. The
-// rates are its blends by the target allocation and the mappings less
-// the deductions, with the inflation the curve gives, since BlackRock's
-// returns are nominal and the market's inflation is the one they are
-// priced against. The split is the target allocation's between the
-// sleeves, so the plan holds stocks and bonds in the shares the rates
-// were blended for, and the two cannot be set apart. The rebalancing is
-// what the portfolio earns over the blend, from the vintage's risk under
-// the same blends, and nothing while it gives none. There is nothing
-// before a vintage or a curve is pulled, or while the vintage makes no
-// blend, and what is missing is said. Given a split, as the glide path
-// gives one for a year, the plan holds that one instead, with the rates
-// as they were blended, and rebalancing earns what it does between the
-// sleeves in those shares; a split holding stocks the target allocation
-// holds none of, or bonds no class stands in for, leaves nothing to say
-// what that part of the savings returns, and that is said too.
-export function derivedSet(
-  {
-    cma,
-    curve,
-    deductions,
-    mappings,
-    targets,
-  }: {
-    readonly cma: null | Vintages;
-    readonly curve: Curve | null;
-    readonly deductions: Deductions;
-    readonly mappings: readonly Mapping[];
-    readonly targets: null | Targets;
-  },
+// Evaluates both houses together on the common twenty-year plan
+// inflation basis, enforcing per-category sleeve consistency, bond
+// stand-in parity, and partial-risk symmetry (rebalancing and
+// volatility are included only when both houses provide valid risk).
+export function comparedHousesOf(
+  sources: CmaSources,
   split: Allocation | null = null,
-): DerivedSet | Shortfall {
-  if (cma === null) {
-    return { short: "No CMA is pulled" };
+): ComparedHouses | Shortfall {
+  const dual = dualBlendsOf(sources);
+  if ("short" in dual) {
+    return dual;
   }
-  const blends = blendsOf(cma.latest, targets, mappings);
-  if ("short" in blends) {
-    return blends;
-  }
-  if (curve === null) {
+  if (sources.curve === null) {
     return { short: "No inflation curve is pulled" };
   }
   if (split !== null) {
-    const unheld = unheldBy(blends, split);
+    const unheld = unheldBy(dual.blackrock.blends, split);
     if (unheld.length > 0) {
       return {
         short: `The glide path holds ${listed.format(unheld)} the target allocation holds none of, so nothing says what they return`,
       };
     }
   }
-  const held = split === null ? blends : heldAt(blends, split);
-  const risk = riskOf(cma.latest, blends);
-  return {
-    allocation: { stocks: held.stocks.share },
-    rates: cmaRates(blends, deductions, inflationOf(curve).rate),
-    rebalancing: "short" in risk ? 0 : rebalancingOf(held, risk).portfolio,
+  const blackrock = evaluateBlends("blackrock", dual.blackrock, {
+    curve: sources.curve,
+    deductions: sources.deductions,
+    split,
+  });
+  const bny = evaluateBlends("bny", dual.bny, {
+    curve: sources.curve,
+    deductions: sources.deductions,
+    split,
+  });
+  const hasBothRisks = !("short" in blackrock.risk) && !("short" in bny.risk);
+  const rebalancing = {
+    blackrock: hasBothRisks ? blackrock.rebalancing : zeroRebalancing,
+    bny: hasBothRisks ? bny.rebalancing : zeroRebalancing,
   };
+  const volatility = {
+    blackrock: hasBothRisks ? blackrock.statedVolatility : null,
+    bny: hasBothRisks ? bny.statedVolatility : null,
+  };
+  const real = {
+    blackrock: resultsOf(
+      blackrock.rates,
+      blackrock.allocation,
+      rebalancing.blackrock.portfolio,
+    ).real,
+    bny: resultsOf(bny.rates, bny.allocation, rebalancing.bny.portfolio).real,
+  };
+  const lowerHouse: CmaHouse =
+    real.blackrock.portfolio <= real.bny.portfolio ? "blackrock" : "bny";
+  return {
+    allocation: blackrock.allocation,
+    blackrock,
+    bny,
+    hasBothRisks,
+    lowerHouse,
+    real,
+    rebalancing,
+    volatility,
+  };
+}
+
+// What the household's latest CMA source(s) give the plan to run on
+// under the active CMA mode: BlackRock (20y), BNY (10y re-expressed
+// onto the 20y inflation basis), the equal average of the two, or
+// whichever house gives the lower portfolio real return. Under Lower of
+// the two, passing lockedHouse overrides only which house is selected,
+// never two-house validation or partial-risk symmetry.
+export function derivedSet(
+  sources: CmaSources,
+  split: Allocation | null = null,
+  lockedHouse?: CmaHouse,
+): DerivedSet | Shortfall {
+  const mode: CmaMode = sources.cmaMode ?? "blackrock";
+  switch (mode) {
+    case "average": {
+      const compared = comparedHousesOf(sources, split);
+      if ("short" in compared) {
+        return compared;
+      }
+      return {
+        allocation: compared.allocation,
+        rates: {
+          bonds:
+            (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) /
+              2 -
+            sources.deductions.fees,
+          dividends: sources.deductions.dividends,
+          inflation: compared.blackrock.planInflation,
+          stocks:
+            (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) /
+              2 -
+            sources.deductions.fees -
+            sources.deductions.dividends,
+        },
+        rebalancing:
+          (compared.rebalancing.blackrock.portfolio +
+            compared.rebalancing.bny.portfolio) /
+          2,
+      };
+    }
+    case "blackrock":
+    case "bny": {
+      const evaluated = houseEvaluationOf(mode, sources, split);
+      if ("short" in evaluated) {
+        return evaluated;
+      }
+      return {
+        allocation: evaluated.allocation,
+        rates: evaluated.rates,
+        rebalancing: evaluated.rebalancing.portfolio,
+      };
+    }
+    case "lower": {
+      const compared = comparedHousesOf(sources, split);
+      if ("short" in compared) {
+        return compared;
+      }
+      const winner = lockedHouse ?? compared.lowerHouse;
+      const chosen = compared[winner];
+      return {
+        allocation: compared.allocation,
+        rates: chosen.rates,
+        rebalancing: compared.rebalancing[winner].portfolio,
+      };
+    }
+  }
 }
 
 // The two blends held in the shares of a split rather than the target
@@ -467,14 +700,62 @@ export function heldAt(
   };
 }
 
+// Evaluates one CMA house on the common twenty-year plan inflation
+// basis, at the target allocation's split or a given split.
+export function houseEvaluationOf(
+  house: CmaHouse,
+  sources: CmaSources,
+  split: Allocation | null = null,
+): HouseEvaluation | Shortfall {
+  const vintages = house === "bny" ? (sources.bny ?? null) : sources.cma;
+  if (vintages === null) {
+    return { short: `No ${houseLabel(house)} CMA is pulled` };
+  }
+  const blends = blendsOf(vintages.latest, {
+    house,
+    mappings: house === "bny" ? (sources.bnyMappings ?? []) : sources.mappings,
+    targets: sources.targets,
+  });
+  if ("short" in blends) {
+    return blends;
+  }
+  if (sources.curve === null) {
+    return { short: "No inflation curve is pulled" };
+  }
+  if (split !== null) {
+    const unheld = unheldBy(blends, split);
+    if (unheld.length > 0) {
+      return {
+        short: `The glide path holds ${listed.format(unheld)} the target allocation holds none of, so nothing says what they return`,
+      };
+    }
+  }
+  return evaluateBlends(
+    house,
+    { blends, cma: vintages.latest },
+    { curve: sources.curve, deductions: sources.deductions, split },
+  );
+}
+
+// Which house yields the lower portfolio real return at the split given
+// (or the target allocation split when null), breaking exact ties in
+// favour of BlackRock.
+export function lowerHouseOf(
+  sources: CmaSources,
+  split: Allocation | null = null,
+): CmaHouse | Shortfall {
+  const compared = comparedHousesOf(sources, split);
+  return "short" in compared ? compared : compared.lowerHouse;
+}
+
 // What rebalancing yearly to the target allocation's weights earns over
 // a blend of the classes' returns, for each sleeve and the portfolio,
 // each a fraction a year: half the gap between the classes' variances in
 // their weights and the portfolio's, the second-order term a linear
 // blend of geometric returns leaves out, since what a class compounds
 // to is less than its average year by half its variance and a portfolio
-// held to its weights strays less than its classes do. BlackRock quotes
-// each class's return geometric, what it compounds to over the horizon,
+// held to its weights strays less than its classes do. Each house quotes
+// each class's return geometric, what it compounds to over its horizon,
 // so the blends are a shade under what a portfolio holding the classes
 // earns, and this is the shade. Each sleeve earns it within itself, as
 // its classes are rebalanced to their weights, and the portfolio earns
@@ -517,32 +798,24 @@ export function rebalancingOf(
 }
 
 // How far the two sleeves of a vintage's blends stray, and how they move
-// together. BlackRock correlates each class only with government bonds
-// and with equities, and those two with each other, so each class is
-// read as moving with the two in the measure those correlations make,
-// and two classes as moving together as far as what they share of the
-// two does; a class moves wholly with itself, so a class two
-// categories are mapped onto is blended as one. A sleeve's volatility
-// is then its classes' in their weights, each pair as far as they move
-// together, so classes that do not move wholly together stray less
-// blended than on their own, and the correlation between the sleeves is
-// what they share over what each strays, none where either strays by
-// nothing, as an empty sleeve does. Correlations BlackRock rounds can
-// disagree with each other past what any market could do, which would
-// read as a sleeve straying by less than nothing or two sleeves moving
-// together more than wholly, so a sleeve strays by nothing at the least
-// and the two move together no more than wholly either way. There is none for a vintage pulled
-// before volatilities were read, none of whose classes carries one,
-// where a class blended carries none, or where the vintage does not say
-// how bonds and equities move together, and what is missing is said:
-// for the first, that, rather than every class it prices by name.
+// together. For a vintage carrying an exact pairwise correlation matrix
+// (BNY), each pair reads its published correlation directly with
+// identical classes fixed at 1. For a two-factor vintage (BlackRock),
+// each class is read as moving with government bonds and equities in
+// the measure those correlations make, and two classes as moving
+// together as far as what they share of the two does. A sleeve strays
+// by nothing at the least and the two move together no more than wholly
+// either way.
 export function riskOf(
   cma: Cma,
   { bonds, stocks }: { readonly bonds: Blend; readonly stocks: Blend },
+  house: CmaHouse = "blackrock",
 ): Shortfall | SleeveRisk {
+  const label = houseLabel(house);
+  const name = vintageName(cma, house);
   if (cma.assets.every(({ risk }) => risk === undefined)) {
     return {
-      short: `The ${vintageName(cma)} CMA was pulled before its volatilities were read`,
+      short: `The ${name} ${label} CMA was pulled before its volatilities were read`,
     };
   }
   const parts = [...stocks.parts, ...bonds.parts];
@@ -550,16 +823,44 @@ export function riskOf(
   if (unrisked.length > 0) {
     const names = new Set(unrisked.map(({ asset }) => asset.name));
     return {
-      short: `The ${vintageName(cma)} CMA gives ${listed.format(names)} no volatility`,
+      short: `The ${name} ${label} CMA gives ${listed.format(names)} no volatility`,
     };
+  }
+  const inStocks = stocks.parts.filter(isRisked);
+  const inBonds = bonds.parts.filter(isRisked);
+  if (cma.correlations !== undefined) {
+    const matrixRisk = matrixRiskOf(cma.assets, cma.correlations, {
+      bonds: inBonds,
+      stocks: inStocks,
+    });
+    if (matrixRisk === null) {
+      return {
+        short: `The ${name} ${label} CMA gives an incomplete correlation matrix`,
+      };
+    }
+    return matrixRisk;
   }
   const { correlation } = cma;
   if (correlation === undefined) {
     return {
-      short: `The ${vintageName(cma)} CMA does not say how bonds and equities move together`,
+      short: `The ${name} ${label} CMA does not say how bonds and equities move together`,
     };
   }
-  const covariance = (from: readonly Risked[], to: readonly Risked[]): number =>
+  const unfactored = [...inStocks, ...inBonds].filter(
+    (part) => !isFactored(part),
+  );
+  if (unfactored.length > 0) {
+    const names = new Set(unfactored.map(({ asset }) => asset.name));
+    return {
+      short: `The ${name} ${label} CMA gives ${listed.format(names)} no correlation with bonds and equities`,
+    };
+  }
+  const factoredStocks = inStocks.filter(isFactored);
+  const factoredBonds = inBonds.filter(isFactored);
+  const covariance = (
+    from: readonly FactoredPart[],
+    to: readonly FactoredPart[],
+  ): number =>
     from
       .flatMap((first) =>
         to.map(
@@ -572,82 +873,29 @@ export function riskOf(
         ),
       )
       .reduce((sum, part) => sum + part, 0);
-  const inStocks = stocks.parts.filter(isRisked);
-  const inBonds = bonds.parts.filter(isRisked);
-  const strays = {
-    bonds: Math.sqrt(Math.max(0, covariance(inBonds, inBonds))),
-    stocks: Math.sqrt(Math.max(0, covariance(inStocks, inStocks))),
-  };
-  return {
-    ...strays,
-    correlation:
-      strays.bonds === 0 || strays.stocks === 0
-        ? 0
-        : Math.min(
-            1,
-            Math.max(
-              -1,
-              covariance(inStocks, inBonds) / (strays.bonds * strays.stocks),
-            ),
-          ),
-  };
+  return sleeveRiskFrom(
+    covariance(factoredStocks, factoredStocks),
+    covariance(factoredBonds, factoredBonds),
+    covariance(factoredStocks, factoredBonds),
+  );
 }
 
 // How far the plan's rates stray in a year, as the futures of the chance
-// of success are drawn: its portfolio as far as the latest vintage's
-// sleeves stray, blended by the target allocation, held in the split
-// the plan runs on, and its prices by the standing figure for them, each
-// stated as BlackRock and the ONS state it and drawn in logs about the
-// rate it strays from, the plan rate the rates and the split make and
-// the rates' inflation. The vintage's risk is taken whichever rates are
-// live, those typed by hand among them, since how far the markets stray
-// is theirs whatever return is set for them. There is none before a
-// vintage is pulled, while it makes no blend, while it gives no risk, or
-// while the plan holds stocks the target allocation holds none of, or
-// bonds no class stands in for, as a split typed by hand can, since
-// nothing then says how far that part of the savings strays; and what is
-// missing is said.
+// of success are drawn: its portfolio as far as the active CMA mode's
+// sleeves stray, blended by the target allocation and held in the split
+// the plan runs on, and its prices by the standing figure for them,
+// each drawn in logs about the rate it strays from. Under custom rates
+// and Lower of the two, the risk-only conservative volatility
+// max(sigma_BR, sigma_BNY) is taken without requiring a curve.
 export function spreadOf(
-  {
-    cma,
-    mappings,
-    targets,
-  }: {
-    readonly cma: null | Vintages;
-    readonly mappings: readonly Mapping[];
-    readonly targets: null | Targets;
-  },
-  { allocation, rates, rebalancing }: DerivedSet,
+  sources: SpreadSources,
+  derived: DerivedSet,
+  lockedHouse?: CmaHouse,
 ): Shortfall | Spread {
-  if (cma === null) {
-    return { short: "No CMA is pulled" };
-  }
-  const blends = blendsOf(cma.latest, targets, mappings);
-  if ("short" in blends) {
-    return blends;
-  }
-  const risk = riskOf(cma.latest, blends);
-  if ("short" in risk) {
-    return risk;
-  }
-  const { stocks: share } = allocation;
-  const unheld = unheldBy(blends, allocation);
-  if (unheld.length > 0) {
-    return {
-      short: `The plan holds ${listed.format(unheld)} the target allocation holds none of, so nothing says how far they stray`,
-    };
-  }
-  const variance =
-    share ** 2 * risk.stocks ** 2 +
-    (1 - share) ** 2 * risk.bonds ** 2 +
-    2 * share * (1 - share) * risk.correlation * risk.stocks * risk.bonds;
-  return {
-    inflation: loggedSpread(rates.inflation, inflationSpread),
-    rate: loggedSpread(
-      planRate(rates, allocation, rebalancing),
-      Math.sqrt(Math.max(0, variance)),
-    ),
-  };
+  const mode: CmaMode = sources.cmaMode ?? "blackrock";
+  return mode === "blackrock" || mode === "bny"
+    ? singleHouseSpread(mode, sources, derived)
+    : dualHouseSpread(sources, derived, lockedHouse);
 }
 
 // How far stocks' return in all moved from the previous vintage to the
@@ -664,8 +912,8 @@ export function stocksMoved(
   if (previous === null) {
     return null;
   }
-  const now = blendsOf(latest, targets, mappings);
-  const then = blendsOf(previous, targets, mappings);
+  const now = blendsOf(latest, { mappings, targets });
+  const then = blendsOf(previous, { mappings, targets });
   if ("short" in now || "short" in then || now.stocks.parts.length === 0) {
     return null;
   }
@@ -677,15 +925,59 @@ export function stocksMoved(
   );
 }
 
-// A vintage by its month cut short and its year, as a figure names it,
-// "Aug 2026".
-export function vintageMonth({ vintage }: Cma): string {
-  return `${monthName(vintage.month, "short")} ${String(vintage.year)}`;
+// Whether a CMA mode reads BlackRock's assumptions.
+export function usesBlackRock(mode: CmaMode): boolean {
+  return mode !== "bny";
 }
 
-// A vintage by its month and year, as BlackRock names it, "August 2026".
-export function vintageName({ vintage }: Cma): string {
-  return `${monthName(vintage.month, "long")} ${String(vintage.year)}`;
+// Whether a CMA mode reads BNY Investments' assumptions.
+export function usesBny(mode: CmaMode): boolean {
+  return mode !== "blackrock";
+}
+
+// A vintage by its short label, as a figure names it: "Aug 2026" for
+// BlackRock's quarterly edition and "2026" for BNY's annual edition.
+export function vintageMonth(
+  { vintage }: Cma,
+  house: CmaHouse = "blackrock",
+): string {
+  return house === "bny"
+    ? String(vintage.year)
+    : `${monthName(vintage.month, "short")} ${String(vintage.year)}`;
+}
+
+// A vintage by its full label: "August 2026" for BlackRock's quarterly
+// edition and "2026" for BNY's annual edition.
+export function vintageName(
+  { vintage }: Cma,
+  house: CmaHouse = "blackrock",
+): string {
+  return house === "bny"
+    ? String(vintage.year)
+    : `${monthName(vintage.month, "long")} ${String(vintage.year)}`;
+}
+
+// Collects the active vintage(s) required by a CMA mode, or returns
+// the first missing house's shortfall.
+function activeVintages(
+  mode: CmaMode,
+  cma: null | Vintages,
+  bny: null | Vintages,
+): readonly Cma[] | Shortfall {
+  const vintages: Cma[] = [];
+  if (usesBlackRock(mode)) {
+    if (cma === null) {
+      return { short: "No BlackRock CMA is pulled" };
+    }
+    vintages.push(cma.latest);
+  }
+  if (usesBny(mode)) {
+    if (bny === null) {
+      return { short: "No BNY CMA is pulled" };
+    }
+    vintages.push(bny.latest);
+  }
+  return vintages;
 }
 
 // A sleeve's blend of the categories in it, or none for a sleeve none
@@ -717,14 +1009,32 @@ function blendOf(
   };
 }
 
-// Bonds standing in at the first of the global bond classes the vintage
-// prices, the whole of the sleeve and none of the whole, or none where it
-// prices none of them. Where the vintage says how far any class strays,
-// only a class it says it of stands in, so standing in never leaves the
-// plan without the risk it had.
-function bondsStandIn(named: ReadonlyMap<string, Asset>): Blend | undefined {
+// The 10y -> 20y inflation scaling factor for BNY, or 1 when custom
+// rates are live or no curve is provided.
+function bnyScaleOf(
+  curve: Curve | null | undefined,
+  rateSet: RateSet | undefined,
+): number {
+  if (rateSet === "custom" || curve === undefined || curve === null) {
+    return 1;
+  }
+  return (
+    (1 + inflationOf(curve, horizon).rate) /
+    (1 + inflationOf(curve, houseHorizon.bny).rate)
+  );
+}
+
+// Bonds standing in at the first of the house's global bond classes the
+// vintage prices, the whole of the sleeve and none of the whole, or
+// none where it prices none of them. Where the vintage says how far any
+// class strays, only a class it says it of stands in, so standing in
+// never leaves the plan without the risk it had.
+function bondsStandIn(
+  named: ReadonlyMap<string, Asset>,
+  house: CmaHouse,
+): Blend | undefined {
   const isRiskRead = [...named.values()].some(({ risk }) => risk !== undefined);
-  const asset = globalBonds
+  const asset = globalBondsByHouse[house]
     .map((name) => named.get(name))
     .find(
       (each) => each !== undefined && (each.risk !== undefined || !isRiskRead),
@@ -741,21 +1051,127 @@ function bondsStandIn(named: ReadonlyMap<string, Asset>): Blend | undefined {
   };
 }
 
+// Validates both houses are pulled, both blend, every positive-share
+// category resolves to the same sleeve in both houses, and both agree
+// on whether bonds have a stand-in class.
+function dualBlendsOf({
+  bny,
+  bnyMappings,
+  cma,
+  mappings,
+  targets,
+}: Pick<
+  SpreadSources,
+  "bny" | "bnyMappings" | "cma" | "mappings" | "targets"
+>): DualBlends | Shortfall {
+  if (cma === null) {
+    return { short: "No BlackRock CMA is pulled" };
+  }
+  const bnyVintages = bny ?? null;
+  if (bnyVintages === null) {
+    return { short: "No BNY CMA is pulled" };
+  }
+  if (targets === null) {
+    return { short: "No target allocation is synced to weight the CMA by" };
+  }
+  const brBlends = blendsOf(cma.latest, {
+    house: "blackrock",
+    mappings,
+    targets,
+  });
+  if ("short" in brBlends) {
+    return brBlends;
+  }
+  const bnyList = bnyMappings ?? [];
+  const bnyBlends = blendsOf(bnyVintages.latest, {
+    house: "bny",
+    mappings: bnyList,
+    targets,
+  });
+  if ("short" in bnyBlends) {
+    return bnyBlends;
+  }
+  const parity = sleeveParityOf(
+    targets,
+    { blends: brBlends, cma: cma.latest, mappings },
+    { blends: bnyBlends, cma: bnyVintages.latest, mappings: bnyList },
+  );
+  if (parity !== null) {
+    return parity;
+  }
+  return {
+    blackrock: { blends: brBlends, cma: cma.latest },
+    bny: { blends: bnyBlends, cma: bnyVintages.latest },
+  };
+}
+
+// Dual-house log spread for spreadOf in Average or Lower modes.
+function dualHouseSpread(
+  sources: SpreadSources,
+  { allocation, rates, rebalancing }: DerivedSet,
+  lockedHouse: CmaHouse | undefined,
+): Shortfall | Spread {
+  const dual = dualBlendsOf(sources);
+  if ("short" in dual) {
+    return dual;
+  }
+  const brRisk = riskOf(dual.blackrock.cma, dual.blackrock.blends, "blackrock");
+  if ("short" in brRisk) {
+    return brRisk;
+  }
+  const bnyRisk = riskOf(dual.bny.cma, dual.bny.blends, "bny");
+  if ("short" in bnyRisk) {
+    return bnyRisk;
+  }
+  const unheld = unheldBy(dual.blackrock.blends, allocation);
+  if (unheld.length > 0) {
+    return {
+      short: `The plan holds ${listed.format(unheld)} the target allocation holds none of, so nothing says how far they stray`,
+    };
+  }
+  const brVol = portfolioVolatility(brRisk, allocation);
+  const bnyVol =
+    bnyScaleOf(sources.curve, sources.rateSet) *
+    portfolioVolatility(bnyRisk, allocation);
+  let stated: number;
+  if (sources.cmaMode === "average") {
+    stated = (brVol + bnyVol) / 2;
+  } else if (sources.rateSet === "custom") {
+    stated = Math.max(brVol, bnyVol);
+  } else {
+    const winner =
+      lockedHouse ??
+      lowerHouseOf(
+        {
+          ...sources,
+          curve: sources.curve ?? null,
+          deductions: sources.deductions ?? openingDeductions,
+        },
+        allocation,
+      );
+    if (typeof winner !== "string") {
+      return winner;
+    }
+    stated = winner === "bny" ? bnyVol : brVol;
+  }
+  return {
+    inflation: loggedSpread(rates.inflation, inflationSpread),
+    rate: loggedSpread(planRate(rates, allocation, rebalancing), stated),
+  };
+}
+
 // Evaluates one split for a linked portfolio account, guarding against
 // total loss or missing volatility in a risked vintage.
 function evaluateAtSplit(
-  sources: {
-    readonly cma: Vintages;
-    readonly curve: Curve | null;
-    readonly deductions: Deductions;
-    readonly mappings: readonly Mapping[];
-    readonly targets: Targets;
-  },
+  sources: CmaSources,
   bonds: null | number,
-  hasRisks: boolean,
+  {
+    hasRisks,
+    lockedHouse,
+  }: { readonly hasRisks: boolean; readonly lockedHouse: CmaHouse | undefined },
 ): EvaluatedSplit {
   const split = bonds === null ? null : { stocks: 1 - bonds };
-  const derived = derivedSet(sources, split);
+  const derived = derivedSet(sources, split, lockedHouse);
   if ("short" in derived) {
     return {
       kind: "fallback",
@@ -769,7 +1185,7 @@ function evaluateAtSplit(
   if (rate <= -1) {
     return { kind: "fallback", reason: rules.beyondLoss };
   }
-  const spread = spreadOf(sources, derived);
+  const spread = spreadOf({ ...sources, rateSet: "cma" }, derived, lockedHouse);
   if ("short" in spread) {
     return hasRisks
       ? { kind: "fallback", reason: spread.short }
@@ -783,17 +1199,106 @@ function evaluateAtSplit(
   };
 }
 
+// Evaluates one house's validated blends on the common twenty-year plan
+// inflation basis, short-circuiting BlackRock at scale = 1 for bit-for-
+// bit invariance.
+function evaluateBlends(
+  house: CmaHouse,
+  {
+    blends,
+    cma,
+  }: {
+    readonly blends: { readonly bonds: Blend; readonly stocks: Blend };
+    readonly cma: Cma;
+  },
+  {
+    curve,
+    deductions,
+    split,
+  }: {
+    readonly curve: Curve;
+    readonly deductions: Deductions;
+    readonly split: Allocation | null;
+  },
+): HouseEvaluation {
+  const held = split === null ? blends : heldAt(blends, split);
+  const allocation: Allocation = { stocks: held.stocks.share };
+  const planInflation = inflationOf(curve, horizon).rate;
+  const horizonInflation =
+    house === "blackrock"
+      ? planInflation
+      : inflationOf(curve, houseHorizon[house]).rate;
+  const scale =
+    house === "blackrock" ? 1 : (1 + planInflation) / (1 + horizonInflation);
+  const gross = {
+    bonds: blends.bonds.rate + blends.bonds.hedging,
+    stocks: blends.stocks.rate + blends.stocks.hedging,
+  };
+  const gross20 =
+    house === "blackrock"
+      ? gross
+      : {
+          bonds: nominalRate(
+            realRate(gross.bonds, horizonInflation),
+            planInflation,
+          ),
+          stocks: nominalRate(
+            realRate(gross.stocks, horizonInflation),
+            planInflation,
+          ),
+        };
+  const rates: Rates = {
+    bonds: gross20.bonds - deductions.fees,
+    dividends: deductions.dividends,
+    inflation: planInflation,
+    stocks: gross20.stocks - deductions.fees - deductions.dividends,
+  };
+  const risk = riskOf(cma, blends, house);
+  const rawRebalancing =
+    "short" in risk ? zeroRebalancing : rebalancingOf(held, risk);
+  const rebalancing: Across =
+    house === "blackrock"
+      ? rawRebalancing
+      : {
+          bonds: scale * rawRebalancing.bonds,
+          portfolio: scale * rawRebalancing.portfolio,
+          stocks: scale * rawRebalancing.stocks,
+        };
+  let statedVolatility: null | number = null;
+  if (!("short" in risk)) {
+    const rawVol = portfolioVolatility(risk, allocation);
+    statedVolatility = house === "blackrock" ? rawVol : scale * rawVol;
+  }
+  return {
+    allocation,
+    blends,
+    gross,
+    gross20,
+    held,
+    horizonInflation,
+    house,
+    planInflation,
+    rates,
+    rebalancing,
+    risk,
+    scale,
+    statedVolatility,
+  };
+}
+
 // Evaluates a linked portfolio account year by year along a glide path,
 // memoising each distinct bond share along the curve.
 function glidedAccountGrowth(
-  sources: Parameters<typeof evaluateAtSplit>[0],
+  sources: CmaSources,
   {
     glide,
     hasRisks,
+    lockedHouse,
     plan,
   }: {
     readonly glide: readonly Anchor[];
     readonly hasRisks: boolean;
+    readonly lockedHouse: CmaHouse | undefined;
     readonly plan: Pick<Plan, "born" | "from" | "years">;
   },
 ): AccountGrowth {
@@ -804,7 +1309,10 @@ function glidedAccountGrowth(
     if (cached !== undefined) {
       return cached;
     }
-    const evaluated = evaluateAtSplit(sources, bonds, hasRisks);
+    const evaluated = evaluateAtSplit(sources, bonds, {
+      hasRisks,
+      lockedHouse,
+    });
     known.set(bonds, evaluated);
     return evaluated;
   };
@@ -834,9 +1342,107 @@ function glidedAccountGrowth(
   };
 }
 
-// Whether a part's class carries how far it strays.
+// Whether a vintage carries both correlations and at least one class
+// volatility.
+function hasHouseRisks(vintage: Cma): boolean {
+  return (
+    (vintage.correlations !== undefined || vintage.correlation !== undefined) &&
+    vintage.assets.some(({ risk }) => risk !== undefined)
+  );
+}
+
+// Human-readable name for a CMA publisher in shortfall messages.
+function houseLabel(house: CmaHouse): string {
+  return house === "bny" ? "BNY" : "BlackRock";
+}
+
+// Whether a risked part also carries BlackRock's two factor
+// correlations.
+function isFactored(part: Risked): part is FactoredPart {
+  const { bonds, stocks } = part.asset.risk;
+  return (
+    bonds !== undefined &&
+    stocks !== undefined &&
+    Number.isFinite(bonds) &&
+    Number.isFinite(stocks)
+  );
+}
+
+// Whether a part's class carries a finite non-negative volatility.
 function isRisked(part: Part): part is Risked {
-  return part.asset.risk !== undefined;
+  return (
+    part.asset.risk !== undefined &&
+    Number.isFinite(part.asset.risk.volatility) &&
+    part.asset.risk.volatility >= 0
+  );
+}
+
+// Validates that a correlation matrix is square N x N matching assets
+// with symmetric finite entries in [-1, 1] and computes sleeve risk in
+// one pass, short-circuiting identical classes (i === j) to 1.
+function matrixRiskOf(
+  assets: readonly Asset[],
+  matrix: readonly (readonly number[])[],
+  {
+    bonds,
+    stocks,
+  }: { readonly bonds: readonly Risked[]; readonly stocks: readonly Risked[] },
+): null | SleeveRisk {
+  const stockWeight = weightedRiskMap(stocks);
+  const bondWeight = weightedRiskMap(bonds);
+  const names = new Set(assets.map(({ name }) => name));
+  if (
+    matrix.length > assets.length ||
+    [...stockWeight.keys(), ...bondWeight.keys()].some(
+      (name) => !names.has(name),
+    )
+  ) {
+    return null;
+  }
+  let stocksVar = 0;
+  let bondsVar = 0;
+  let crossCov = 0;
+  for (const [rowIndex, rowAsset] of assets.entries()) {
+    const row = matrix[rowIndex];
+    if (row === undefined || row.length > assets.length) {
+      return null;
+    }
+    const ws1 = stockWeight.get(rowAsset.name) ?? 0;
+    const wb1 = bondWeight.get(rowAsset.name) ?? 0;
+    for (const [colIndex, colAsset] of assets.entries()) {
+      const entry = row[colIndex];
+      const opposite = matrix[colIndex]?.[rowIndex];
+      if (
+        entry === undefined ||
+        opposite === undefined ||
+        !Number.isFinite(entry) ||
+        entry < -1 ||
+        entry > 1 ||
+        Math.abs(entry - opposite) > 1e-9
+      ) {
+        return null;
+      }
+      const pair = rowIndex === colIndex ? 1 : entry;
+      const ws2 = stockWeight.get(colAsset.name) ?? 0;
+      const wb2 = bondWeight.get(colAsset.name) ?? 0;
+      stocksVar += ws1 * ws2 * pair;
+      bondsVar += wb1 * wb2 * pair;
+      crossCov += ws1 * wb2 * pair;
+    }
+  }
+  return sleeveRiskFrom(stocksVar, bondsVar, crossCov);
+}
+
+// Stated annual portfolio volatility at a stocks/bonds split.
+function portfolioVolatility(
+  risk: SleeveRisk,
+  { stocks: share }: Allocation,
+): number {
+  const variance =
+    share ** 2 * risk.stocks ** 2 +
+    (1 - share) ** 2 * risk.bonds ** 2 +
+    2 * share * (1 - share) * risk.correlation * risk.stocks * risk.bonds;
+  return Math.sqrt(Math.max(0, variance));
 }
 
 // How far two parts' classes move together: wholly for one class, and
@@ -845,13 +1451,17 @@ function isRisked(part: Part): part is Risked {
 // is read as so much of each of the two, worked back from its
 // correlations with them, and the measures of one class are met with
 // the other's.
-function sharedBy(first: Risked, second: Risked, correlation: number): number {
+function sharedBy(
+  first: FactoredPart,
+  second: FactoredPart,
+  correlation: number,
+): number {
   if (first.asset === second.asset) {
     return 1;
   }
   const measuresOf = ({
     asset: { risk },
-  }: Risked): { readonly bonds: number; readonly stocks: number } => ({
+  }: FactoredPart): { readonly bonds: number; readonly stocks: number } => ({
     bonds: (risk.bonds - correlation * risk.stocks) / (1 - correlation ** 2),
     stocks: (risk.stocks - correlation * risk.bonds) / (1 - correlation ** 2),
   });
@@ -862,6 +1472,113 @@ function sharedBy(first: Risked, second: Risked, correlation: number): number {
     one.stocks * other.stocks +
     correlation * (one.bonds * other.stocks + one.stocks * other.bonds)
   );
+}
+
+// Single-house log spread for spreadOf in BlackRock or BNY mode.
+function singleHouseSpread(
+  house: CmaHouse,
+  sources: SpreadSources,
+  { allocation, rates, rebalancing }: DerivedSet,
+): Shortfall | Spread {
+  const vintages = house === "bny" ? (sources.bny ?? null) : sources.cma;
+  if (vintages === null) {
+    return { short: `No ${houseLabel(house)} CMA is pulled` };
+  }
+  const blends = blendsOf(vintages.latest, {
+    house,
+    mappings: house === "bny" ? (sources.bnyMappings ?? []) : sources.mappings,
+    targets: sources.targets,
+  });
+  if ("short" in blends) {
+    return blends;
+  }
+  const risk = riskOf(vintages.latest, blends, house);
+  if ("short" in risk) {
+    return risk;
+  }
+  const unheld = unheldBy(blends, allocation);
+  if (unheld.length > 0) {
+    return {
+      short: `The plan holds ${listed.format(unheld)} the target allocation holds none of, so nothing says how far they stray`,
+    };
+  }
+  const raw = portfolioVolatility(risk, allocation);
+  const stated =
+    house === "bny" ? bnyScaleOf(sources.curve, sources.rateSet) * raw : raw;
+  return {
+    inflation: loggedSpread(rates.inflation, inflationSpread),
+    rate: loggedSpread(planRate(rates, allocation, rebalancing), stated),
+  };
+}
+
+// Checks that every positive-share category resolves to the same sleeve
+// in both houses and that both agree on whether bonds have a stand-in.
+function sleeveParityOf(
+  targets: Targets,
+  blackrock: {
+    readonly blends: { readonly bonds: Blend; readonly stocks: Blend };
+    readonly cma: Cma;
+    readonly mappings: readonly Mapping[];
+  },
+  bny: {
+    readonly blends: { readonly bonds: Blend; readonly stocks: Blend };
+    readonly cma: Cma;
+    readonly mappings: readonly Mapping[];
+  },
+): null | Shortfall {
+  const sleeveFor = (
+    cma: Cma,
+    houseMappings: readonly Mapping[],
+  ): ReadonlyMap<string, Sleeve | undefined> => {
+    const byAsset = new Map(
+      cma.assets.map((asset) => [asset.name, asset.sleeve]),
+    );
+    return new Map(
+      houseMappings.map(({ asset, category }) => [
+        category,
+        byAsset.get(asset),
+      ]),
+    );
+  };
+  const brSleeve = sleeveFor(blackrock.cma, blackrock.mappings);
+  const bnySleeve = sleeveFor(bny.cma, bny.mappings);
+  const mismatched = targets.categories.filter(
+    ({ id, share }) => share > 0 && brSleeve.get(id) !== bnySleeve.get(id),
+  );
+  if (mismatched.length > 0) {
+    return {
+      short: `${listed.format(mismatched.map(({ name }) => name))} ${mismatched.length === 1 ? "is" : "are"} mapped to different sleeves in BlackRock and BNY`,
+    };
+  }
+  if (
+    blackrock.blends.bonds.parts.length > 0 !==
+    bny.blends.bonds.parts.length > 0
+  ) {
+    return {
+      short: "Only one of BlackRock and BNY prices a stand-in bond class",
+    };
+  }
+  return null;
+}
+
+// Converts sleeve variances and cross-covariance into a clamped
+// SleeveRisk.
+function sleeveRiskFrom(
+  stocksVar: number,
+  bondsVar: number,
+  crossCov: number,
+): SleeveRisk {
+  const strays = {
+    bonds: Math.sqrt(Math.max(0, bondsVar)),
+    stocks: Math.sqrt(Math.max(0, stocksVar)),
+  };
+  return {
+    ...strays,
+    correlation:
+      strays.bonds === 0 || strays.stocks === 0
+        ? 0
+        : Math.min(1, Math.max(-1, crossCov / (strays.bonds * strays.stocks))),
+  };
 }
 
 // The return of the class a class hedges to sterling, or the class's
@@ -883,4 +1600,19 @@ function unheldBy(
     ...(share > 0 && blends.stocks.parts.length === 0 ? ["stocks"] : []),
     ...(share < 1 && blends.bonds.parts.length === 0 ? ["bonds"] : []),
   ];
+}
+
+// Sums each asset's weight times volatility within a sleeve so repeated
+// categories mapped to the same class combine cleanly.
+function weightedRiskMap(
+  parts: readonly Risked[],
+): ReadonlyMap<string, number> {
+  const weights = new Map<string, number>();
+  for (const { asset, weight } of parts) {
+    weights.set(
+      asset.name,
+      (weights.get(asset.name) ?? 0) + weight * asset.risk.volatility,
+    );
+  }
+  return weights;
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   allInStocks,
   bondsAt,
+  nominalRate,
   openingRates,
   planRate,
   realRate,
@@ -70,6 +71,17 @@ describe("resultsOf", () => {
     expect(results.nominal.bonds).toBeCloseTo(0.0445, 15);
     expect(results.growth.stocks).toBeCloseTo(0.0595, 15);
     expect(results.real.bonds).toBeCloseTo(realRate(0.0445, 0.0295), 15);
+  });
+});
+
+describe("nominalRate", () => {
+  it("compounds a real rate and inflation back into a nominal rate", () => {
+    expect(nominalRate(0.05, 0.0295)).toBeCloseTo(1.05 * 1.0295 - 1, 15);
+    expect(nominalRate(realRate(0.0795, 0.0295), 0.0295)).toBeCloseTo(
+      0.0795,
+      15,
+    );
+    expect(nominalRate(0, 0.0295)).toBeCloseTo(0.0295, 15);
   });
 });
 

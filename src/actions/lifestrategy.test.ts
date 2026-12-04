@@ -438,7 +438,7 @@ describe("retargetFromLifeStrategy", () => {
         await retargetFromLifeStrategy("9244", { afterVersion: 1, on: null }),
       ).toStrictEqual(
         refused(
-          "FTSE USA has no CMA class, so this allocation cannot be retargeted while the plan runs on the CMA's rates. Choose custom rates, retarget it and give its new categories a class, then choose From CMA again",
+          "FTSE USA has no BlackRock CMA class, so this allocation cannot be retargeted while the plan runs on the CMA's rates. Choose custom rates, retarget it and give its new categories a class, then choose From CMA again",
         ),
       );
 
@@ -794,7 +794,7 @@ describe("retargetFromLifeStrategy", () => {
         await retargetFromLifeStrategy("9244", { on: "Retire early" }),
       ).toStrictEqual(
         refused(
-          "FTSE USA has no CMA class, so this allocation cannot be retargeted while the plan runs on the CMA's rates. Choose custom rates, retarget it and give its new categories a class, then choose From CMA again",
+          "FTSE USA has no BlackRock CMA class, so this allocation cannot be retargeted while the plan runs on the CMA's rates. Choose custom rates, retarget it and give its new categories a class, then choose From CMA again",
         ),
       );
       expect((await readLatest(db, "Retire early"))?.version).toBe(1);

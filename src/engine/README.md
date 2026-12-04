@@ -467,9 +467,32 @@ from the capital market assumptions: what stocks return in all, their growth and
 the dividend yield on top, which every account reinvests, and what bonds return,
 each in the share of the savings the split holds in it, typed or the target
 allocation's; under the derived set it also earns what rebalancing adds over
-that blend, as `rebalancingOf` in `src/data/cma.ts` works it out. Under the
-derived set, bonds return what the target allocation's bond categories blend to,
-and where it asks nothing of bonds, what the vintage expects of global bonds
+that blend, as `rebalancingOf` in `src/data/cma.ts` works it out. Derived rates
+may come from BlackRock's twenty-year sterling assumptions, BNY Investments'
+ten-year sterling assumptions, an equal average of both, or the lower of the two
+in real portfolio return. Each house is first deflated against the Bank of
+England implied inflation curve at its matching horizon (twenty years for
+BlackRock, ten years for BNY, scaling the pre-February 2030 RPI-to-CPIH wedge to
+each horizon over the same standing 0.30-point inflation risk premium), then its
+gross sleeve returns, rebalancing bonus and stated portfolio volatility are
+re-expressed onto the twenty-year plan inflation curve by Fisher scaling
+($\kappa_{\text{BNY}} = (1 + \pi_{20}) / (1 + \pi_{10})$, with BlackRock exact
+at $\kappa_{\text{BR}} = 1$) before fund fees are deducted once and dividend
+yield is split out of stocks. Each house computes its own sleeve volatilities,
+sleeve correlation and rebalancing from its own correlation structure
+(BlackRock's two-factor approximation against government bonds and equities;
+BNY's published pairwise correlation matrix); modes combining both houses
+require both vintages to blend cleanly on matching sleeves and bond stand-in
+parity, and include rebalancing only when both houses carry valid risk. Under
+the lower-of-the-two mode, the winning house is chosen once at the household's
+active opening split (the target allocation split when flat, or the opening-year
+glide split) and locked across the plan rate, every glide-path year, spread and
+every bespoke linked saving, avoiding mid-plan crossover jumps and compound
+pessimism; under custom rates with that mode selected, the spread takes the
+risk-only conservative volatility $\max(\sigma_{\text{BR}},
+\sigma_{\text{BNY}})$ without requiring an inflation curve. Under the derived
+set, bonds return what the target allocation's bond categories blend to, and
+where it asks nothing of bonds, what the house's vintage expects of global bonds
 hedged to sterling, or unhedged where it prices no hedged form: an allocation
 all in equities can still sit under a glide path that holds bonds in later
 years, and those years need a return and a risk that the allocation cannot give.

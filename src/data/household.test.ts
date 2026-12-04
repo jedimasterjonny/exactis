@@ -999,7 +999,7 @@ describe("soundKept", () => {
         rateSet: "custom",
         schedule: { expenses: [], income: [] },
         split: { stocks: 1 },
-        spread: { short: "No CMA is pulled" },
+        spread: { short: "No BlackRock CMA is pulled" },
         targets: null,
       },
       kept: nothingKeptIn(september),
@@ -1351,7 +1351,7 @@ describe("soundKept", () => {
         ...nothingKeptIn(september),
         glide: [{ age: 60, bonds: 0.4 }],
       }).household.spread,
-    ).toStrictEqual({ short: "No CMA is pulled" });
+    ).toStrictEqual({ short: "No BlackRock CMA is pulled" });
   });
 
   // Under the CMA's rates, 60/40 from 60 earns what rebalancing earns at
@@ -1419,7 +1419,7 @@ describe("soundKept", () => {
     expect(() =>
       soundKept({ ...kept, mappings: kept.mappings.slice(1), rateSet: "cma" }),
     ).toThrow(
-      "FTSE Global All Cap ex-UK has no CMA class, so the plan cannot run on the CMA's rates",
+      "FTSE Global All Cap ex-UK has no BlackRock CMA class, so the plan cannot run on the CMA's rates",
     );
     const { household: typed } = soundKept({ ...kept, mappings: [] });
 
