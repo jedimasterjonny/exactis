@@ -123,6 +123,9 @@ describe("CompareScreen", () => {
     expect(
       within(table).getByRole("row", { name: "Chance of success 100% 100%" }),
     ).toBeInTheDocument();
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /The BlackRock and BNY CMAs, the BoE curve and the portfolio holdings are each the newer of the two\./u,
+    );
     // Said once both are drawn, the row's line lowered after the colon.
     expect(screen.getByRole("status")).toHaveTextContent(
       /^Chance of success 100% for the household and 100% for the scenario: as many of the same 1,000 futures last$/v,

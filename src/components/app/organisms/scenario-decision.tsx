@@ -173,7 +173,7 @@ export function ScenarioDecision({
           <DialogDescription className="grid gap-4" render={<div />}>
             <p>
               {asking.kind === "adopt"
-                ? "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock CMA, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household."
+                ? "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock and BNY CMAs, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household."
                 : "The household is not touched. The scenario is kept under Decided against in the scenario menu, and can be opened again from there."}
             </p>
             {asking.kind === "adopt" && isRetargeted && (
