@@ -10,6 +10,9 @@ import type { WorksheetRow } from "@/components/app/atoms/worksheet";
 import type {
   Blend,
   Cma,
+  CmaHouse,
+  CmaMode,
+  ComparedHouses,
   Deductions,
   Mapping,
   Sleeve,
@@ -17,7 +20,7 @@ import type {
 } from "@/data/cma";
 import type { Curve } from "@/data/inflation";
 import type { Before, Moves, Source } from "@/data/moves";
-import type { Across, Allocation } from "@/data/rates";
+import type { Across, Allocation, Rates } from "@/data/rates";
 import type { Targets } from "@/data/targets";
 
 import { Note } from "@/components/app/atoms/note";
@@ -25,24 +28,58 @@ import { Panel } from "@/components/app/atoms/panel";
 import { Worksheet } from "@/components/app/atoms/worksheet";
 import { Caution } from "@/components/app/molecules/caution";
 import { EmptyState } from "@/components/app/molecules/empty-state";
+import { CmaComparison } from "@/components/app/organisms/cma-comparison";
 import { CardContent } from "@/components/kit/card";
-import { blendsOf, cmaRates, heldAt, rebalancingOf, riskOf } from "@/data/cma";
-import { inflationOf } from "@/data/inflation";
+import {
+  blendsOf,
+  cmaRates,
+  comparedHousesOf,
+  heldAt,
+  houseHorizon,
+  rebalancingOf,
+  riskOf,
+} from "@/data/cma";
+import { horizon, inflationOf } from "@/data/inflation";
 import { movesBetween } from "@/data/moves";
-import { resultsOf } from "@/data/rates";
+import { nominalRate, realRate, resultsOf } from "@/data/rates";
 import { listed } from "@/lib/feeders";
 import { formatCurveRate, formatPercent, formatPoints } from "@/lib/money";
 import { formatDay } from "@/lib/months";
 
+interface BodyProps {
+  readonly bny: null | Vintages;
+  readonly bnyMappings: readonly Mapping[];
+  readonly cma: null | Vintages;
+  readonly cmaMode: CmaMode;
+  readonly curve: Curve | null;
+  readonly deductions: Deductions;
+  readonly mappings: readonly Mapping[];
+  readonly onOpenTargets?: ((house: CmaHouse) => void) | undefined;
+  readonly split: Allocation | null;
+  readonly targets: null | Targets;
+}
+
 interface CmaWorksheetProps {
   readonly before: Before | null;
+  readonly bny?: null | Vintages;
+  readonly bnyMappings?: readonly Mapping[];
   readonly cma: null | Vintages;
+  readonly cmaMode?: CmaMode;
   readonly curve: Curve | null;
   readonly deductions: Deductions;
   readonly fields: ReactNode;
   readonly mappings: readonly Mapping[];
+  readonly onOpenTargets?: ((house: CmaHouse) => void) | undefined;
   readonly split: Allocation | null;
   readonly targets: null | Targets;
+}
+
+interface RowOptions {
+  readonly canRebalance?: boolean;
+  readonly cma: Cma;
+  readonly curve: Curve | null;
+  readonly deductions: Deductions;
+  readonly weight: string;
 }
 
 // What each sleeve is headed as, in the worksheet's columns and over its
@@ -63,64 +100,22 @@ const sourceNames: Record<Source, string> = {
 };
 
 // The body of the rates card while the CMA-derived rates are live: the
-// latest vintage of BlackRock's capital market assumptions worked out
-// into the rates the plan runs on, one worksheet a column a sleeve and
-// one for the portfolio, so every figure is shown once and checks down
-// and across.
-//
-// The fields the two deductions are typed in are given, and set at its
-// head: the fee drag off both sleeves and the dividend yield split out
-// of stocks, since BlackRock's index returns carry no fees and its
-// workbook no yields. They are typed into the card rather than here, so
-// they can be typed under either set of rates, and the deductions
-// given are the ones they show, so the worksheet follows a deduction as
-// it is typed.
-//
-// Beneath, the worksheet: the target weight of each sleeve, the blended
-// 20-year return, the hedging adjustment where a class is hedged to
-// sterling, the fees, and what rebalancing earns over the blend where
-// the vintage gives the risk to work it from, closing on the return each
-// comes to, which for the portfolio is the plan rate; then the growth
-// and the yield that return is made of, which are the rates the plan
-// takes, and what it comes to over the curve's inflation. The
-// portfolio's figure in each row is the sleeves' in the shares the
-// target allocation holds of them, but for the rebalancing, which the
-// portfolio earns between the sleeves as well as within each, so its
-// return stands over the sleeves' weighted by as much. A sleeve nothing
-// blends into is dashed, unless a class stands in for it, as one can for
-// bonds, when it is worked out at that class. Under the worksheet, every
-// category's share of the whole, under the sleeve it blends into.
-// Beneath the worksheet, what has moved the rates since the household
-// as it stood a while ago, given as its sources then: the plan rate, the
-// inflation and the real return then, a row for each source that has
-// changed since, with how far it moved each, and the three as they are
-// now, so the rows add up down the columns. A source that changed and
-// moved nothing still has its row, and where nothing has changed the
-// section says so. It follows the deductions as they are typed, as the
-// worksheet does. Where the sources then derive no rates, or a source
-// taken on the way leaves none, there is nothing to compare, and the
-// section is left out.
-//
-// While a glide path sets the split, the split given is the one it
-// holds now, and the worksheet holds the sleeves in it rather than in
-// the target allocation's shares, as the plan does: the weights, the
-// portfolio's figures and the rebalancing between the sleeves are its,
-// each sleeve still blended from the target allocation within itself,
-// so the portfolio's return is the plan rate the plan grows at now.
-// Each category's share of the whole is scaled with its sleeve's, and
-// what moved the rates is read at the same split.
-//
-// Before a vintage is pulled, or a target allocation is uploaded or
-// synced on its tab, there is nothing to work out, and the body says so;
-// while the vintage makes no blend, it says what is missing in the
-// caution tone.
+// active CMA mode worked out into the rates the plan runs on, one
+// worksheet a column a sleeve and one for the portfolio, followed by
+// category weights, the side-by-side BlackRock vs BNY comparison once
+// both houses are pulled, and what has moved the rates since thirty
+// days before.
 export function CmaWorksheet({
   before,
+  bny = null,
+  bnyMappings = [],
   cma,
+  cmaMode = "blackrock",
   curve,
   deductions,
   fields,
   mappings,
+  onOpenTargets,
   split,
   targets,
 }: CmaWorksheetProps): JSX.Element {
@@ -130,10 +125,10 @@ export function CmaWorksheet({
       : movesBetween(
           before.sources,
           {
-            bny: null,
-            bnyMappings: [],
+            bny,
+            bnyMappings,
             cma,
-            cmaMode: "blackrock",
+            cmaMode,
             curve,
             deductions,
             mappings,
@@ -142,60 +137,143 @@ export function CmaWorksheet({
           split,
         );
   return (
-    <>
-      <CardContent className="grid gap-8">
-        {fields}
-        {cma === null && (
-          <EmptyState
-            description="Pull BlackRock's workbook."
-            icon={Sheet}
-            title="No CMA pulled yet"
-          />
-        )}
-        {cma !== null && targets === null && (
-          <EmptyState
-            description="Upload a portfolio file on Portfolio, or sync it on the Target allocation tab."
-            icon={ChartPie}
-            title="No target allocation yet"
-          />
-        )}
-        {cma !== null && targets !== null && (
-          <Blended
-            cma={cma.latest}
-            curve={curve}
-            deductions={deductions}
-            mappings={mappings}
-            split={split}
-            targets={targets}
-          />
-        )}
-        {moves !== null && before !== null && (
-          <Moved moves={moves} since={before.savedOn} />
-        )}
-      </CardContent>
-    </>
+    <CardContent className="grid gap-8">
+      {fields}
+      <Body
+        bny={bny}
+        bnyMappings={bnyMappings}
+        cma={cma}
+        cmaMode={cmaMode}
+        curve={curve}
+        deductions={deductions}
+        mappings={mappings}
+        onOpenTargets={onOpenTargets}
+        split={split}
+        targets={targets}
+      />
+      {moves !== null && before !== null && (
+        <Moved moves={moves} since={before.savedOn} />
+      )}
+    </CardContent>
   );
 }
 
-// The latest vintage worked out by the target allocation, held in the
-// glide path's split now where one is given, with the weights it is
-// worked out by beneath, or what keeps it from being blended.
-function Blended({
+// Primary rows for Average mode: equal mean of BlackRock (20y, hedged
+// where applicable) and BNY (re-expressed onto the 20y inflation curve)
+// before deducting fees once, omitting rebalancing if either house
+// lacks risk.
+function averageRows(
+  compared: ComparedHouses,
+  deductions: Deductions,
+  weight: string,
+): readonly WorksheetRow[] {
+  const { bonds, stocks } = compared.blackrock.held;
+  const gross20: Across = {
+    bonds: (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2,
+    portfolio:
+      stocks.share *
+        ((compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) /
+          2) +
+      bonds.share *
+        ((compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2),
+    stocks:
+      (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) / 2,
+  };
+  const rebalancing: Across = {
+    bonds:
+      (compared.rebalancing.blackrock.bonds + compared.rebalancing.bny.bonds) /
+      2,
+    portfolio:
+      (compared.rebalancing.blackrock.portfolio +
+        compared.rebalancing.bny.portfolio) /
+      2,
+    stocks:
+      (compared.rebalancing.blackrock.stocks +
+        compared.rebalancing.bny.stocks) /
+      2,
+  };
+  const avgRates: Rates = {
+    bonds: gross20.bonds - deductions.fees,
+    dividends: deductions.dividends,
+    inflation: compared.blackrock.planInflation,
+    stocks: gross20.stocks - deductions.fees - deductions.dividends,
+  };
+  const results = resultsOf(
+    avgRates,
+    compared.allocation,
+    compared.hasBothRisks ? rebalancing.portfolio : 0,
+  );
+  const hasHedged = isHedged(stocks) || isHedged(bonds);
+  return [
+    weightRow({ bonds, stocks }, weight),
+    {
+      detail: `Mean of BlackRock (20y${hasHedged ? ", hedged" : ""}) and BNY (re-expressed to 20y)`,
+      figures: figuresFor({ bonds, stocks }, gross20, {
+        format: formatCurveRate,
+      }),
+      label: "Blended return",
+    },
+    feeRow({ bonds, stocks }, deductions.fees),
+    ...(compared.hasBothRisks
+      ? [
+          {
+            figures: figuresFor({ bonds, stocks }, rebalancing, {
+              format: formatPoints,
+            }),
+            label: "Rebalancing",
+          },
+        ]
+      : []),
+    {
+      figures: figuresFor({ bonds, stocks }, results.nominal, {
+        format: formatPercent,
+      }),
+      isResult: true,
+      label: "Return",
+    },
+    {
+      figures: figuresFor({ bonds, stocks }, results.growth, {
+        format: formatPercent,
+      }),
+      label: "Growth",
+    },
+    yieldRow({ bonds, stocks }, results.yield),
+    {
+      detail: `Over ${formatPercent(compared.blackrock.planInflation)} inflation`,
+      figures: figuresFor({ bonds, stocks }, results.real, {
+        format: formatPercent,
+      }),
+      isResult: true,
+      label: "Real return",
+    },
+  ];
+}
+
+function BlackRockBody({
+  bny,
+  bnyMappings,
   cma,
+  cmaMode,
   curve,
   deductions,
   mappings,
+  onOpenTargets,
   split,
   targets,
-}: {
-  readonly cma: Cma;
-  readonly curve: Curve | null;
-  readonly deductions: Deductions;
-  readonly mappings: readonly Mapping[];
-  readonly split: Allocation | null;
-  readonly targets: Targets;
-}): JSX.Element {
-  const blends = blendsOf(cma, { mappings, targets });
+}: BodyProps): JSX.Element {
+  if (cma === null) {
+    return (
+      <EmptyState
+        description="Pull BlackRock's workbook."
+        icon={Sheet}
+        title="No CMA pulled yet"
+      />
+    );
+  }
+  if (targets === null) {
+    return <EmptyTargets />;
+  }
+  const blends = blendsOf(cma.latest, { mappings, targets });
   if ("short" in blends) {
     return (
       <Caution title="The CMA cannot be blended yet">
@@ -204,29 +282,530 @@ function Blended({
     );
   }
   const held = split === null ? blends : heldAt(blends, split);
-  const scaleOf = (sleeve: Sleeve): number =>
-    blends[sleeve].share === 0 ? 0 : held[sleeve].share / blends[sleeve].share;
   return (
     <>
       <Worksheet
         columns={columns}
         label="CMA-derived rates, worked out"
-        rows={rowsOf(held, {
-          cma,
+        rows={blackRockRows(held, {
+          cma: cma.latest,
           curve,
           deductions,
           weight: split === null ? "Target weight" : "Glide path weight",
         })}
       />
       <Weights
-        cma={cma}
+        cma={cma.latest}
         heading={split === null ? "Target weights" : "Glide path weights"}
         mappings={mappings}
-        scale={{ bonds: scaleOf("bonds"), stocks: scaleOf("stocks") }}
+        scale={scaleFrom(blends, held)}
+        targets={targets}
+      />
+      <CmaComparison
+        bny={bny}
+        bnyMappings={bnyMappings}
+        cma={cma}
+        cmaMode={cmaMode}
+        curve={curve}
+        deductions={deductions}
+        mappings={mappings}
+        onOpenTargets={onOpenTargets}
+        split={split}
         targets={targets}
       />
     </>
   );
+}
+
+// Primary rows for BlackRock (20y) mode, also reused when Lower of the
+// two selects BlackRock (with canRebalance carrying dual-house
+// partial-risk symmetry).
+function blackRockRows(
+  blends: { readonly bonds: Blend; readonly stocks: Blend },
+  { canRebalance = true, cma, curve, deductions, weight }: RowOptions,
+): readonly WorksheetRow[] {
+  const { bonds, stocks } = blends;
+  const inflation = curve === null ? null : inflationOf(curve).rate;
+  const risk = canRebalance ? riskOf(cma, blends) : null;
+  const rebalancing =
+    risk === null || "short" in risk ? null : rebalancingOf(blends, risk);
+  const results = resultsOf(
+    cmaRates(blends, deductions, inflation ?? 0),
+    { stocks: stocks.share },
+    rebalancing === null ? 0 : rebalancing.portfolio,
+  );
+  return [
+    weightRow(blends, weight),
+    {
+      figures: figuresFor(
+        blends,
+        weightedOf(blends, ({ rate }) => rate),
+        { format: formatCurveRate },
+      ),
+      label: "Blended 20y GBP return",
+    },
+    ...(isHedged(stocks) || isHedged(bonds)
+      ? [
+          {
+            figures: figuresFor(
+              blends,
+              weightedOf(blends, ({ hedging }) => hedging),
+              { format: formatPoints, shows: isHedged },
+            ),
+            label: "GBP-hedging adjustment",
+          },
+        ]
+      : []),
+    feeRow(blends, deductions.fees),
+    ...(rebalancing === null
+      ? []
+      : [
+          {
+            figures: figuresFor(blends, rebalancing, { format: formatPoints }),
+            label: "Rebalancing",
+          },
+        ]),
+    {
+      figures: figuresFor(blends, results.nominal, { format: formatPercent }),
+      isResult: true,
+      label: "Return",
+    },
+    {
+      figures: figuresFor(blends, results.growth, { format: formatPercent }),
+      label: "Growth",
+    },
+    yieldRow(blends, results.yield),
+    {
+      detail:
+        inflation === null
+          ? "Once a BoE curve is pulled"
+          : `Over ${formatPercent(inflation)} inflation`,
+      figures:
+        inflation === null
+          ? ["—", "—", "—"]
+          : figuresFor(blends, results.real, { format: formatPercent }),
+      isResult: true,
+      label: "Real return",
+    },
+  ];
+}
+
+function BnyBody({
+  bny,
+  bnyMappings,
+  cma,
+  cmaMode,
+  curve,
+  deductions,
+  mappings,
+  onOpenTargets,
+  split,
+  targets,
+}: BodyProps): JSX.Element {
+  if (bny === null) {
+    return (
+      <EmptyState
+        description="Pull BNY's workbook."
+        icon={Sheet}
+        title="No BNY CMA pulled yet"
+      />
+    );
+  }
+  if (targets === null) {
+    return <EmptyTargets />;
+  }
+  const blends = blendsOf(bny.latest, {
+    house: "bny",
+    mappings: bnyMappings,
+    targets,
+  });
+  if ("short" in blends) {
+    return (
+      <Caution title="The CMA cannot be blended yet">
+        {`${blends.short}. Fix it on the Target allocation tab.`}
+      </Caution>
+    );
+  }
+  const held = split === null ? blends : heldAt(blends, split);
+  return (
+    <>
+      <Worksheet
+        columns={columns}
+        label="CMA-derived rates, worked out"
+        rows={bnyRows(held, {
+          cma: bny.latest,
+          curve,
+          deductions,
+          weight: split === null ? "Target weight" : "Glide path weight",
+        })}
+      />
+      <Weights
+        cma={bny.latest}
+        heading={split === null ? "Target weights" : "Glide path weights"}
+        mappings={bnyMappings}
+        scale={scaleFrom(blends, held)}
+        targets={targets}
+      />
+      <CmaComparison
+        bny={bny}
+        bnyMappings={bnyMappings}
+        cma={cma}
+        cmaMode={cmaMode}
+        curve={curve}
+        deductions={deductions}
+        mappings={mappings}
+        onOpenTargets={onOpenTargets}
+        split={split}
+        targets={targets}
+      />
+    </>
+  );
+}
+
+// Primary rows for BNY (10y) mode, also reused when Lower of the two
+// selects BNY (with canRebalance carrying dual-house partial-risk
+// symmetry). When no BoE curve is pulled, dashes every row that relies
+// on 10y -> 20y inflation re-expression.
+function bnyRows(
+  blends: { readonly bonds: Blend; readonly stocks: Blend },
+  { canRebalance = true, cma, curve, deductions, weight }: RowOptions,
+): readonly WorksheetRow[] {
+  const { bonds, stocks } = blends;
+  const gross10 = weightedOf(blends, ({ hedging, rate }) => rate + hedging);
+  const risk = canRebalance ? riskOf(cma, blends, "bny") : null;
+  const rawRebalancing =
+    risk === null || "short" in risk ? null : rebalancingOf(blends, risk);
+  const yields: Across = {
+    bonds: 0,
+    portfolio: stocks.share * deductions.dividends,
+    stocks: deductions.dividends,
+  };
+  if (curve === null) {
+    return [
+      weightRow(blends, weight),
+      {
+        figures: figuresFor(blends, gross10, { format: formatCurveRate }),
+        label: "Blended 10y GBP return",
+      },
+      {
+        detail: "Once a BoE curve is pulled",
+        figures: ["—", "—", "—"],
+        label: "Inflation horizon (10y → 20y)",
+      },
+      feeRow(blends, deductions.fees),
+      ...(rawRebalancing === null
+        ? []
+        : [{ figures: ["—", "—", "—"], label: "Rebalancing" }]),
+      { figures: ["—", "—", "—"], isResult: true, label: "Return" },
+      { figures: ["—", "—", "—"], label: "Growth" },
+      yieldRow(blends, yields),
+      {
+        detail: "Once a BoE curve is pulled",
+        figures: ["—", "—", "—"],
+        isResult: true,
+        label: "Real return",
+      },
+    ];
+  }
+  const infl10 = inflationOf(curve, houseHorizon.bny).rate;
+  const infl20 = inflationOf(curve, horizon).rate;
+  const scale = (1 + infl20) / (1 + infl10);
+  const gross20Stocks = nominalRate(realRate(gross10.stocks, infl10), infl20);
+  const gross20Bonds = nominalRate(realRate(gross10.bonds, infl10), infl20);
+  const horizonAdjustment: Across = {
+    bonds: gross20Bonds - gross10.bonds,
+    portfolio:
+      stocks.share * (gross20Stocks - gross10.stocks) +
+      bonds.share * (gross20Bonds - gross10.bonds),
+    stocks: gross20Stocks - gross10.stocks,
+  };
+  const rebalancing: Across | null =
+    rawRebalancing === null
+      ? null
+      : {
+          bonds: scale * rawRebalancing.bonds,
+          portfolio: scale * rawRebalancing.portfolio,
+          stocks: scale * rawRebalancing.stocks,
+        };
+  const rates: Rates = {
+    bonds: gross20Bonds - deductions.fees,
+    dividends: deductions.dividends,
+    inflation: infl20,
+    stocks: gross20Stocks - deductions.fees - deductions.dividends,
+  };
+  const results = resultsOf(
+    rates,
+    { stocks: stocks.share },
+    rebalancing === null ? 0 : rebalancing.portfolio,
+  );
+  return [
+    weightRow(blends, weight),
+    {
+      figures: figuresFor(blends, gross10, { format: formatCurveRate }),
+      label: "Blended 10y GBP return",
+    },
+    {
+      detail: `Keeps BNY's real return intact from ${formatPercent(infl10)} (10y) to ${formatPercent(infl20)} (20y) inflation`,
+      figures: figuresFor(blends, horizonAdjustment, { format: formatPoints }),
+      label: "Inflation horizon (10y → 20y)",
+    },
+    feeRow(blends, deductions.fees),
+    ...(rebalancing === null
+      ? []
+      : [
+          {
+            figures: figuresFor(blends, rebalancing, { format: formatPoints }),
+            label: "Rebalancing",
+          },
+        ]),
+    {
+      figures: figuresFor(blends, results.nominal, { format: formatPercent }),
+      isResult: true,
+      label: "Return",
+    },
+    {
+      figures: figuresFor(blends, results.growth, { format: formatPercent }),
+      label: "Growth",
+    },
+    yieldRow(blends, results.yield),
+    {
+      detail: `Over ${formatPercent(infl20)} inflation`,
+      figures: figuresFor(blends, results.real, { format: formatPercent }),
+      isResult: true,
+      label: "Real return",
+    },
+  ];
+}
+
+// Resolves empty states, blend cautions, primary worksheet, weights,
+// and side-by-side comparison for the active CMA mode.
+function Body(props: BodyProps): JSX.Element {
+  switch (props.cmaMode) {
+    case "average":
+    case "lower":
+      return <DualBody {...props} cmaMode={props.cmaMode} />;
+    case "blackrock":
+      return <BlackRockBody {...props} />;
+    case "bny":
+      return <BnyBody {...props} />;
+  }
+}
+
+function DualBody({
+  bny,
+  bnyMappings,
+  cma,
+  cmaMode,
+  curve,
+  deductions,
+  mappings,
+  onOpenTargets,
+  split,
+  targets,
+}: BodyProps & { readonly cmaMode: "average" | "lower" }): JSX.Element {
+  if (cma === null || bny === null) {
+    return (
+      <EmptyState
+        description={missingDualDescription(cma, bny)}
+        icon={Sheet}
+        title={missingDualTitle(cma, bny)}
+      />
+    );
+  }
+  if (targets === null) {
+    return <EmptyTargets />;
+  }
+  const compared = comparedHousesOf(
+    { bny, bnyMappings, cma, cmaMode, curve, deductions, mappings, targets },
+    split,
+  );
+  if ("short" in compared) {
+    return dualShortfallOf(cmaMode, curve, compared.short);
+  }
+  const weight = split === null ? "Target weight" : "Glide path weight";
+  const weightHeading =
+    split === null ? "Target weights" : "Glide path weights";
+  const comparison = (
+    <CmaComparison
+      bny={bny}
+      bnyMappings={bnyMappings}
+      cma={cma}
+      cmaMode={cmaMode}
+      curve={curve}
+      deductions={deductions}
+      mappings={mappings}
+      onOpenTargets={onOpenTargets}
+      split={split}
+      targets={targets}
+    />
+  );
+  if (cmaMode === "average") {
+    return (
+      <>
+        <Worksheet
+          columns={columns}
+          label="CMA-derived rates, worked out"
+          rows={averageRows(compared, deductions, weight)}
+        />
+        <Weights
+          cma={cma.latest}
+          heading={weightHeading}
+          mappings={mappings}
+          scale={scaleFrom(compared.blackrock.blends, compared.blackrock.held)}
+          targets={targets}
+        />
+        {comparison}
+      </>
+    );
+  }
+  const winner = compared.lowerHouse;
+  const winnerCma = winner === "bny" ? bny.latest : cma.latest;
+  const winnerMappings = winner === "bny" ? bnyMappings : mappings;
+  const winnerEval = compared[winner];
+  const rowOptions: RowOptions = {
+    canRebalance: compared.hasBothRisks,
+    cma: winnerCma,
+    curve,
+    deductions,
+    weight,
+  };
+  return (
+    <>
+      <Note>{lowerNoteOf(compared, split !== null)}</Note>
+      <Worksheet
+        columns={columns}
+        label="CMA-derived rates, worked out"
+        rows={
+          winner === "bny"
+            ? bnyRows(winnerEval.held, rowOptions)
+            : blackRockRows(winnerEval.held, rowOptions)
+        }
+      />
+      <Weights
+        cma={winnerCma}
+        heading={weightHeading}
+        mappings={winnerMappings}
+        scale={scaleFrom(winnerEval.blends, winnerEval.held)}
+        targets={targets}
+      />
+      {comparison}
+    </>
+  );
+}
+
+function dualShortfallOf(
+  mode: "average" | "lower",
+  curve: Curve | null,
+  short: string,
+): JSX.Element {
+  if (curve === null && short === "No inflation curve is pulled") {
+    return (
+      <Caution
+        title={
+          mode === "average"
+            ? "Pull a BoE curve to average BlackRock and BNY"
+            : "Pull a BoE curve to compare BlackRock and BNY"
+        }
+      >
+        {mode === "average"
+          ? "Average mode re-expresses BNY's 10-year returns onto the 20-year inflation curve before averaging with BlackRock."
+          : "Lower of the two compares BlackRock and BNY in real terms using the BoE inflation curve."}
+      </Caution>
+    );
+  }
+  return (
+    <Caution title="The CMA cannot be blended yet">
+      {`${short}. Fix it on the Target allocation tab.`}
+    </Caution>
+  );
+}
+
+function EmptyTargets(): JSX.Element {
+  return (
+    <EmptyState
+      description="Upload a portfolio file on Portfolio, or sync it on the Target allocation tab."
+      icon={ChartPie}
+      title="No target allocation yet"
+    />
+  );
+}
+
+function feeRow(
+  blends: { readonly bonds: Blend; readonly stocks: Blend },
+  fees: number,
+): WorksheetRow {
+  return {
+    figures: figuresFor(
+      blends,
+      weightedOf(blends, () => -fees),
+      { format: formatPoints },
+    ),
+    label: "Fee drag",
+  };
+}
+
+function figuresFor(
+  { bonds, stocks }: { readonly bonds: Blend; readonly stocks: Blend },
+  { bonds: bond, portfolio, stocks: stock }: Across,
+  {
+    format,
+    shows = (blend): boolean => blend.parts.length > 0,
+  }: {
+    readonly format: (value: number) => string;
+    readonly shows?: (blend: Blend) => boolean;
+  },
+): readonly string[] {
+  return [
+    shows(stocks) ? format(stock) : "—",
+    shows(bonds) ? format(bond) : "—",
+    format(portfolio),
+  ];
+}
+
+function isHedged(blend: Blend): boolean {
+  return (
+    blend.share > 0 &&
+    blend.parts.some(({ asset }) => asset.hedges !== undefined)
+  );
+}
+
+// Calm explanation above the primary worksheet when Lower of the two is
+// active, naming the winning house against the other (falling back to
+// 3dp when two unequal houses round to the same 2dp percentage, or
+// noting an exact tie in BlackRock's favour).
+function lowerNoteOf(compared: ComparedHouses, hasGlide: boolean): string {
+  const brReal = compared.real.blackrock.portfolio;
+  const bnyReal = compared.real.bny.portfolio;
+  const now = hasGlide ? " now" : "";
+  if (brReal === bnyReal) {
+    return `Using BlackRock (both give ${formatPercent(brReal)} real${now}).`;
+  }
+  const winnerName = compared.lowerHouse === "bny" ? "BNY" : "BlackRock";
+  const otherName = compared.lowerHouse === "bny" ? "BlackRock" : "BNY";
+  const winnerReal = compared.lowerHouse === "bny" ? bnyReal : brReal;
+  const otherReal = compared.lowerHouse === "bny" ? brReal : bnyReal;
+  const format =
+    formatPercent(winnerReal) === formatPercent(otherReal)
+      ? formatCurveRate
+      : formatPercent;
+  return `Using ${winnerName} at ${format(winnerReal)} real${now}, against ${otherName}'s ${format(otherReal)}.`;
+}
+
+function missingDualDescription(
+  cma: null | Vintages,
+  bny: null | Vintages,
+): string {
+  if (cma === null && bny === null) {
+    return "Pull BlackRock's and BNY's workbooks.";
+  }
+  return cma === null ? "Pull BlackRock's workbook." : "Pull BNY's workbook.";
+}
+
+function missingDualTitle(cma: null | Vintages, bny: null | Vintages): string {
+  if (cma === null && bny === null) {
+    return "No CMAs pulled yet";
+  }
+  return cma === null ? "No CMA pulled yet" : "No BNY CMA pulled yet";
 }
 
 // What moved the rates since the day given, as a worksheet that adds up
@@ -269,145 +848,49 @@ function Moved({
   );
 }
 
-// The worksheet's rows, from the weights to the real return, the
-// weights named as the caller names them. Each sleeve's figure is
-// dashed where nothing blends into it and nothing stands in for it, and
-// the portfolio's is the sleeves' in the shares the blends are held in,
-// which leaves out the sleeve that holds none. The hedging row is there
-// only while a sleeve held has a class hedged to sterling, and dashed for
-// a sleeve with none hedged or none held, since one held at nothing
-// moves nothing. The rebalancing row is there only while the vintage
-// gives the risk it is worked from, and without it the return is the
-// blend alone, as the plan then runs. Bonds pay no yield, so theirs is
-// dashed.
-// Before a curve is pulled there is no inflation to read the return
-// over, and the real return is dashed.
-function rowsOf(
+function scaleFrom(
   blends: { readonly bonds: Blend; readonly stocks: Blend },
-  {
-    cma,
-    curve,
-    deductions,
-    weight,
-  }: {
-    readonly cma: Cma;
-    readonly curve: Curve | null;
-    readonly deductions: Deductions;
-    readonly weight: string;
-  },
-): readonly WorksheetRow[] {
-  const { bonds, stocks } = blends;
-  const inflation = curve === null ? null : inflationOf(curve).rate;
-  const risk = riskOf(cma, blends);
-  const rebalancing = "short" in risk ? null : rebalancingOf(blends, risk);
-  const results = resultsOf(
-    cmaRates(blends, deductions, inflation ?? 0),
-    { stocks: stocks.share },
-    rebalancing === null ? 0 : rebalancing.portfolio,
-  );
-  const isHedged = (blend: Blend): boolean =>
-    blend.share > 0 &&
-    blend.parts.some(({ asset }) => asset.hedges !== undefined);
-  const figuresOf = (
-    format: (value: number) => string,
-    { bonds: bond, portfolio, stocks: stock }: Across,
-    shows: (blend: Blend) => boolean = (blend) => blend.parts.length > 0,
-  ): readonly string[] => [
-    shows(stocks) ? format(stock) : "—",
-    shows(bonds) ? format(bond) : "—",
-    format(portfolio),
-  ];
-  const weighted = (of: (blend: Blend) => number): Across => ({
+  held: { readonly bonds: Blend; readonly stocks: Blend },
+): Readonly<Record<Sleeve, number>> {
+  const of = (sleeve: Sleeve): number =>
+    blends[sleeve].share === 0 ? 0 : held[sleeve].share / blends[sleeve].share;
+  return { bonds: of("bonds"), stocks: of("stocks") };
+}
+
+function weightedOf(
+  { bonds, stocks }: { readonly bonds: Blend; readonly stocks: Blend },
+  of: (blend: Blend) => number,
+): Across {
+  return {
     bonds: of(bonds),
     portfolio: stocks.share * of(stocks) + bonds.share * of(bonds),
     stocks: of(stocks),
-  });
-  const isYielding = (blend: Blend): boolean =>
-    blend === stocks && blend.parts.length > 0;
-  return [
-    {
-      figures: figuresOf(
-        formatPercent,
-        {
-          bonds: bonds.share,
-          portfolio: stocks.share + bonds.share,
-          stocks: stocks.share,
-        },
-        () => true,
-      ),
-      label: weight,
-    },
-    {
-      figures: figuresOf(
-        formatCurveRate,
-        weighted(({ rate }) => rate),
-      ),
-      label: "Blended 20y GBP return",
-    },
-    ...(isHedged(stocks) || isHedged(bonds)
-      ? [
-          {
-            figures: figuresOf(
-              formatPoints,
-              weighted(({ hedging }) => hedging),
-              isHedged,
-            ),
-            label: "GBP-hedging adjustment",
-          },
-        ]
-      : []),
-    {
-      figures: figuresOf(
-        formatPoints,
-        weighted(() => -deductions.fees),
-      ),
-      label: "Fee drag",
-    },
-    ...(rebalancing === null
-      ? []
-      : [
-          {
-            figures: figuresOf(formatPoints, rebalancing),
-            label: "Rebalancing",
-          },
-        ]),
-    {
-      figures: figuresOf(formatPercent, results.nominal),
-      isResult: true,
-      label: "Return",
-    },
-    { figures: figuresOf(formatPercent, results.growth), label: "Growth" },
-    {
-      figures: figuresOf(formatPercent, results.yield, isYielding),
-      label: "Dividend yield",
-    },
-    {
-      detail:
-        inflation === null
-          ? "Once a BoE curve is pulled"
-          : `Over ${formatPercent(inflation)} inflation`,
-      figures:
-        inflation === null
-          ? ["—", "—", "—"]
-          : figuresOf(formatPercent, results.real),
-      isResult: true,
-      label: "Real return",
-    },
-  ];
+  };
+}
+
+function weightRow(
+  blends: { readonly bonds: Blend; readonly stocks: Blend },
+  weight: string,
+): WorksheetRow {
+  return {
+    figures: figuresFor(
+      blends,
+      {
+        bonds: blends.bonds.share,
+        portfolio: blends.stocks.share + blends.bonds.share,
+        stocks: blends.stocks.share,
+      },
+      { format: formatPercent, shows: () => true },
+    ),
+    label: weight,
+  };
 }
 
 // Every category's share of the whole, on a sunken panel headed as a
 // region of its own beneath the worksheet, split by the sleeve it blends
 // into, the one its class in the latest vintage is priced in, and scaled
 // by how far its sleeve is held above or below the target allocation's
-// share of it, as a glide path holds it: a share of nothing muted. A sleeve to a
-// column where the screen is wide enough, and where it is wider still,
-// stocks take two of three columns and run down both, since that is
-// where a portfolio's categories are, so the panel is as tall as half of
-// them; one with more bond categories than equity would want it the
-// other way about. The card is drawn only when every category asking
-// for a share has a class, so one without asks for nothing and is left
-// out of both.
+// share of it, as a glide path holds it: a share of nothing muted.
 function Weights({
   cma,
   heading,
@@ -470,4 +953,17 @@ function Weights({
       </div>
     </Panel>
   );
+}
+
+function yieldRow(
+  blends: { readonly bonds: Blend; readonly stocks: Blend },
+  yields: Across,
+): WorksheetRow {
+  return {
+    figures: figuresFor(blends, yields, {
+      format: formatPercent,
+      shows: (blend) => blend === blends.stocks && blend.parts.length > 0,
+    }),
+    label: "Dividend yield",
+  };
 }

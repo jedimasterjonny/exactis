@@ -7,7 +7,7 @@ import { ChartPie, ChevronDown, Crosshair, WandSparkles } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 
-import type { Cma, Mapping } from "@/data/cma";
+import type { Cma, CmaHouse, CmaMode, Mapping } from "@/data/cma";
 import type { Fund } from "@/data/lifestrategy";
 import type { Allocation } from "@/data/rates";
 import type { Targets } from "@/data/targets";
@@ -17,6 +17,7 @@ import { mapByName } from "@/actions/targets";
 import { PortfolioSync } from "@/components/app/atoms/portfolio-sync";
 import { Caution } from "@/components/app/molecules/caution";
 import { EmptyState } from "@/components/app/molecules/empty-state";
+import { HouseSwitcher } from "@/components/app/molecules/house-switcher";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { TargetTable } from "@/components/app/organisms/target-table";
 import { Button, buttonVariants } from "@/components/kit/button";
@@ -65,9 +66,14 @@ export type PortfolioTargetStatus =
   | { readonly kind: "missing" };
 
 interface TargetAllocationProps {
+  readonly bny?: Cma | null;
+  readonly bnyMappings?: readonly Mapping[];
   readonly branch: null | string;
   readonly cma: Cma | null;
+  readonly cmaMode?: CmaMode;
   readonly mappings: readonly Mapping[];
+  readonly onPickHouse: (house: CmaHouse) => void;
+  readonly pickedHouse?: CmaHouse | null;
   readonly portfolioStatus: PortfolioTargetStatus;
   readonly split: Allocation | null;
   readonly targets: null | Targets;
@@ -75,27 +81,20 @@ interface TargetAllocationProps {
 
 // The assumptions screen's target allocation: the categories Portfolio
 // Performance's Asset Allocation taxonomy holds, the share of the whole
-// it sets each, and the class of the latest CMA each is mapped onto,
-// which the rates derived from the CMA are blended from. The allocation
-// feeds from the household's owned .portfolio file on Portfolio; when
-// that file is missing, unreadable, or holds unsynced changes, a caution
-// above the card and an on-demand sync button surface the state cleanly.
-//
-// The header also retargets the allocation from a LifeStrategy fund
-// chosen from a menu: on the household branch the server rewrites the
-// owned .portfolio file's Asset Allocation weights in place and
-// auto-syncs household.targets; inside a scenario it updates only the
-// scenario's target shares until the scenario is made the household.
-//
-// While a category the CMA cannot blend has a class its name suggests,
-// the header offers to map every such category by name, saying how many
-// it would map. A class chosen by hand is never written over, and the
-// table shows each class mapped, so what was suggested can be checked
-// and changed.
+// it sets each, and the class of the active CMA house each is mapped
+// onto. Once BNY is pulled, a segmented house switcher in the card's
+// controls switches between BlackRock (20y) and BNY (10y) mappings,
+// defaulting to BNY when BNY mode is active or when only BNY still has
+// unmapped/unpriced positive-share categories.
 export function TargetAllocation({
+  bny = null,
+  bnyMappings = [],
   branch,
   cma,
+  cmaMode = "blackrock",
   mappings,
+  onPickHouse,
+  pickedHouse = null,
   portfolioStatus,
   split,
   targets,
@@ -106,10 +105,22 @@ export function TargetAllocation({
   const footerId = useId();
   const { isSending: isMapping, send: sendMapping } = useSender();
   const { isSending: isRetargeting, send: sendRetarget } = useSender();
+  const unmapped: Readonly<Record<CmaHouse, number>> = {
+    blackrock: unmappedCount(cma, targets, mappings),
+    bny: unmappedCount(bny, targets, bnyMappings),
+  };
+  const activeHouse: CmaHouse =
+    bny === null
+      ? "blackrock"
+      : (pickedHouse ?? defaultHouse(cmaMode, unmapped));
+  const activeCma = activeHouse === "bny" ? bny : cma;
+  const activeMappings = activeHouse === "bny" ? bnyMappings : mappings;
+  const otherCma = activeHouse === "bny" ? cma : bny;
+  const otherMappings = activeHouse === "bny" ? mappings : bnyMappings;
   const suggested =
-    cma === null || targets === null
+    activeCma === null || targets === null
       ? 0
-      : suggestedMappings(cma, targets, mappings).length;
+      : suggestedMappings(activeCma, targets, activeMappings).length;
   const caution = cautionOf({
     cautionId,
     isInScenario,
@@ -127,11 +138,12 @@ export function TargetAllocation({
       : portfolioStatus.version;
 
   function mapNames(): void {
-    sendMapping(mapByName, {
-      failure: "Classes not mapped",
+    const label = activeHouse === "bny" ? "BNY" : "BlackRock";
+    sendMapping(async () => mapByName(activeHouse), {
+      failure: `${label} classes not mapped`,
       success: (mapped) => ({
         description: `${String(mapped.length)} ${mapped.length === 1 ? "category" : "categories"} mapped`,
-        title: "Classes mapped by name",
+        title: `${label} classes mapped by name`,
       }),
     });
   }
@@ -234,6 +246,15 @@ export function TargetAllocation({
             </DropdownMenu>
           </>
         }
+        {...(bny !== null && {
+          controls: (
+            <HouseSwitcher
+              onSelect={onPickHouse}
+              selected={activeHouse}
+              unmapped={unmapped}
+            />
+          ),
+        })}
         label={subsectionLabel(assumptions, 3)}
         title="Target allocation"
       >
@@ -244,8 +265,12 @@ export function TargetAllocation({
         ) : (
           <TargetTable
             categories={targets.categories}
-            cma={cma}
-            mappings={mappings}
+            cma={activeCma}
+            house={activeHouse}
+            key={activeHouse}
+            mappings={activeMappings}
+            otherCma={otherCma}
+            otherMappings={otherMappings}
           />
         )}
         <CardFooter className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
@@ -339,6 +364,18 @@ function cautionOf({
   }
 }
 
+// Default house when both BlackRock and BNY are available and the user
+// has not picked one manually: BNY when BNY mode is active or when only
+// BNY still has unmapped/unpriced positive-share categories.
+function defaultHouse(
+  mode: CmaMode,
+  unmapped: Readonly<Record<CmaHouse, number>>,
+): CmaHouse {
+  return mode === "bny" || (unmapped.bny > 0 && unmapped.blackrock === 0)
+    ? "bny"
+    : "blackrock";
+}
+
 // Empty state inside the card before any target allocation is synced.
 function emptyStateOf(
   status: PortfolioTargetStatus,
@@ -414,4 +451,27 @@ function footerCopyOf(
 // What a split reads as, "90% equity and 10% bonds".
 function splitSaid({ stocks }: Allocation): string {
   return `${formatWholePercent(stocks)} equity and ${formatWholePercent(1 - stocks)} bonds`;
+}
+
+// Positive-share categories that are unmapped or mapped onto a class
+// the house's latest CMA does not price.
+function unmappedCount(
+  vintage: Cma | null,
+  targets: null | Targets,
+  houseMappings: readonly Mapping[],
+): number {
+  if (vintage === null || targets === null) {
+    return 0;
+  }
+  const priced = new Set(vintage.assets.map(({ name }) => name));
+  const byCategory = new Map(
+    houseMappings.map(({ asset, category }) => [category, asset]),
+  );
+  return targets.categories.filter(({ id, share }) => {
+    if (share <= 0) {
+      return false;
+    }
+    const mapped = byCategory.get(id);
+    return mapped === undefined || !priced.has(mapped);
+  }).length;
 }

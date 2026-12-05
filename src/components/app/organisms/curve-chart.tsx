@@ -16,12 +16,14 @@ import {
 import type { Curve } from "@/data/inflation";
 
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
+import { houseHorizon } from "@/data/cma";
 import { horizon, maturities } from "@/data/inflation";
 import { formatCurveRate, formatPercent } from "@/lib/money";
 
 interface CurveChartProps {
   readonly curve: Curve;
   readonly derived: number;
+  readonly hasBny?: boolean;
 }
 
 // The series the chart draws, in the chart's own palette token.
@@ -31,22 +33,14 @@ const config = {
 
 // The curve drawn: the implied inflation at each maturity the plan reads,
 // on a scale of years from the shortest to the longest, joined straight,
-// since nothing is read between them, the horizon's point marked as the
-// dashboard marks retirement, with a rule up to it and its rate beside
-// it, and the inflation derived from it as a dashed line across, named
-// where it ends. The gap between the curve at the horizon and the dashed
-// line is then what the wedge and the premium take off, the steps of the
-// ledger beside it drawn as one distance. The horizon's point is set
-// apart by its rule, its size, its ring and its label as well as by its
-// colour, since the brand and the series' green are near for a reader
-// without red. Its ring, and the one on a point the pointer rests on,
-// are the sunken panel's colour, so each reads as a gap in the line, and
-// it is drawn a layer above the line's own dots, which share recharts'
-// layer for dots with it and would otherwise cover it. A rate is shown on hover or on the arrow keys, its
-// maturity and its figure. One series, named by the panel's heading, so
-// there is no legend; the figures are listed beneath, which is the
-// table to read them from.
-export function CurveChart({ curve, derived }: CurveChartProps): JSX.Element {
+// with the 20-year plan horizon marked prominently and, once BNY is
+// pulled, a quieter secondary marker at 10 years without an inline text
+// label so the two points never collide.
+export function CurveChart({
+  curve,
+  derived,
+  hasBny = false,
+}: CurveChartProps): JSX.Element {
   const points = maturities.map((years) => ({
     implied: curve.implied[years],
     years,
@@ -93,6 +87,14 @@ export function CurveChart({ curve, derived }: CurveChartProps): JSX.Element {
           strokeDasharray="4 4"
           y={derived}
         />
+        {hasBny && (
+          <ReferenceLine
+            stroke="var(--muted-foreground)"
+            strokeDasharray="2 3"
+            strokeOpacity={0.45}
+            x={houseHorizon.bny}
+          />
+        )}
         <ReferenceLine stroke="var(--brand)" strokeOpacity={0.35} x={horizon} />
         <Line
           activeDot={{ r: 5, stroke: "var(--muted)", strokeWidth: 2 }}
@@ -103,6 +105,17 @@ export function CurveChart({ curve, derived }: CurveChartProps): JSX.Element {
           strokeWidth={2}
           type="linear"
         />
+        {hasBny && (
+          <ReferenceDot
+            fill="var(--chart-2)"
+            r={4}
+            stroke="var(--muted)"
+            strokeWidth={2}
+            x={houseHorizon.bny}
+            y={curve.implied[houseHorizon.bny]}
+            zIndex={650}
+          />
+        )}
         <ReferenceDot
           fill="var(--brand)"
           label={{

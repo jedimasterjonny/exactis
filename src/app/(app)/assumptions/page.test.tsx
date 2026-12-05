@@ -15,7 +15,7 @@ import type { Answer } from "@/lib/answer";
 import { retargetFromLifeStrategy } from "@/actions/lifestrategy";
 import { syncTargetsFromPortfolio } from "@/actions/targets";
 import { Toaster } from "@/components/kit/toast";
-import { cma, mappings } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
 import { soundKept } from "@/data/household";
 import { blank } from "@/data/household.fixture";
 import { retiring } from "@/data/income.fixture";
@@ -51,6 +51,7 @@ vi.mock("@/actions/plan", () => ({
   removeAnchor: vi.fn(),
   saveAllocation: vi.fn(),
   saveAnchor: vi.fn(),
+  saveCmaMode: vi.fn(),
   saveDeductions: vi.fn(),
   saveRates: vi.fn(),
   saveRateSet: vi.fn(),
@@ -209,7 +210,9 @@ describe("Assumptions", () => {
       screen.getByRole("region", { name: "Target allocation" }),
     ).toHaveTextContent("Read from northstar.portfolio on Portfolio.");
     expect(
-      screen.getAllByRole("combobox", { name: "CMA class for UK equity" })[0],
+      screen.getAllByRole("combobox", {
+        name: "BlackRock CMA class for UK equity",
+      })[0],
     ).toHaveValue("UK large cap equities");
     expect(
       screen.queryByRole("region", { name: "Custom rates" }),
@@ -602,7 +605,9 @@ describe("Assumptions", () => {
     render(await page());
 
     expect(
-      within(screen.getByRole("banner")).getByText("CMA-derived rates"),
+      within(screen.getByRole("banner")).getByText(
+        "CMA-derived rates · BlackRock",
+      ),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 2 })[0]?.textContent).toBe(
       "The plan rate is 7.52% a\u00a0year, 4.44% in today's\u00a0money at 2.95% inflation.",
@@ -658,5 +663,29 @@ describe("Assumptions", () => {
     expect(
       screen.getByRole("region", { name: "What moved since 7 Sep 2026" }),
     ).toHaveTextContent("Nothing has moved the rates since 7 Sep 2026.");
+  });
+
+  it("shows the active multi-house CMA mode in the header meta and passes BNY to SourceDates and the screen", async () => {
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "average",
+      rateSet: "cma",
+    });
+
+    render(await page());
+
+    expect(
+      within(screen.getByRole("banner")).getByText(
+        "CMA-derived rates · Average",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Sources compared" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("term").map((term) => term.textContent),
+    ).toContain("BNY CMA");
   });
 });

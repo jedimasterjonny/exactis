@@ -3,12 +3,13 @@ import type { ComponentProps } from "react";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import type { CmaMode } from "@/data/cma";
 import type { Sources } from "@/data/household";
 
 import { derivedSet } from "@/data/cma";
-import { cma, mappings } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
 import { curve } from "@/data/inflation.fixture";
-import { planRate } from "@/data/rates";
+import { planRate, resultsOf } from "@/data/rates";
 import { targets, targetsUnder } from "@/data/targets.fixture";
 import { formatPercent } from "@/lib/money";
 import { worksheet } from "@/test/dom";
@@ -29,6 +30,54 @@ const sources: Sources = {
   mappings,
   targets,
 };
+
+// Expected formatted Return, Growth, Dividend yield, and Real return
+// rows derived directly from derivedSet for any dual-ready CMA mode.
+function expectedTotalsFor(mode: CmaMode): string[][] {
+  const derived = derivedSet(
+    {
+      ...sources,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: mode,
+    },
+    null,
+  );
+  if ("short" in derived) {
+    throw new Error(derived.short);
+  }
+  const results = resultsOf(
+    derived.rates,
+    derived.allocation,
+    derived.rebalancing,
+  );
+  return [
+    [
+      "Return",
+      formatPercent(results.nominal.stocks),
+      formatPercent(results.nominal.bonds),
+      formatPercent(results.nominal.portfolio),
+    ],
+    [
+      "Growth",
+      formatPercent(results.growth.stocks),
+      formatPercent(results.growth.bonds),
+      formatPercent(results.growth.portfolio),
+    ],
+    [
+      "Dividend yield",
+      formatPercent(results.yield.stocks),
+      "—",
+      formatPercent(results.yield.portfolio),
+    ],
+    [
+      "Real return",
+      formatPercent(results.real.stocks),
+      formatPercent(results.real.bonds),
+      formatPercent(results.real.portfolio),
+    ],
+  ];
+}
 
 // The body over the reference household's sources, August's vintage,
 // the first of September's curve, its target allocation and mappings,
@@ -118,7 +167,10 @@ describe("CmaWorksheet", () => {
     });
 
     expect(
-      screen.queryByRole("rowheader", { name: "Rebalancing" }),
+      within(screen.getByRole("table", { name: sheet })).queryByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
     ).not.toBeInTheDocument();
     expect(worksheet(sheet)).toContainEqual([
       "Return",
@@ -373,5 +425,629 @@ describe("CmaWorksheet", () => {
       "The CMA cannot be blended yetFTSE Global All Cap ex-UK has no BlackRock CMA class. Fix it on the Target allocation tab.",
     );
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("works out BNY 10y mode with inflation re-expression, dashes curve-dependent rows when unpulled, and handles empty/caution states", () => {
+    const { rerender } = render(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="bny"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+
+    const rows = worksheet(sheet);
+    expect(rows.map(([label]) => label)).toStrictEqual([
+      "Target weight",
+      "Blended 10y GBP return",
+      "Inflation horizon (10y → 20y)",
+      "Fee drag",
+      "Rebalancing",
+      "Return",
+      "Growth",
+      "Dividend yield",
+      "Real return",
+    ]);
+    expect(rows.slice(5)).toStrictEqual(expectedTotalsFor("bny"));
+    expect(
+      screen.getByRole("rowheader", { name: "Inflation horizon (10y → 20y)" }),
+    ).toHaveAccessibleDescription(
+      "Keeps BNY's real return intact from 2.92% (10y) to 2.95% (20y) inflation",
+    );
+    expect(
+      screen.getByRole("region", { name: "Sources compared" }),
+    ).toBeInTheDocument();
+
+    // Without a BoE curve, dashes Inflation horizon, Rebalancing,
+    // Return, Growth, and Real return while keeping 10y blend, fees,
+    // and dividend yield.
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={null}
+        cmaMode="bny"
+        curve={null}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    const noCurveRows = worksheet(sheet);
+    expect(noCurveRows[2]).toStrictEqual([
+      "Inflation horizon (10y → 20y)",
+      "—",
+      "—",
+      "—",
+    ]);
+    expect(noCurveRows[4]).toStrictEqual(["Rebalancing", "—", "—", "—"]);
+    expect(noCurveRows[5]).toStrictEqual(["Return", "—", "—", "—"]);
+    expect(noCurveRows[6]).toStrictEqual(["Growth", "—", "—", "—"]);
+    expect(noCurveRows[7]).toStrictEqual([
+      "Dividend yield",
+      "2.00%",
+      "—",
+      "1.60%",
+    ]);
+    expect(noCurveRows[8]).toStrictEqual(["Real return", "—", "—", "—"]);
+
+    // Unrisked BNY omits rebalancing both with and without curve.
+    const unriskedBny = {
+      asOf: bnyCma.asOf,
+      assets: bnyCma.assets.map(({ name, rate, sleeve }) => ({
+        name,
+        rate,
+        sleeve,
+      })),
+      vintage: bnyCma.vintage,
+    };
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: unriskedBny, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={null}
+        cmaMode="bny"
+        curve={null}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(
+      within(screen.getByRole("table", { name: sheet })).queryByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: unriskedBny, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={null}
+        cmaMode="bny"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={{ stocks: 0.85 }}
+        targets={targets}
+      />,
+    );
+    expect(
+      within(screen.getByRole("table", { name: sheet })).queryByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
+    ).not.toBeInTheDocument();
+    expect(worksheet(sheet)[0]?.[0]).toBe("Glide path weight");
+
+    // Empty BNY, missing targets, and blend shortfall in BNY mode.
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={null}
+        bnyMappings={[]}
+        cma={null}
+        cmaMode="bny"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByText("No BNY CMA pulled yet")).toBeInTheDocument();
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={null}
+        cmaMode="bny"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={null}
+      />,
+    );
+    expect(screen.getByText("No target allocation yet")).toBeInTheDocument();
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={[]}
+        cma={null}
+        cmaMode="bny"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /The CMA cannot be blended yet/,
+    );
+  });
+
+  it("works out Average mode with hedged and unhedged detail, partial-risk symmetry, and curve/pull cautions", () => {
+    const { rerender } = render(
+      <CmaWorksheet
+        before={{
+          savedOn: "2026-09-01",
+          sources: {
+            ...sources,
+            bny: { latest: bnyCma, previous: null },
+            bnyMappings,
+            cmaMode: "average",
+          },
+        }}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="average"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+
+    expect(
+      screen.getByRole("rowheader", { name: "Blended return" }),
+    ).toHaveAccessibleDescription(
+      "Mean of BlackRock (20y, hedged) and BNY (re-expressed to 20y)",
+    );
+    expect(worksheet(sheet).slice(4)).toStrictEqual(
+      expectedTotalsFor("average"),
+    );
+    expect(
+      within(screen.getByRole("table", { name: sheet })).getByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
+    ).toBeInTheDocument();
+
+    // Verify section ordering: primary worksheet -> Target weights ->
+    // Sources compared -> What moved.
+    const headingsOrder = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(headingsOrder).toStrictEqual([
+      "Target weights",
+      "Sources compared",
+      "What moved since 1 Sep 2026",
+    ]);
+
+    // Unhedged targets and missing risk on one house omit ", hedged"
+    // and omit Rebalancing.
+    const unriskedBny = {
+      asOf: bnyCma.asOf,
+      assets: bnyCma.assets.map(({ name, rate, sleeve }) => ({
+        name,
+        rate,
+        sleeve,
+      })),
+      vintage: bnyCma.vintage,
+    };
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: unriskedBny, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="average"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targetsUnder("Equity")}
+      />,
+    );
+    expect(
+      screen.getByRole("rowheader", { name: "Blended return" }),
+    ).toHaveAccessibleDescription(
+      "Mean of BlackRock (20y) and BNY (re-expressed to 20y)",
+    );
+    expect(
+      within(screen.getByRole("table", { name: sheet })).queryByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
+    ).not.toBeInTheDocument();
+
+    // Missing curve shows a dedicated Average caution.
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="average"
+        curve={null}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "Pull a BoE curve to average BlackRock and BNY",
+    );
+
+    // Missing pulls and targets in dual-house modes.
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={null}
+        bnyMappings={[]}
+        cma={null}
+        cmaMode="average"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={[]}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByText("No CMAs pulled yet")).toBeInTheDocument();
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={null}
+        cmaMode="average"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={[]}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByText("No CMA pulled yet")).toBeInTheDocument();
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={null}
+        bnyMappings={[]}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="average"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByText("No BNY CMA pulled yet")).toBeInTheDocument();
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="average"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={null}
+      />,
+    );
+    expect(screen.getByText("No target allocation yet")).toBeInTheDocument();
+  });
+
+  it("works out Lower of the two with calm winning-house note (BNY, BlackRock, glide now, exact tie) and cautions", () => {
+    const { rerender } = render(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="lower"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /^Using BNY at \d+\.\d{2}% real, against BlackRock's 4\.44%\.$/,
+    );
+    expect(
+      screen.getByRole("rowheader", { name: "Blended 10y GBP return" }),
+    ).toBeInTheDocument();
+    expect(worksheet(sheet).slice(5)).toStrictEqual(expectedTotalsFor("lower"));
+
+    // With glide path, includes "now".
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="lower"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={{ stocks: 0.85 }}
+        targets={targets}
+      />,
+    );
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /^Using BNY at \d+\.\d{2}% real now, against BlackRock's \d+\.\d{2}%\.$/,
+    );
+
+    // When BlackRock is lower, renders BlackRock rows and omits
+    // Rebalancing if BNY lacks risk.
+    const higherUnriskedBny = {
+      asOf: bnyCma.asOf,
+      assets: bnyCma.assets.map(({ name, rate, sleeve }) => ({
+        name,
+        rate: rate + 0.05,
+        sleeve,
+      })),
+      vintage: bnyCma.vintage,
+    };
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: higherUnriskedBny, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="lower"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /^Using BlackRock at \d+\.\d{2}% real, against BNY's \d+\.\d{2}%\.$/,
+    );
+    expect(
+      screen.getByRole("rowheader", { name: "Blended 20y GBP return" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table", { name: sheet })).queryByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
+    ).not.toBeInTheDocument();
+
+    // Symmetrically, when BNY is lower and BlackRock lacks risk, BNY
+    // rows omit Rebalancing so both houses were compared on equal footing.
+    const unriskedBlackRock = {
+      asOf: cma.asOf,
+      assets: cma.assets.map(({ name, rate, sleeve }) => ({
+        name,
+        rate,
+        sleeve,
+      })),
+      vintage: cma.vintage,
+    };
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: unriskedBlackRock, previous: null }}
+        cmaMode="lower"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(
+      screen.getByRole("rowheader", { name: "Blended 10y GBP return" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("table", { name: sheet })).queryByRole(
+        "rowheader",
+        { name: "Rebalancing" },
+      ),
+    ).not.toBeInTheDocument();
+
+    // Exact tie breaks in favour of BlackRock with tie copy.
+    const sameCurve = {
+      asOf: curve.asOf,
+      implied: { 5: 0.03, 10: 0.03, 20: 0.03, 30: 0.03 },
+    };
+    const flatCma = {
+      asOf: cma.asOf,
+      assets: [
+        {
+          name: "UK large cap equities",
+          rate: 0.07,
+          sleeve: "stocks" as const,
+        },
+      ],
+      vintage: cma.vintage,
+    };
+    const flatBny = {
+      asOf: bnyCma.asOf,
+      assets: [{ name: "UK Equity", rate: 0.07, sleeve: "stocks" as const }],
+      vintage: bnyCma.vintage,
+    };
+    const oneTarget = {
+      categories: [
+        {
+          classes: ["Equity"],
+          id: "uk",
+          isImplemented: true,
+          name: "UK equity",
+          share: 1,
+          value: 1000,
+        },
+      ],
+      importedOn: targets.importedOn,
+    };
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: flatBny, previous: null }}
+        bnyMappings={[{ asset: "UK Equity", category: "uk" }]}
+        cma={{ latest: flatCma, previous: null }}
+        cmaMode="lower"
+        curve={{
+          ...sameCurve,
+          // Date on/after Feb 2030 so 10y and 20y inflation match identically.
+          asOf: "2030-03-01",
+        }}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={[{ asset: "UK large cap equities", category: "uk" }]}
+        split={null}
+        targets={oneTarget}
+      />,
+    );
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /^Using BlackRock \(both give \d+\.\d{2}% real\)\.$/,
+    );
+
+    // Exact tie with a glide path carries "now".
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: flatBny, previous: null }}
+        bnyMappings={[{ asset: "UK Equity", category: "uk" }]}
+        cma={{ latest: flatCma, previous: null }}
+        cmaMode="lower"
+        curve={{ ...sameCurve, asOf: "2030-03-01" }}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={[{ asset: "UK large cap equities", category: "uk" }]}
+        split={{ stocks: 1 }}
+        targets={oneTarget}
+      />,
+    );
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /^Using BlackRock \(both give \d+\.\d{2}% real now\)\.$/,
+    );
+
+    // Distinct values that format identically at 2dp fall back to 3dp.
+    const nearTieBny = {
+      ...flatBny,
+      assets: [{ name: "UK Equity", rate: 0.06997, sleeve: "stocks" as const }],
+    };
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: nearTieBny, previous: null }}
+        bnyMappings={[{ asset: "UK Equity", category: "uk" }]}
+        cma={{ latest: flatCma, previous: null }}
+        cmaMode="lower"
+        curve={{ ...sameCurve, asOf: "2030-03-01" }}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={[{ asset: "UK large cap equities", category: "uk" }]}
+        split={null}
+        targets={oneTarget}
+      />,
+    );
+    expect(screen.getAllByRole("paragraph")[0]).toHaveTextContent(
+      /^Using BNY at \d+\.\d{3}% real, against BlackRock's \d+\.\d{3}%\.$/,
+    );
+
+    // Missing curve and blend shortfall cautions in Lower mode.
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={bnyMappings}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="lower"
+        curve={null}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "Pull a BoE curve to compare BlackRock and BNY",
+    );
+
+    rerender(
+      <CmaWorksheet
+        before={null}
+        bny={{ latest: bnyCma, previous: null }}
+        bnyMappings={[]}
+        cma={{ latest: cma, previous: null }}
+        cmaMode="lower"
+        curve={curve}
+        deductions={{ dividends: 0.02, fees: 0.002 }}
+        fields={null}
+        mappings={mappings}
+        split={null}
+        targets={targets}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /The CMA cannot be blended yet/,
+    );
   });
 });

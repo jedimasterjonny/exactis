@@ -222,6 +222,30 @@ export function formatPoints(
   return `${text.replace(/^-/, "−")}pp`;
 }
 
+// A signed difference between two rates in percentage points: explicit
+// "+" for positive values, real minus U+2212 for negative values, and
+// unsigned "0.00pp" / "0.000pp" when rounding to zero.
+const signedPoints = {
+  2: new Intl.NumberFormat("en-GB", {
+    maximumFractionDigits: 2,
+    minimumFractionDigits: 2,
+    signDisplay: "exceptZero",
+  }),
+  3: new Intl.NumberFormat("en-GB", {
+    maximumFractionDigits: 3,
+    minimumFractionDigits: 3,
+    signDisplay: "exceptZero",
+  }),
+};
+
+export function formatSignedPoints(
+  value: number,
+  places: keyof typeof signedPoints = 2,
+): string {
+  const text = signedPoints[places].format(value * 100);
+  return `${text.replace(/^-/, "−")}pp`;
+}
+
 function decimalCurrencyOptions(
   currency: string,
   maximumFractionDigits: keyof typeof decimals,

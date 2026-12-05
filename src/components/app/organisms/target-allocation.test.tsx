@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Cma, Mapping } from "@/data/cma";
+import type { Cma, CmaHouse, CmaMode, Mapping } from "@/data/cma";
 import type { Allocation } from "@/data/rates";
 import type { Targets } from "@/data/targets";
 import type { Answer } from "@/lib/answer";
@@ -17,7 +17,7 @@ import type { Answer } from "@/lib/answer";
 import { retargetFromLifeStrategy } from "@/actions/lifestrategy";
 import { mapByName, syncTargetsFromPortfolio } from "@/actions/targets";
 import { Toaster } from "@/components/kit/toast";
-import { cma, mappings } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
 import { targets } from "@/data/targets.fixture";
 import { refused, saved } from "@/lib/answer";
 
@@ -50,25 +50,40 @@ const syncedStatus: PortfolioTargetStatus = {
 // The card over the props given, defaulting to synced household targets
 // with August's CMA and the reference's mappings.
 function renderCard({
+  bny = null,
+  bnyMappings: chosenBnyMappings = [],
   branch = null,
   cma: chosenCma = cma,
+  cmaMode = "blackrock",
   mappings: chosenMappings = mappings,
+  onPickHouse = vi.fn<(house: CmaHouse) => void>(),
+  pickedHouse = null,
   portfolioStatus = syncedStatus,
   split: chosenSplit = split,
   targets: chosenTargets = targets,
 }: {
+  readonly bny?: Cma | null;
+  readonly bnyMappings?: readonly Mapping[];
   readonly branch?: null | string;
   readonly cma?: Cma | null;
+  readonly cmaMode?: CmaMode;
   readonly mappings?: readonly Mapping[];
+  readonly onPickHouse?: (house: CmaHouse) => void;
+  readonly pickedHouse?: CmaHouse | null;
   readonly portfolioStatus?: PortfolioTargetStatus;
   readonly split?: Allocation | null;
   readonly targets?: null | Targets;
 } = {}): RenderResult {
   return render(
     <TargetAllocation
+      bny={bny}
+      bnyMappings={chosenBnyMappings}
       branch={branch}
       cma={chosenCma}
+      cmaMode={cmaMode}
       mappings={chosenMappings}
+      onPickHouse={onPickHouse}
+      pickedHouse={pickedHouse}
       portfolioStatus={portfolioStatus}
       split={chosenSplit}
       targets={chosenTargets}
@@ -130,7 +145,9 @@ describe("TargetAllocation", () => {
       targets.categories.length + 3 + 1,
     );
     expect(
-      screen.getAllByRole("combobox", { name: "CMA class for UK equity" })[0],
+      screen.getAllByRole("combobox", {
+        name: "BlackRock CMA class for UK equity",
+      })[0],
     ).toHaveValue("UK large cap equities");
   });
 
@@ -327,6 +344,7 @@ describe("TargetAllocation", () => {
         branch="Retire early"
         cma={cma}
         mappings={mappings}
+        onPickHouse={vi.fn<(house: CmaHouse) => void>()}
         portfolioStatus={{
           fileName: "northstar.portfolio",
           kind: "unsynced",
@@ -351,6 +369,7 @@ describe("TargetAllocation", () => {
         branch="Retire early"
         cma={cma}
         mappings={mappings}
+        onPickHouse={vi.fn<(house: CmaHouse) => void>()}
         portfolioStatus={{
           fileName: "broken.portfolio",
           kind: "refused",
@@ -680,7 +699,7 @@ describe("TargetAllocation", () => {
 
     fireEvent.click(map);
 
-    expect(mapByName).toHaveBeenCalledOnce();
+    expect(mapByName).toHaveBeenCalledExactlyOnceWith("blackrock");
     await waitFor(() => {
       expect(map).toHaveAttribute("aria-busy", "true");
     });
@@ -691,7 +710,9 @@ describe("TargetAllocation", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "Classes mapped by name" }),
+        screen.getByRole("dialog", {
+          name: "BlackRock classes mapped by name",
+        }),
       ).toHaveAccessibleDescription("1 category mapped");
     });
   });
@@ -706,7 +727,9 @@ describe("TargetAllocation", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "Classes mapped by name" }),
+        screen.getByRole("dialog", {
+          name: "BlackRock classes mapped by name",
+        }),
       ).toHaveAccessibleDescription("8 categories mapped");
     });
   });
@@ -721,7 +744,7 @@ describe("TargetAllocation", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "Classes not mapped" }),
+        screen.getByRole("dialog", { name: "BlackRock classes not mapped" }),
       ).toHaveAccessibleDescription(
         "No category without a class has one suggested",
       );
@@ -746,6 +769,7 @@ describe("TargetAllocation", () => {
         branch={null}
         cma={null}
         mappings={[]}
+        onPickHouse={vi.fn<(house: CmaHouse) => void>()}
         portfolioStatus={syncedStatus}
         split={split}
         targets={targets}
@@ -761,6 +785,7 @@ describe("TargetAllocation", () => {
         branch={null}
         cma={cma}
         mappings={[]}
+        onPickHouse={vi.fn<(house: CmaHouse) => void>()}
         portfolioStatus={{ kind: "missing" }}
         split={split}
         targets={null}
@@ -770,5 +795,133 @@ describe("TargetAllocation", () => {
     expect(
       screen.queryByRole("button", { name: /by name$/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders HouseSwitcher only once BNY is pulled, defaults to BNY when BNY mode or BNY-only unmapped/unpriced categories exist, and maps BNY by name", async () => {
+    vi.mocked(mapByName).mockResolvedValue(saved(bnyMappings));
+    const onPickHouse = vi.fn<(house: CmaHouse) => void>();
+    const { rerender } = renderCard({ bny: null, onPickHouse });
+
+    expect(
+      screen.queryByRole("group", { name: "CMA house" }),
+    ).not.toBeInTheDocument();
+
+    // When BNY is pulled with unmapped positive-share categories while
+    // BlackRock has none, defaults to BNY and shows caution count.
+    rerender(
+      <TargetAllocation
+        bny={bnyCma}
+        bnyMappings={[
+          {
+            asset: "Retired BNY Class",
+            category: targets.categories[0]?.id ?? "",
+          },
+        ]}
+        branch={null}
+        cma={cma}
+        cmaMode="blackrock"
+        mappings={mappings}
+        onPickHouse={onPickHouse}
+        pickedHouse={null}
+        portfolioStatus={syncedStatus}
+        split={split}
+        targets={targets}
+      />,
+    );
+
+    const switcher = screen.getByRole("group", { name: "CMA house" });
+    const bnyButton = within(switcher).getByRole("button", {
+      name: "BNY (10y) 7 unmapped",
+    });
+    expect(bnyButton).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getAllByRole("combobox", {
+        name: "BNY CMA class for UK equity",
+      })[0],
+    ).toBeInTheDocument();
+
+    // Map by name targets BNY and raises a BNY toast.
+    fireEvent.click(screen.getByRole("button", { name: /^Map \d+ by name$/ }));
+    expect(mapByName).toHaveBeenCalledExactlyOnceWith("bny");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("dialog", { name: "BNY classes mapped by name" }),
+      ).toBeInTheDocument();
+    });
+
+    // Clicking BlackRock delegates to onPickHouse.
+    fireEvent.click(
+      within(switcher).getByRole("button", { name: "BlackRock (20y)" }),
+    );
+    expect(onPickHouse).toHaveBeenCalledExactlyOnceWith("blackrock");
+
+    // Defaults to BNY in bny mode even when both houses are mapped, and
+    // respects explicit pickedHouse override.
+    rerender(
+      <TargetAllocation
+        bny={bnyCma}
+        bnyMappings={bnyMappings}
+        branch={null}
+        cma={cma}
+        cmaMode="bny"
+        mappings={mappings}
+        onPickHouse={onPickHouse}
+        pickedHouse={null}
+        portfolioStatus={syncedStatus}
+        split={split}
+        targets={targets}
+      />,
+    );
+    expect(
+      within(screen.getByRole("group", { name: "CMA house" })).getByRole(
+        "button",
+        { name: "BNY (10y)" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    rerender(
+      <TargetAllocation
+        bny={bnyCma}
+        bnyMappings={bnyMappings}
+        branch={null}
+        cma={cma}
+        cmaMode="bny"
+        mappings={mappings}
+        onPickHouse={onPickHouse}
+        pickedHouse="blackrock"
+        portfolioStatus={syncedStatus}
+        split={split}
+        targets={targets}
+      />,
+    );
+    expect(
+      within(screen.getByRole("group", { name: "CMA house" })).getByRole(
+        "button",
+        { name: "BlackRock (20y)" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // Defaults to BlackRock in blackrock mode when both houses are mapped.
+    rerender(
+      <TargetAllocation
+        bny={bnyCma}
+        bnyMappings={bnyMappings}
+        branch={null}
+        cma={cma}
+        cmaMode="blackrock"
+        mappings={mappings}
+        onPickHouse={onPickHouse}
+        pickedHouse={null}
+        portfolioStatus={syncedStatus}
+        split={split}
+        targets={targets}
+      />,
+    );
+    expect(
+      within(screen.getByRole("group", { name: "CMA house" })).getByRole(
+        "button",
+        { name: "BlackRock (20y)" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 });

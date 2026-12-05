@@ -66,4 +66,16 @@ describe("CurveChart", () => {
 
     expect(within(tooltip).getByText("10y 3.441%")).toHaveClass("figure");
   });
+
+  it("adds a quieter secondary 10-year reference dot without an inline text label once BNY is pulled", async () => {
+    render(<CurveChart curve={curve} derived={0.0295} hasBny />);
+
+    expect(
+      await screen.findAllByText(byClass("recharts-reference-dot-dot"), {
+        suggest: false,
+      }),
+    ).toHaveLength(2);
+    expect(screen.getByText("20y 3.365%")).toBeInTheDocument();
+    expect(screen.queryByText("10y 3.441%")).not.toBeInTheDocument();
+  });
 });

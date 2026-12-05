@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { TriangleAlert } from "lucide-react";
 import { useOptimistic } from "react";
 
-import type { Asset, Cma, Mapping, Sleeve } from "@/data/cma";
+import type { Asset, Cma, CmaHouse, Mapping, Sleeve } from "@/data/cma";
 import type { Target } from "@/data/targets";
 import type { OptionGroup } from "@/lib/options";
 
@@ -43,7 +43,10 @@ interface Remapping {
 interface TargetTableProps {
   readonly categories: readonly Target[];
   readonly cma: Cma | null;
+  readonly house?: CmaHouse;
   readonly mappings: readonly Mapping[];
+  readonly otherCma?: Cma | null;
+  readonly otherMappings?: readonly Mapping[];
 }
 
 // What the flag on a category nothing is assigned to says: that no fund
@@ -52,7 +55,7 @@ interface TargetTableProps {
 const unimplemented = "No fund assigned";
 
 // The headings the select groups the classes under, by the sleeve they
-// blend into, as BlackRock heads them.
+// blend into.
 const headings = { bonds: "Fixed income", stocks: "Equities" } as const;
 
 // What the table heads each group of its rows: the sleeve the
@@ -65,54 +68,17 @@ const groupNames: Record<"none" | Sleeve, string> = {
 };
 
 // The categories of a target allocation, a row apiece, grouped by the
-// sleeve each blends into, stocks then bonds, with those that blend
-// into neither last, and in the order given within a group: each one's
-// name, the class of the latest CMA it is mapped onto and that class's
-// 20-year return, and its target, a share of the whole to the hundredth
-// of a point. A target of nothing is muted, folded or not, since the row
-// is there to be wound down rather than bought. Each group opens on a
-// row of its own naming it, with the share of the whole it holds and the
-// return its categories blend to by their targets, a weighted mean of
-// the column it heads, so a class hedged to sterling counts at its hedged
-// return, and the row says the hedging is included: it is the rates
-// tab's blended return with its hedging added. A sleeve's return is
-// shown only while every category asking for a share has a class the
-// vintage prices, as the rates tab blends only then, and the row says
-// why it is dashed otherwise; the group that is not blended has none,
-// and says why, and one with nothing in it is left out. A category's
-// group follows its class, so one mapped onto a class of the other
-// sleeve moves to that sleeve's group as it is chosen.
-//
-// The class is chosen in the row, from the classes the latest vintage
-// prices under their sleeves' headings, or none, and saved as it is
-// chosen: the row shows it, and its return, at once, while the store is
-// asked, and the store's answer draws the screen again from the mappings
-// kept, under a toast, or puts the class back and says why under a
-// toast. A category mapped onto a class the vintage no longer prices
-// keeps it, offered on its own under a heading saying so, with no
-// return. Before a CMA is pulled there is nothing to choose from, and
-// the class and the return are dashed.
-//
-// A category that asks for something is flagged beside its name in the
-// caution tone where the CMA cannot blend it, mapped onto no class or
-// onto one the vintage no longer prices, since the rates cannot be
-// derived until it is. Where no fund is assigned to it, it is flagged
-// muted: its target cannot be met until a holding is chosen for it,
-// but it blends at its class's return all the same, so nothing waits on
-// it, and it is not to read as the flag that does. One asking for
-// nothing is flagged for the class muted, since it weighs nothing and
-// keeps nothing from being derived, but would the day it is given a
-// share; and not for having no fund, since it is there to be wound
-// down. While the table is too narrow to read across, as on a phone, each row folds into
-// one cell: the name and the target on its first line, then the
-// flags, the class, and its return on a line of its own, so the class
-// has the cell's whole width and its longest names show in full, and the
-// header goes with the other columns; a group's row folds the same way,
-// its return beneath its name and share. Nothing opens from a row.
+// sleeve each blends into for the active CMA house (BlackRock 20y or
+// BNY 10y). Surfaces unmapped/unpriced classes, cross-house sleeve
+// conflicts (caution when share > 0, muted outline when share === 0),
+// and unimplemented categories.
 export function TargetTable({
   categories,
   cma,
+  house = "blackrock",
   mappings,
+  otherCma = null,
+  otherMappings = [],
 }: TargetTableProps): JSX.Element {
   const [shown, show] = useOptimistic(
     mappings,
@@ -122,18 +88,21 @@ export function TargetTable({
     ],
   );
   const { send } = useSender();
+  const houseName = house === "bny" ? "BNY" : "BlackRock";
+  const otherName = house === "bny" ? "BlackRock" : "BNY";
+  const returnHeading = house === "bny" ? "10y return" : "20y return";
 
   function map(category: Target, asset: null | string): void {
     send(
       async () => {
         show({ asset, category: category.id });
-        return mapCategory({ asset, category: category.id });
+        return mapCategory({ asset, category: category.id, house });
       },
       {
-        failure: "CMA class not saved",
+        failure: `${houseName} CMA class not saved`,
         success: () => ({
           description: `${category.name} onto ${asset ?? "no class"}`,
-          title: "CMA class saved",
+          title: `${houseName} CMA class saved`,
         }),
       },
     );
@@ -145,7 +114,7 @@ export function TargetTable({
         <TableRow>
           <TableHead>Category</TableHead>
           <TableHead>CMA class</TableHead>
-          <TableHead className="text-right">20y return</TableHead>
+          <TableHead className="text-right">{returnHeading}</TableHead>
           <TableHead className="text-right">Target</TableHead>
         </TableRow>
       </TableHeader>
@@ -174,10 +143,15 @@ export function TargetTable({
               const mapped = mappedOf(category, cma, shown);
               const isAsked = category.share > 0;
               const flags = [
-                ...(cma === null ? [] : unblended(cma, mapped)).map((text) => ({
-                  isMuted: !isAsked,
-                  text,
-                })),
+                ...(cma === null ? [] : unblended(cma, mapped, house)).map(
+                  (text) => ({ isMuted: !isAsked, text }),
+                ),
+                ...sleeveConflict(mapped, {
+                  category,
+                  cma: otherCma,
+                  mappings: otherMappings,
+                  name: otherName,
+                }).map((text) => ({ isMuted: !isAsked, text })),
                 ...(isAsked && !category.isImplemented
                   ? [{ isMuted: true, text: unimplemented }]
                   : []),
@@ -191,8 +165,8 @@ export function TargetTable({
                   "—"
                 ) : (
                   <CellSelect
-                    groups={groupsOf(cma, mapped)}
-                    label={`CMA class for ${category.name}`}
+                    groups={groupsOf(cma, mapped, house)}
+                    label={`${houseName} CMA class for ${category.name}`}
                     none="No class"
                     onValueChange={(asset) => {
                       map(category, asset);
@@ -217,7 +191,7 @@ export function TargetTable({
                     ))}
                     <span className="pt-1">{choice}</span>
                     <span>
-                      20y return <span className="figure">{rate}</span>
+                      {returnHeading} <span className="figure">{rate}</span>
                     </span>
                   </FoldedCell>
                   <TableCell className="folded:hidden">
@@ -263,8 +237,8 @@ export function TargetTable({
 }
 
 // What a group's row says of its return: that a sleeve's is blended by
-// the targets, or why it is not blended yet;
-// and for the group not blended, why its categories are not.
+// the targets, or why it is not blended yet; and for the group not
+// blended, why its categories are not.
 function detailOf(
   group: "none" | Sleeve,
   cma: Cma | null,
@@ -281,10 +255,7 @@ function detailOf(
 // The categories in the groups the table lays them out in, each with
 // its name, the share of the whole its categories hold, the return they
 // blend to by their targets, or a dash where they blend to none, and
-// what that return is or why there is none. A sleeve blends only while
-// every category asking for a share has a class the vintage prices, as
-// the rates are derived only then, and one asking for nothing blends to
-// no return. A group with nothing in it is left out.
+// what that return is or why there is none.
 function groupsIn(
   categories: readonly Target[],
   cma: Cma | null,
@@ -338,7 +309,11 @@ function groupsIn(
 // headings, each carried into sterling from another currency saying
 // which, and the class it is mapped onto under a heading of its own
 // where the vintage no longer prices it.
-function groupsOf(cma: Cma, mapped: Mapped): readonly OptionGroup[] {
+function groupsOf(
+  cma: Cma,
+  mapped: Mapped,
+  house: CmaHouse,
+): readonly OptionGroup[] {
   const sleeve = (key: keyof typeof headings): OptionGroup => ({
     label: headings[key],
     options: cma.assets
@@ -353,7 +328,7 @@ function groupsOf(cma: Cma, mapped: Mapped): readonly OptionGroup[] {
     ...(mapped.kind === "unpriced"
       ? [
           {
-            label: `Not in the ${vintageName(cma)} CMA`,
+            label: unpricedLabel(cma, house),
             options: [{ label: mapped.name, value: mapped.name }],
           },
         ]
@@ -381,18 +356,51 @@ function mappedOf(
     : { asset, kind: "priced" };
 }
 
+// Flags when both houses price the category's mapped classes but assign
+// them to opposite sleeves, which blocks dual-house modes.
+function sleeveConflict(
+  mapped: Mapped,
+  other: {
+    readonly category: Target;
+    readonly cma: Cma | null;
+    readonly mappings: readonly Mapping[];
+    readonly name: string;
+  },
+): readonly string[] {
+  if (mapped.kind !== "priced" || other.cma === null) {
+    return [];
+  }
+  const paired = mappedOf(other.category, other.cma, other.mappings);
+  if (paired.kind !== "priced" || paired.asset.sleeve === mapped.asset.sleeve) {
+    return [];
+  }
+  return [
+    `${other.name} maps to ${groupNames[paired.asset.sleeve].toLowerCase()}`,
+  ];
+}
+
 // What the flag on a category the CMA cannot blend says: that it has no
 // class, or that the vintage does not price the one it has; or nothing,
 // for one it can.
-function unblended(cma: Cma, mapped: Mapped): readonly string[] {
+function unblended(
+  cma: Cma,
+  mapped: Mapped,
+  house: CmaHouse,
+): readonly string[] {
   switch (mapped.kind) {
     case "none":
       return ["No CMA class"];
     case "priced":
       return [];
     case "unpriced":
-      return [`Not in the ${vintageName(cma)} CMA`];
+      return [unpricedLabel(cma, house)];
   }
+}
+
+function unpricedLabel(cma: Cma, house: CmaHouse): string {
+  return house === "bny"
+    ? `Not in the ${vintageName(cma, "bny")} BNY CMA`
+    : `Not in the ${vintageName(cma)} CMA`;
 }
 
 // The class a category's select shows, by its name, or none.
