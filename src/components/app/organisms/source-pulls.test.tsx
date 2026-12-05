@@ -4,7 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { accounts } from "@/data/accounts.fixture";
-import { cma } from "@/data/cma.fixture";
+import { bnyCma, cma } from "@/data/cma.fixture";
 import { kept } from "@/data/household.fixture";
 import { house, houseLoan } from "@/data/houses.fixture";
 import { curve } from "@/data/inflation.fixture";
@@ -25,7 +25,9 @@ vi.mock("@/actions/targets", () => ({ syncTargetsFromPortfolio: vi.fn() }));
 const current = {
   ...kept,
   accounts: [...accounts.slice(0, 3), house, houseLoan],
+  bny: null,
   cma: { latest: cma, previous: null },
+  cmaMode: "blackrock",
   curve: { ...curve, asOf: "2026-10-23" },
   housePrices: {
     from: { month: 9, year: 2021 },
@@ -94,7 +96,7 @@ describe("SourcePulls", () => {
       [
         "BlackRock CMA",
         "Aug 2026, data 30 Jun 2026 · 118 days old",
-        "Pull CMA workbook",
+        "Pull BlackRock CMA",
       ],
       ["BoE curve", "23 Oct 2026 · 3 days old", "Pull latest curve"],
       [
@@ -148,7 +150,7 @@ describe("SourcePulls", () => {
       [
         "BlackRock CMAStale",
         "May 2026, data 31 Mar 2026 · 209 days old",
-        "Pull CMA workbook",
+        "Pull BlackRock CMA",
       ],
       ["BoE curve", "23 Oct 2026 · 3 days old", "Pull latest curve"],
       [
@@ -179,7 +181,7 @@ describe("SourcePulls", () => {
     );
 
     expect(rows(section)).toStrictEqual([
-      ["BlackRock CMA", "Not pulled yet", "Pull CMA workbook"],
+      ["BlackRock CMA", "Not pulled yet", "Pull BlackRock CMA"],
       ["BoE curve", "Not pulled yet", "Pull latest curve"],
       ["House prices", "Not pulled yet", "Pull house prices"],
       ["Portfolio", "Not uploaded yet", "Upload on Portfolio"],
@@ -191,12 +193,86 @@ describe("SourcePulls", () => {
     ).toHaveAttribute("href", "/portfolio");
   });
 
+  it("shows BNY CMA freshness and pull button under BNY and dual modes, omitting age if asOf is after today", () => {
+    const { rerender } = render(
+      <SourcePulls
+        household={{
+          ...current,
+          bny: { latest: bnyCma, previous: null },
+          cmaMode: "average",
+        }}
+        month={{ month: 9, year: 2026 }}
+        portfolio={syncedPortfolio}
+        today="2026-10-26"
+      />,
+    );
+    const section = screen.getByRole("region", { name: "Sources" });
+
+    expect(rows(section)).toStrictEqual([
+      [
+        "BlackRock CMA",
+        "Aug 2026, data 30 Jun 2026 · 118 days old",
+        "Pull BlackRock CMA",
+      ],
+      [
+        "BNY CMA",
+        "2026 edition, updated 27 Jan 2026 · 272 days old",
+        "Pull BNY CMA",
+      ],
+      ["BoE curve", "23 Oct 2026 · 3 days old", "Pull latest curve"],
+      [
+        "House prices",
+        "Indexed to Aug 2026, pulled 24 Oct 2026",
+        "Pull house prices",
+      ],
+      [
+        "Portfolio",
+        "Quotes to 23 Oct 2026 · Last transaction 15 Oct 2026",
+        "Open Portfolio",
+      ],
+    ]);
+
+    // Unpulled BNY under BNY-only mode, then future asOf date guard.
+    rerender(
+      <SourcePulls
+        household={{ ...current, accounts, bny: null, cmaMode: "bny" }}
+        month={{ month: 9, year: 2026 }}
+        portfolio={syncedPortfolio}
+        today="2026-10-26"
+      />,
+    );
+    expect(rows(section)[0]).toStrictEqual([
+      "BNY CMA",
+      "Not pulled yet",
+      "Pull BNY CMA",
+    ]);
+
+    rerender(
+      <SourcePulls
+        household={{
+          ...current,
+          accounts,
+          bny: { latest: { ...bnyCma, asOf: "2026-11-15" }, previous: null },
+          cmaMode: "bny",
+        }}
+        month={{ month: 9, year: 2026 }}
+        portfolio={syncedPortfolio}
+        today="2026-10-26"
+      />,
+    );
+    expect(rows(section)[0]).toStrictEqual([
+      "BNY CMA",
+      "2026 edition, updated 15 Nov 2026",
+      "Pull BNY CMA",
+    ]);
+  });
+
   // Nothing the custom rates run on reads the curve, however old.
   it("offers no curve under the custom rates", () => {
     const section = openSources({ ...current, curve, rateSet: "custom" });
 
     expect(rows(section).map((row) => row.at(-1))).toStrictEqual([
-      "Pull CMA workbook",
+      "Pull BlackRock CMA",
       "Pull house prices",
       "Open Portfolio",
     ]);
@@ -207,7 +283,7 @@ describe("SourcePulls", () => {
     const section = openSources({ ...current, accounts });
 
     expect(rows(section).map((row) => row.at(-1))).toStrictEqual([
-      "Pull CMA workbook",
+      "Pull BlackRock CMA",
       "Pull latest curve",
       "Open Portfolio",
     ]);

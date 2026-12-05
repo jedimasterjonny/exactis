@@ -47,7 +47,7 @@ interface Row {
 interface SourcePullsProps {
   readonly household: Pick<
     Household,
-    "accounts" | "cma" | "curve" | "housePrices" | "rateSet"
+    "accounts" | "bny" | "cma" | "cmaMode" | "curve" | "housePrices" | "rateSet"
   >;
   readonly month: Month;
   readonly portfolio: null | PortfolioSource;
@@ -99,6 +99,12 @@ export function SourcePulls({
       </div>
     </section>
   );
+}
+
+// Guards against a negative day count when a source's dated day falls
+// after today (for example when inspecting an earlier month end).
+function dated(day: string, today: string): string {
+  return day > today ? formatDay(day) : formatDated(day, today);
 }
 
 // The portfolio source row: upload link when none is stored, open link
@@ -183,7 +189,7 @@ function portfolioRowOf({
 function rowOf(
   source: Offered,
   {
-    household: { cma, curve, housePrices },
+    household: { bny, cma, curve, housePrices },
     isStale,
     noteId,
     portfolio,
@@ -195,22 +201,32 @@ function rowOf(
 ): Row {
   const staleBadge: Pick<Row, "badge"> = isStale ? { badge: "Stale" } : {};
   switch (source) {
+    case "bny": {
+      return {
+        ...staleBadge,
+        line:
+          bny === null
+            ? "Not pulled yet"
+            : `${vintageMonth(bny.latest, "bny")} edition, updated ${dated(bny.latest.asOf, today)}`,
+        name: "BNY CMA",
+        pull: <CmaPull house="bny" />,
+      };
+    }
     case "cma": {
       return {
         ...staleBadge,
         line:
           cma === null
             ? "Not pulled yet"
-            : `${vintageMonth(cma.latest)}, data ${formatDated(cma.latest.asOf, today)}`,
+            : `${vintageMonth(cma.latest)}, data ${dated(cma.latest.asOf, today)}`,
         name: "BlackRock CMA",
-        pull: <CmaPull />,
+        pull: <CmaPull house="blackrock" />,
       };
     }
     case "curve": {
       return {
         ...staleBadge,
-        line:
-          curve === null ? "Not pulled yet" : formatDated(curve.asOf, today),
+        line: curve === null ? "Not pulled yet" : dated(curve.asOf, today),
         name: "BoE curve",
         pull: <CurvePull />,
       };

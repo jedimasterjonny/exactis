@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Account } from "@/data/accounts";
 
 import { accounts } from "@/data/accounts.fixture";
-import { cma } from "@/data/cma.fixture";
+import { bnyCma, cma } from "@/data/cma.fixture";
 import { kept } from "@/data/household.fixture";
 import { house, houseLoan } from "@/data/houses.fixture";
 import { curve } from "@/data/inflation.fixture";
@@ -24,12 +24,14 @@ const annexe: Account = {
   name: "Annexe",
 };
 
+const base = { ...kept, bny: null, cmaMode: "blackrock" as const };
+
 // The reference household on the CMA's rates, its home the house it is,
 // bought in October 2021, with its mortgage against it: August 2026's
 // vintage, the first of September's curve, and the index to July 2026,
 // pulled on 15 September 2026.
 const housed = {
-  ...kept,
+  ...base,
   accounts: [...accounts.slice(0, 3), house, houseLoan],
   rateSet: "cma" as const,
 };
@@ -160,7 +162,7 @@ describe("sourcesOf", () => {
     const at = (month: number): ReturnType<typeof sourcesOf> =>
       sourcesOf(
         {
-          ...kept,
+          ...base,
           cma: {
             latest: { ...cma, vintage: { month, year: 2026 } },
             previous: null,
@@ -176,6 +178,56 @@ describe("sourcesOf", () => {
     ]);
     expect(at(8)).toStrictEqual([
       { isStale: true, source: "cma" },
+      { isStale: false, source: "portfolio" },
+    ]);
+  });
+
+  // BNY publishes annually (a January edition), so the 2026 edition is
+  // current at January 2027's close (12 months on) and stale at
+  // February 2027's close (13 months on).
+  it("marks BNY CMA stale once its vintage is thirteen months before the month, gated by cmaMode", () => {
+    const at = (month: {
+      month: number;
+      year: number;
+    }): ReturnType<typeof sourcesOf> =>
+      sourcesOf(
+        { ...base, bny: { latest: bnyCma, previous: null }, cmaMode: "bny" },
+        month,
+        null,
+      );
+
+    expect(at({ month: 0, year: 2027 })).toStrictEqual([
+      { isStale: false, source: "bny" },
+      { isStale: false, source: "portfolio" },
+    ]);
+    expect(at({ month: 1, year: 2027 })).toStrictEqual([
+      { isStale: true, source: "bny" },
+      { isStale: false, source: "portfolio" },
+    ]);
+    expect(
+      sourcesOf(
+        {
+          ...base,
+          bny: { latest: bnyCma, previous: null },
+          cmaMode: "average",
+        },
+        { month: 1, year: 2027 },
+        null,
+      ),
+    ).toStrictEqual([
+      { isStale: true, source: "cma" },
+      { isStale: true, source: "bny" },
+      { isStale: false, source: "portfolio" },
+    ]);
+    expect(
+      sourcesOf(
+        { ...base, bny: null, cma: null, cmaMode: "lower" },
+        { month: 1, year: 2027 },
+        null,
+      ),
+    ).toStrictEqual([
+      { isStale: false, source: "cma" },
+      { isStale: false, source: "bny" },
       { isStale: false, source: "portfolio" },
     ]);
   });
@@ -290,7 +342,7 @@ describe("sourcesOf", () => {
       latestQuoteDate: string,
     ): ReturnType<typeof sourcesOf>[number] | undefined =>
       sourcesOf(
-        kept,
+        base,
         { month: 9, year: 2026 },
         {
           latestQuoteDate,

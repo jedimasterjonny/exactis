@@ -1216,7 +1216,7 @@ describe("Close", () => {
         .getAllByRole("group")
         .map((group) => group.textContent),
     ).toStrictEqual([
-      "BlackRock CMAAug 2026, data 30 Jun 2026 · 87 days oldPull CMA workbook",
+      "BlackRock CMAAug 2026, data 30 Jun 2026 · 87 days oldPull BlackRock CMA",
       "PortfolioStaleQuotes to 25 Aug 2026 · Last transaction 24 Aug 2026Open Portfolio",
     ]);
     expect(
