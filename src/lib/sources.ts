@@ -1,6 +1,7 @@
 import type { Household } from "@/data/household";
 import type { Month } from "@/data/schedule";
 
+import { usesBlackRock, usesBny } from "@/data/cma";
 import { cutOf, formatDay, monthIn, monthsBetween } from "@/lib/months";
 
 // The freshness dates read from the household's owned portfolio file:
@@ -16,7 +17,7 @@ export interface PortfolioFreshness {
 // whether a newer one than the household holds should be out by now.
 interface Source {
   readonly isStale: boolean;
-  readonly source: "cma" | "curve" | "housePrices" | "portfolio";
+  readonly source: "bny" | "cma" | "curve" | "housePrices" | "portfolio";
 }
 
 // The portfolio file's quote and transaction coverage as one line.
@@ -52,34 +53,43 @@ export function isPortfolioFreshFor(
 }
 
 // The sources the balances of the month cut last rest on, in the order
-// they are offered: BlackRock's capital market assumptions, always,
-// since their risk drives the chances whichever rates are live; the
-// Bank's curve, only under the CMA's rates, the one set that reads it;
-// the Land Registry's house price index, only where exactly one house
-// with its purchase is listed, which is the household the house price
-// pull accepts, as its houseIn reads it; and the household's owned
-// portfolio file, always, since balances and target allocation rest on
-// it. Each is stale once a newer release than the one held should be
-// out by the month's close, which is inferred from the publisher's
-// cadence alone: nothing here knows whether one is, and nothing it
-// cannot read is judged. The CMA is stale once its vintage is four or
-// more months before the month, a quarter and a month for BlackRock to
-// post the next. The curve is stale once its day falls two or more
-// months before the month, so one pulled at the last close or since
-// never is. The index is stale once it runs to three or more months
-// before the month, the Registry publishing a month's two months on, by
-// the cut, and it has not been pulled since the month's cut. The
-// portfolio file is stale once uploaded and neither its quotes (when
-// held) nor its transactions reach the month's cut. A source never
-// pulled or uploaded is not stale, since nothing is there to be old.
+// they are offered: whichever CMA house(s) the household's cmaMode uses
+// (BlackRock and/or BNY), always regardless of rateSet, since their
+// risk drives Chance of success whichever rates are live; the Bank's
+// curve, only under the CMA's rates, the one set that reads it; the
+// Land Registry's house price index, only where exactly one house with
+// its purchase is listed, which is the household the house price pull
+// accepts, as its houseIn reads it; and the household's owned portfolio
+// file, always, since balances and target allocation rest on it. Each
+// is stale once a newer release than the one held should be out by the
+// month's close, which is inferred from the publisher's cadence alone:
+// nothing here knows whether one is, and nothing it cannot read is
+// judged. BlackRock's CMA is stale once its vintage is four or more
+// months before the month, a quarter and a month for BlackRock to post
+// the next. BNY's CMA is published annually (a January edition), so it
+// is stale once its vintage is 13 or more months before the month, a
+// year and a month for BNY to post the next edition. The curve is stale
+// once its day falls two or more months before the month, so one pulled
+// at the last close or since never is. The index is stale once it runs
+// to three or more months before the month, the Registry publishing a
+// month's two months on, by the cut, and it has not been pulled since
+// the month's cut. The portfolio file is stale once uploaded and
+// neither its quotes (when held) nor its transactions reach the month's
+// cut. A source never pulled or uploaded is not stale, since nothing is
+// there to be old.
 export function sourcesOf(
   {
     accounts,
+    bny,
     cma,
+    cmaMode,
     curve,
     housePrices,
     rateSet,
-  }: Pick<Household, "accounts" | "cma" | "curve" | "housePrices" | "rateSet">,
+  }: Pick<
+    Household,
+    "accounts" | "bny" | "cma" | "cmaMode" | "curve" | "housePrices" | "rateSet"
+  >,
   month: Month,
   portfolio: null | PortfolioFreshness,
 ): readonly Source[] {
@@ -87,10 +97,24 @@ export function sourcesOf(
     ({ bought, kind }) => kind === "house" && bought !== undefined,
   );
   return [
-    {
-      isStale: cma !== null && monthsBetween(cma.latest.vintage, month) >= 4,
-      source: "cma",
-    },
+    ...(usesBlackRock(cmaMode)
+      ? [
+          {
+            isStale:
+              cma !== null && monthsBetween(cma.latest.vintage, month) >= 4,
+            source: "cma" as const,
+          },
+        ]
+      : []),
+    ...(usesBny(cmaMode)
+      ? [
+          {
+            isStale:
+              bny !== null && monthsBetween(bny.latest.vintage, month) >= 13,
+            source: "bny" as const,
+          },
+        ]
+      : []),
     ...(rateSet === "cma"
       ? [
           {
