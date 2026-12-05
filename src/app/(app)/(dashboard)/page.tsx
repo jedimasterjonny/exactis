@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
+import type { Household } from "@/data/household";
+
 import { PlanAssumptions } from "@/components/app/organisms/plan-assumptions";
 import { ScenarioMenu } from "@/components/app/organisms/scenario-menu";
 import { Screen } from "@/components/app/templates/screen";
 import { Badge } from "@/components/kit/badge";
-import { vintageMonth } from "@/data/cma";
+import { lowerHouseOf, vintageMonth } from "@/data/cma";
 import { endAge } from "@/data/plan";
 import { dashboard, sectionLabel } from "@/lib/nav";
 import {
@@ -48,20 +50,15 @@ export const metadata: Metadata = { title: dashboard.label };
 // accounts, milestones, plan, lines and spread, which is all the board
 // projects, rather than the whole household carried to the browser.
 export default async function Dashboard(): Promise<JSX.Element> {
-  const [
-    { accounts, cma, milestones, plan, rateSet, schedule, spread },
-    scenario,
-    scenarios,
-  ] = await Promise.all([getHousehold(), getScenario(), getScenarios()]);
+  const [household, scenario, scenarios] = await Promise.all([
+    getHousehold(),
+    getScenario(),
+    getScenarios(),
+  ]);
+  const { accounts, milestones, plan, schedule, spread } = household;
   const baseline = scenario === null ? undefined : await getBaseline();
   const age = String(endAge(plan));
-  // The store refuses a household running on the CMA's rates with no CMA
-  // pulled, so a vintage is always there to name; the check on it is for
-  // the type, which does not know.
-  const rates =
-    rateSet === "cma" && cma !== null
-      ? `CMA-derived rates · ${vintageMonth(cma.latest)}`
-      : "Custom rates";
+  const rates = ratesBadgeOf(household);
   return (
     <Screen
       actions={
@@ -73,7 +70,12 @@ export default async function Dashboard(): Promise<JSX.Element> {
       label={sectionLabel(dashboard)}
       meta={
         <>
-          <Badge variant="secondary">{rates}</Badge>
+          <Badge
+            className="h-auto max-w-full whitespace-normal"
+            variant="secondary"
+          >
+            {rates}
+          </Badge>
           {"Figures in today's money"}
         </>
       }
@@ -98,4 +100,32 @@ export default async function Dashboard(): Promise<JSX.Element> {
       />
     </Screen>
   );
+}
+
+// Names the active rate set and, when CMA-derived rates are live, the
+// active CMA mode and house vintage(s), locking Lower of the two at the
+// household's opening split just as householdOf does. The store refuses
+// a live CMA household missing its required vintage(s), so the date
+// needed for the active mode is always present.
+function ratesBadgeOf(household: Household): string {
+  const { bny, cma, cmaMode, glide, rateSet, split } = household;
+  if (rateSet !== "cma") {
+    return "Custom rates";
+  }
+  const brDate = cma === null ? "" : vintageMonth(cma.latest);
+  const bnyDate = bny === null ? "" : vintageMonth(bny.latest, "bny");
+  switch (cmaMode) {
+    case "average":
+      return `CMA-derived rates · Average (${brDate}, ${bnyDate})`;
+    case "blackrock":
+      return `CMA-derived rates · BlackRock ${brDate}`;
+    case "bny":
+      return `CMA-derived rates · BNY ${bnyDate}`;
+    case "lower": {
+      const winner = lowerHouseOf(household, glide.length > 0 ? split : null);
+      const chosen =
+        winner === "bny" ? `BNY ${bnyDate}` : `BlackRock ${brDate}`;
+      return `CMA-derived rates · Lower (${chosen})`;
+    }
+  }
 }
