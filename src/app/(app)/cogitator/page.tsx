@@ -77,13 +77,10 @@ export default async function Cogitator({
     getPortfolioFeed(),
     searchParams,
   ]);
-  const { accounts, cma, mappings, plan, schedule, split, targets } = household;
+  const { accounts, plan, schedule, split, targets } = household;
   const branch = opened?.isKept === true ? opened.name : null;
   const portfolio = portfolioOf(owned, household, branch !== null);
-  const blends =
-    cma === null ? null : blendsOf(cma.latest, { mappings, targets });
-  const targeted =
-    blends === null || "short" in blends ? null : blends.bonds.share;
+  const targeted = bondShareOf(household);
   const now = 1 - split.stocks;
   const offered = offer.safeParse(address);
   const laid = laidOut(accounts, schedule, plan);
@@ -119,6 +116,44 @@ export default async function Cogitator({
       today={today()}
     />
   );
+}
+
+// Resolves the target allocation's bond share from the active CMA
+// source, falling back to BNY when BlackRock is missing or unblendable
+// outside BNY-only mode so sleeve classification works whenever any
+// mapped CMA is held.
+function bondShareOf({
+  bny,
+  bnyMappings,
+  cma,
+  cmaMode,
+  mappings,
+  targets,
+}: Pick<
+  Household,
+  "bny" | "bnyMappings" | "cma" | "cmaMode" | "mappings" | "targets"
+>): null | number {
+  const bnyShare = (): null | number => {
+    if (bny === null) {
+      return null;
+    }
+    const blends = blendsOf(bny.latest, {
+      house: "bny",
+      mappings: bnyMappings,
+      targets,
+    });
+    return "short" in blends ? null : blends.bonds.share;
+  };
+  if (cmaMode === "bny") {
+    return bnyShare();
+  }
+  if (cma !== null) {
+    const blends = blendsOf(cma.latest, { mappings, targets });
+    if (!("short" in blends)) {
+      return blends.bonds.share;
+    }
+  }
+  return bnyShare();
 }
 
 // Summarizes the household's owned .portfolio feed against the open
