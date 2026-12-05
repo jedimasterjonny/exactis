@@ -6,7 +6,8 @@ import type { Kept } from "@/data/household";
 import type { Curve } from "@/data/inflation";
 import type { Target, Targets } from "@/data/targets";
 
-import { cma } from "@/data/cma.fixture";
+import { children } from "@/data/children.fixture";
+import { bnyCma, bnyMappings, cma } from "@/data/cma.fixture";
 import { expenseLines } from "@/data/expenses.fixture";
 import { soundKept } from "@/data/household";
 import { kept } from "@/data/household.fixture";
@@ -633,5 +634,110 @@ describe("planOver", () => {
       soundKept(adopted(scenario, { ...household, rateSet: "cma" })).household
         .liveRates,
     ).toStrictEqual(soundKept(scenario).household.liveRates);
+  });
+
+  // BNY vintages, BNY mappings, and CMA mode across scenario adoption:
+  // pulledOver picks the newer BNY pull (household on tie, omitting bny
+  // when neither holds one), targetsOver preserves or strips bnyMappings
+  // without leaking stale scenario values or writing undefined keys, and
+  // planOver keeps scenario children, drawdown, and cmaMode cleanly.
+  it("merges BNY vintages, BNY mappings, CMA mode, children, and drawdown without leaking stale or undefined keys", () => {
+    const bny2025: Cma = {
+      ...bnyCma,
+      asOf: "2025-01-20",
+      vintage: { month: 0, year: 2025 },
+    };
+    const bny2026: Vintages = { latest: bnyCma, previous: bny2025 };
+    const bny2025Only: Vintages = { latest: bny2025, previous: null };
+
+    // Newer BNY in scenario wins; older BNY in scenario yields to
+    // household; tie keeps household; neither omits bny.
+    expect(
+      adopted(scenarioOf({ bny: bny2026 }), { ...household, bny: bny2025Only })
+        .bny,
+    ).toBe(bny2026);
+    expect(
+      adopted(scenarioOf({ bny: bny2025Only }), { ...household, bny: bny2026 })
+        .bny,
+    ).toBe(bny2026);
+    expect(
+      adopted(scenarioOf({ bny: bny2026 }), { ...household, bny: bny2026 }).bny,
+    ).toBe(bny2026);
+    expect("bny" in adopted(scenarioOf(), household)).toBe(false);
+
+    // Scenario with null targets adopts household's bnyMappings when
+    // present, and omits bnyMappings (never leaking stale scenario
+    // bnyMappings) when household has none.
+    const adoptedNullWithHouseholdBny = adopted(
+      scenarioOf({ bnyMappings: bnyMappings.slice(1), targets: null }),
+      { ...household, bnyMappings },
+    );
+    expect(adoptedNullWithHouseholdBny.bnyMappings).toBe(bnyMappings);
+
+    const adoptedNullWithoutHouseholdBny = adopted(
+      scenarioOf({ bnyMappings, targets: null }),
+      household,
+    );
+    expect("bnyMappings" in adoptedNullWithoutHouseholdBny).toBe(false);
+    expect(soundKept(adoptedNullWithoutHouseholdBny).kept).toStrictEqual(
+      adoptedNullWithoutHouseholdBny,
+    );
+
+    // Scenario with newer targets keeps its own bnyMappings (or omits
+    // them when undefined).
+    const newerWithBny = adopted(
+      scenarioOf({ bnyMappings, targets: retargeted(september) }),
+      { ...kept, targets: august },
+    );
+    expect(newerWithBny.bnyMappings).toBe(bnyMappings);
+    expect(
+      "bnyMappings" in
+        adopted(scenarioOf({ targets: retargeted(september) }), {
+          ...kept,
+          bnyMappings,
+          targets: august,
+        }),
+    ).toBe(false);
+
+    // Shared targets merge household-only 0%-share BNY mapping while
+    // keeping scenario's own BNY mappings, and omit bnyMappings when
+    // neither side holds any.
+    const reserveBny = { asset: "3 Month Gilt", category: reserve.id };
+    const overReserve = {
+      ...importing([...september.categories, reserve]),
+      bnyMappings: [...bnyMappings, reserveBny],
+    };
+    const mergedBny = adopted(
+      scenarioOf({ bnyMappings: bnyMappings.slice(1) }),
+      overReserve,
+    );
+    expect(mergedBny.bnyMappings).toStrictEqual([
+      ...bnyMappings.slice(1),
+      reserveBny,
+    ]);
+    expect(adopted(scenarioOf(), overReserve).bnyMappings).toStrictEqual([
+      reserveBny,
+    ]);
+    expect(
+      adopted(scenarioOf({ bnyMappings }), household).bnyMappings,
+    ).toStrictEqual(bnyMappings);
+    expect("bnyMappings" in adopted(scenarioOf(), household)).toBe(false);
+
+    // Scenario children, drawdown, and cmaMode carry over cleanly.
+    const withOptions = adopted(
+      scenarioOf({
+        bny: bny2026,
+        bnyMappings,
+        children: children.slice(0, 1),
+        cmaMode: "average",
+        drawdown: "pension-first",
+        next: 21,
+      }),
+      household,
+    );
+    expect(withOptions.children).toStrictEqual(children.slice(0, 1));
+    expect(withOptions.cmaMode).toBe("average");
+    expect(withOptions.drawdown).toBe("pension-first");
+    expect(soundKept(withOptions).kept).toStrictEqual(withOptions);
   });
 });

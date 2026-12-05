@@ -8,7 +8,7 @@ import type { Kept } from "@/data/household";
 import type { Answer } from "@/lib/answer";
 
 import { spreadOf } from "@/data/cma";
-import { cma } from "@/data/cma.fixture";
+import { bnyCma, cma } from "@/data/cma.fixture";
 import { soundKept } from "@/data/household";
 import { blank, kept as reference, today } from "@/data/household.fixture";
 import { statePension } from "@/data/income.fixture";
@@ -79,8 +79,11 @@ describe("the household store", () => {
     expect(await getHousehold()).toStrictEqual({
       accounts: [],
       allocation: allInStocks,
+      bny: null,
+      bnyMappings: [],
       children: [],
       cma: null,
+      cmaMode: "blackrock",
       curve: null,
       deductions: { dividends: 0.02, fees: 0.002 },
       glide: [],
@@ -107,8 +110,11 @@ describe("the household store", () => {
     expect(await getHousehold()).toStrictEqual({
       accounts: reference.accounts,
       allocation: reference.allocation,
+      bny: null,
+      bnyMappings: [],
       children: [],
       cma: reference.cma,
+      cmaMode: "blackrock",
       curve: reference.curve,
       deductions: reference.deductions,
       glide: reference.glide,
@@ -427,7 +433,10 @@ describe("the household store", () => {
     expect(await getSourcesDaysAgo(0)).toStrictEqual({
       savedOn: "2026-09-06",
       sources: {
+        bny: null,
+        bnyMappings: [],
         cma: reference.cma,
+        cmaMode: "blackrock",
         curve: reference.curve,
         deductions: reference.deductions,
         mappings: reference.mappings,
@@ -436,13 +445,19 @@ describe("the household store", () => {
     });
   });
 
-  // August's vintage kept with May's before it, which no comparison reads.
+  // August's vintage kept with May's before it, and BNY's 2026 vintage
+  // kept with 2025's before it: neither previous vintage is read by a
+  // comparison, so both are stripped before caching.
   it("leaves out the vintage before the latest one kept then", async () => {
     await keepAfter(
       db,
       { scenario: "", version: 0 },
       {
         ...reference,
+        bny: {
+          latest: bnyCma,
+          previous: { ...bnyCma, vintage: { month: 0, year: 2025 } },
+        },
         cma: {
           latest: cma,
           previous: { ...cma, vintage: { month: 4, year: 2026 } },
@@ -452,7 +467,10 @@ describe("the household store", () => {
     );
 
     expect(await getSourcesDaysAgo(0)).toMatchObject({
-      sources: { cma: { latest: cma, previous: null } },
+      sources: {
+        bny: { latest: bnyCma, previous: null },
+        cma: { latest: cma, previous: null },
+      },
     });
   });
 
@@ -511,12 +529,25 @@ describe("the household store", () => {
       await keepAfter(db, { scenario: "", version: at }, household);
     }
 
+    const readJuly = soundKept(july);
+
     expect(await getClosesBack()).toStrictEqual([
       {
         before: refused("A record's id is held by no other record"),
         month: lastAugust,
       },
-      { before: saved(soundKept(july)), month: july.asOf },
+      {
+        before: saved({
+          household: {
+            accounts: readJuly.household.accounts,
+            plan: readJuly.household.plan,
+            schedule: readJuly.household.schedule,
+            spread: readJuly.household.spread,
+          },
+          kept: { accounts: readJuly.kept.accounts, asOf: readJuly.kept.asOf },
+        }),
+        month: july.asOf,
+      },
     ]);
   });
 
@@ -544,9 +575,24 @@ describe("the household store", () => {
     await keepAfter(db, { scenario: "", version: 1 }, reference);
     await keepAfter(db, { scenario: "Retire early", version: 0 }, reference);
     vi.mocked(openedScenario).mockResolvedValue("Retire early");
+    const readClosed = soundKept(closed);
 
     expect(await readClosesBefore(reference.asOf)).toStrictEqual([
-      { before: saved(soundKept(closed)), month: lastAugust },
+      {
+        before: saved({
+          household: {
+            accounts: readClosed.household.accounts,
+            plan: readClosed.household.plan,
+            schedule: readClosed.household.schedule,
+            spread: readClosed.household.spread,
+          },
+          kept: {
+            accounts: readClosed.kept.accounts,
+            asOf: readClosed.kept.asOf,
+          },
+        }),
+        month: lastAugust,
+      },
     ]);
     expect(await readClosesBefore(lastAugust)).toStrictEqual([]);
 

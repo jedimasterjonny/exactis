@@ -14,13 +14,13 @@ import { cutOf, monthsBetween } from "@/lib/months";
 import { paidIn } from "@/lib/moved";
 
 // A close kept in the year before the latest, as the store reads one:
-// the month its balances were as of, and the household it kept, as kept
-// and as it makes it, held to the rules, or why that cannot be read
-// whole.
+// the month its balances were as of, and the projected household and
+// kept accounts it carried, held to the rules, or why that cannot be
+// read whole.
 export interface KeptClose {
   readonly before: Answer<{
-    readonly household: Household;
-    readonly kept: Kept;
+    readonly household: CloseHousehold;
+    readonly kept: CloseKept;
   }>;
   readonly month: Month;
 }
@@ -64,6 +64,15 @@ export interface Passed {
   readonly month: Month;
 }
 
+// The slice of a past close's household and kept record that landedSince
+// reads, projected before caching so historical closes stay small.
+type CloseHousehold = Pick<
+  Household,
+  "accounts" | "plan" | "schedule" | "spread"
+>;
+
+type CloseKept = Pick<Kept, "accounts" | "asOf">;
+
 // What a reading of a close works from: the accounts it kept and the
 // month their balances were as of, the household it makes, the
 // accounts read at both it and now, by id as now holds them, how many
@@ -71,7 +80,7 @@ export interface Passed {
 interface Laid {
   readonly accounts: readonly Account[];
   readonly asOf: Month;
-  readonly household: Household;
+  readonly household: CloseHousehold;
   readonly left: number;
   readonly months: number;
   readonly read: ReadonlyMap<number, Account>;
@@ -158,7 +167,7 @@ function laidFrom(
   {
     household,
     kept: before,
-  }: { readonly household: Household; readonly kept: Kept },
+  }: { readonly household: CloseHousehold; readonly kept: CloseKept },
   now: Kept,
 ): Laid {
   const months = monthsBetween(before.asOf, now.asOf);

@@ -5,6 +5,7 @@ import type { Account, Move } from "@/data/accounts";
 import type { Child } from "@/data/children";
 import type {
   Cma,
+  CmaMode,
   Deductions,
   Mapping,
   Risk,
@@ -29,8 +30,8 @@ import { accounts } from "@/data/accounts.fixture";
 import { toRecords as toCarRecords } from "@/data/cars";
 import { golfValues } from "@/data/cars.fixture";
 import { children } from "@/data/children.fixture";
-import { derivedSet, spreadOf } from "@/data/cma";
-import { cma, mappings } from "@/data/cma.fixture";
+import { derivedSet, lowerHouseOf, spreadOf } from "@/data/cma";
+import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
 import { expenseLines } from "@/data/expenses.fixture";
 import { toRecords as toHouseRecords } from "@/data/houses";
 import {
@@ -77,8 +78,11 @@ type Case = readonly [string, Break];
 interface Inputs {
   readonly accounts: readonly Account[];
   readonly allocation: Allocation;
+  readonly bny: null | Vintages;
+  readonly bnyMappings: readonly Mapping[];
   readonly children: readonly Child[];
   readonly cma: null | Vintages;
+  readonly cmaMode: CmaMode;
   readonly curve: Curve | null;
   readonly deductions: Deductions;
   readonly glide: readonly Anchor[];
@@ -110,8 +114,11 @@ type Thrown = readonly [string, string, Break];
 const sound: Inputs = {
   accounts,
   allocation,
+  bny: null,
+  bnyMappings: [],
   children: [],
   cma: { latest: cma, previous: null },
+  cmaMode: "blackrock",
   curve,
   deductions: { dividends: 0.02, fees: 0.002 },
   glide: [
@@ -974,8 +981,11 @@ describe("soundKept", () => {
       household: {
         accounts: [],
         allocation: { stocks: 1 },
+        bny: null,
+        bnyMappings: [],
         children: [],
         cma: null,
+        cmaMode: "blackrock",
         curve: null,
         deductions: { dividends: 0.02, fees: 0.002 },
         glide: [],
@@ -1998,7 +2008,10 @@ describe("balancesIn", () => {
 describe("sourcesIn", () => {
   it("reads the sources a stamped household holds, without the stamp", () => {
     expect(sourcesIn(stamped(kept))).toStrictEqual({
+      bny: null,
+      bnyMappings: [],
       cma: kept.cma,
+      cmaMode: "blackrock",
       curve: kept.curve,
       deductions: kept.deductions,
       mappings: kept.mappings,
@@ -2407,5 +2420,195 @@ describe("per-account bespoke CMA rates in soundKept", () => {
       12,
     );
     expect("short" in readUnread.spread).toBe(true);
+  });
+});
+
+describe("BNY CMA storage, matrix validation, and Option A global lock", () => {
+  it("normalizes bny, bnyMappings, and cmaMode and accepts a valid correlation matrix", () => {
+    const withBny: Kept = {
+      ...kept,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "bny",
+      rateSet: "cma",
+    };
+    const { household: read } = soundKept(withBny);
+
+    expect(read.bny).toStrictEqual({ latest: bnyCma, previous: null });
+    expect(read.bnyMappings).toStrictEqual(bnyMappings);
+    expect(read.cmaMode).toBe("bny");
+    expect(() => {
+      holdWhileLive(read, { cannot: "cannot", then: "then" });
+    }).not.toThrow();
+  });
+
+  it("refuses malformed asset risks and correlation matrices on stored CMAs", () => {
+    const matrixAssets = bnyCma.assets.slice(0, 2);
+
+    // Half-factored risk (only bonds without stocks, or stocks without bonds).
+    expect(() =>
+      soundKept({
+        ...kept,
+        bny: {
+          latest: {
+            ...bnyCma,
+            assets: matrixAssets.map((item, index) =>
+              index === 0
+                ? { ...item, risk: { bonds: 0.2, volatility: 0.1 } }
+                : item,
+            ),
+            correlations: [
+              [1, 0.4],
+              [0.4, 1],
+            ],
+          },
+          previous: null,
+        },
+      }),
+    ).toThrow("An asset's risk carries both factor correlations or neither");
+
+    // Two-factor CMA with a risked asset missing factor correlations.
+    expect(() =>
+      soundKept({
+        ...kept,
+        cma: {
+          latest: {
+            ...cma,
+            assets: cma.assets.map((item, index) =>
+              index === 0 ? { ...item, risk: { volatility: 0.1 } } : item,
+            ),
+          },
+          previous: null,
+        },
+      }),
+    ).toThrow(
+      "A two-factor CMA's risked asset classes carry correlations with bonds and equities",
+    );
+
+    // Both two-factor correlation and pairwise correlation matrix present.
+    expect(() =>
+      soundKept({
+        ...kept,
+        bny: { latest: { ...bnyCma, correlation: 0.2 }, previous: null },
+      }),
+    ).toThrow(
+      "A CMA carries either a two-factor correlation or a correlation matrix, not both",
+    );
+
+    // Invalid correlation matrices: wrong row count, narrow row, wide
+    // row, non-1 diagonal, and asymmetric off-diagonal.
+    const invalidMatrices: readonly (readonly (readonly number[])[])[] = [
+      [[1]],
+      [[1], [0.4, 1]],
+      [
+        [1, 0.4, 0.2],
+        [0.4, 1],
+      ],
+      [
+        [0.99, 0.4],
+        [0.4, 1],
+      ],
+      [
+        [1, 0.4],
+        [0.5, 1],
+      ],
+    ];
+    for (const bad of invalidMatrices) {
+      expect(() =>
+        soundKept({
+          ...kept,
+          bny: {
+            latest: { ...bnyCma, assets: matrixAssets, correlations: bad },
+            previous: null,
+          },
+        }),
+      ).toThrow(
+        "A CMA's correlation matrix is square, symmetric, and 1 along its diagonal",
+      );
+    }
+  });
+
+  // Under Lower of the two with CMA rates live, the opening split
+  // selects one winning house and locks it globally across liveRates,
+  // every glide-path year, spread, and linked bespoke accounts even if
+  // the two houses would otherwise cross over at a later glide split.
+  it("locks the winning house once at the opening split under Lower of the two across flat, glided, and bespoke plans", () => {
+    // Construct a BNY vintage where stocks are lower than BlackRock
+    // (0.04 vs ~0.08) and bonds are higher than BlackRock (0.075 vs
+    // ~0.045): at the opening 80/20 split BNY wins, while at a later
+    // 10/90 glide split BlackRock would be lower if re-evaluated.
+    const crossoverBny: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.map((item) => ({
+        ...item,
+        rate: item.sleeve === "stocks" ? 0.04 : 0.075,
+      })),
+    };
+    const glided: Kept = {
+      ...kept,
+      bny: { latest: crossoverBny, previous: null },
+      bnyMappings,
+      cmaMode: "lower",
+      glide: [
+        { age: 34, bonds: 0.2 },
+        { age: 60, bonds: 0.9 },
+      ],
+      rateSet: "cma",
+    };
+    const winner = lowerHouseOf(glided, { stocks: 0.8 });
+    expect(winner).toBe("bny");
+
+    const { household: read } = soundKept(glided);
+    const bnyDirect = soundKept({ ...glided, cmaMode: "bny" }).household;
+    expect(read.liveRates).toStrictEqual(bnyDirect.liveRates);
+    expect(read.plan.byYear).toStrictEqual(bnyDirect.plan.byYear);
+    expect(read.spread).toStrictEqual(bnyDirect.spread);
+
+    // Flat plan (no glide) locks at the target allocation split too.
+    const flat: Kept = { ...glided, glide: [] };
+    const flatRead = soundKept(flat).household;
+    const flatBny = soundKept({ ...flat, cmaMode: "bny" }).household;
+    expect(flatRead.liveRates).toStrictEqual(flatBny.liveRates);
+    expect(flatRead.spread).toStrictEqual(flatBny.spread);
+
+    // Missing BNY under live CMA + lower mode refuses cleanly.
+    expect(() =>
+      soundKept({ ...kept, cmaMode: "lower", rateSet: "cma" }),
+    ).toThrow(
+      "No BNY CMA is pulled, so the plan cannot run on the CMA's rates",
+    );
+
+    // Under custom rates + lower mode, spread uses risk-only max(σ)
+    // without requiring a BoE inflation curve.
+    const customLower: Kept = {
+      ...kept,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "lower",
+      curve: null,
+      rateSet: "custom",
+    };
+    const readCustom = soundKept(customLower).household;
+    const brSpread = spreadOf(
+      { ...customLower, cmaMode: "blackrock" },
+      {
+        allocation: customLower.allocation,
+        rates: customLower.rates,
+        rebalancing: 0,
+      },
+    );
+    const bnySpread = spreadOf(
+      { ...customLower, cmaMode: "bny" },
+      {
+        allocation: customLower.allocation,
+        rates: customLower.rates,
+        rebalancing: 0,
+      },
+    );
+    const spreadRate = (value: Shortfall | Spread): null | number =>
+      "short" in value ? null : value.rate;
+    expect(spreadRate(readCustom.spread)).toBe(
+      Math.max(spreadRate(brSpread) ?? 0, spreadRate(bnySpread) ?? 0),
+    );
   });
 });

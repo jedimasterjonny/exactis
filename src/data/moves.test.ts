@@ -6,19 +6,22 @@ import type { Sources } from "@/data/household";
 import type { Curve } from "@/data/inflation";
 
 import { derivedSet } from "@/data/cma";
-import { cma, mappings } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
 import { inflationOf } from "@/data/inflation";
 import { curve } from "@/data/inflation.fixture";
 import { planRate } from "@/data/rates";
 import { targets, targetsUnder } from "@/data/targets.fixture";
 
-import { movesBetween } from "./moves";
+import { movesBetween, sharesBy } from "./moves";
 
 // The reference household's sources: August's vintage, the first of
 // September's curve, its target allocation and mappings, and 0.20% of
 // fees and a 2% yield set on the first of September.
 const reference: Sources = {
+  bny: null,
+  bnyMappings: [],
   cma: { latest: cma, previous: null },
+  cmaMode: "blackrock",
   curve,
   deductions: { dividends: 0.02, fees: 0.002, setOn: "2026-09-01" },
   mappings,
@@ -154,7 +157,10 @@ describe("movesBetween", () => {
 
   it("takes each source that changed in turn, the steps adding up to the move in all", () => {
     const now: Sources = {
+      bny: null,
+      bnyMappings: [],
       cma: { latest: lower, previous: cma },
+      cmaMode: "blackrock",
       curve: higher,
       deductions: { dividends: 0.02, fees: 0.003 },
       mappings,
@@ -214,6 +220,116 @@ describe("movesBetween", () => {
     expect(moves?.steps[0]?.by.planRate).toBeCloseTo(
       rateOf(now) - rateOf(reference),
       15,
+    );
+  });
+
+  // Pulling or mapping an inactive house never registers as a step;
+  // switching modes gates subsequent steps on the running post-Step-1
+  // mode; permuting BNY assets and their correlation matrix together
+  // leaves the canonical vintage unchanged; and moving the BoE curve in
+  // BNY mode moves the nominal plan rate through the 10y -> 20y basis.
+  it("gates BlackRock and BNY steps on the active CMA mode, canonicalises BNY matrix order, and reflects 10y->20y curve moves", () => {
+    const bnyReference: Sources = {
+      ...reference,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "bny",
+    };
+
+    // Inactive house edits produce no step.
+    expect(
+      movesBetween(reference, {
+        ...reference,
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings,
+      })?.steps,
+    ).toStrictEqual([]);
+    expect(
+      movesBetween(bnyReference, {
+        ...bnyReference,
+        cma: { latest: lower, previous: cma },
+        mappings: [],
+      })?.steps,
+    ).toStrictEqual([]);
+
+    // Switching from BlackRock to BNY skips an edited BlackRock vintage
+    // because post-Step-1 running mode is already BNY.
+    const toBny = movesBetween(
+      { ...reference, bny: { latest: bnyCma, previous: null }, bnyMappings },
+      { ...bnyReference, cma: { latest: lower, previous: cma } },
+    );
+    expect(toBny?.steps.map(({ sources }) => sources)).toStrictEqual([
+      ["cmaMode"],
+    ]);
+    expect(toBny?.now.planRate).toBeCloseTo(rateOf(bnyReference), 15);
+
+    // Switching from BNY (with no BlackRock pulled) to Average while
+    // pulling BlackRock combines cmaMode and cma into one step.
+    const toAverage = movesBetween(
+      { ...bnyReference, cma: null },
+      { ...bnyReference, cmaMode: "average" },
+    );
+    expect(toAverage?.steps.map(({ sources }) => sources)).toStrictEqual([
+      ["cmaMode", "cma"],
+    ]);
+
+    // Switching from BNY to Average while pulling BNY's update moves
+    // cmaMode and bny separately when both stand alone.
+    const lowerBny: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.map((asset) => ({
+        ...asset,
+        rate: asset.rate - 0.002,
+      })),
+    };
+    const bnyUpdated = movesBetween(bnyReference, {
+      ...bnyReference,
+      bny: { latest: lowerBny, previous: bnyCma },
+    });
+    expect(bnyUpdated?.steps.map(({ sources }) => sources)).toStrictEqual([
+      ["bny"],
+    ]);
+    expect(bnyUpdated?.steps[0]?.by.planRate).toBeLessThan(0);
+
+    // Pure permutation of BNY assets and correlation rows/columns
+    // produces no step.
+    const reversedBny: Cma = {
+      ...bnyCma,
+      assets: bnyCma.assets.toReversed(),
+      correlations: (bnyCma.correlations ?? [])
+        .toReversed()
+        .map((row) => row.toReversed()),
+    };
+    expect(
+      movesBetween(bnyReference, {
+        ...bnyReference,
+        bny: { latest: reversedBny, previous: null },
+      })?.steps,
+    ).toStrictEqual([]);
+
+    // Moving the 10y maturity relative to 20y moves BNY's nominal 20y
+    // plan rate as well as real return.
+    const steeperCurve: Curve = {
+      ...curve,
+      implied: { ...curve.implied, 10: curve.implied[10] + 0.003 },
+    };
+    const curveMove = movesBetween(bnyReference, {
+      ...bnyReference,
+      curve: steeperCurve,
+    });
+    expect(curveMove?.steps.map(({ sources }) => sources)).toStrictEqual([
+      ["curve"],
+    ]);
+    expect(curveMove?.steps[0]?.by.planRate).not.toBe(0);
+    expect(curveMove?.steps[0]?.by.inflation).toBe(0);
+  });
+});
+
+describe("sharesBy", () => {
+  it("lists category shares sorted by id and returns an empty list when targets are null", () => {
+    expect(sharesBy(null)).toStrictEqual([]);
+    expect(sharesBy(targets)).toStrictEqual(
+      sharesBy({ ...targets, categories: targets.categories.toReversed() }),
     );
   });
 });

@@ -6,7 +6,7 @@ import type { Kept } from "@/data/household";
 
 import { accounts, sipp } from "@/data/accounts.fixture";
 import { children } from "@/data/children.fixture";
-import { cma } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma } from "@/data/cma.fixture";
 import { expenseLines } from "@/data/expenses.fixture";
 import { soundKept } from "@/data/household";
 import { kept } from "@/data/household.fixture";
@@ -1180,6 +1180,64 @@ describe("changedIn", () => {
         key: `Expense:${String(household.id)}`,
         label: `Expense · ${household.name}`,
       },
+    ]);
+  });
+
+  it("lists BNY CMA, CMA source, and BNY mapping changes when a scenario differs on them", () => {
+    const withBny: Kept = {
+      ...kept,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "bny",
+    };
+    const labelled = (household: Kept, scenario: Kept): readonly string[] =>
+      changedIn(household, scenario).map(({ label }) => label);
+
+    expect(labelled(kept, withBny)).toStrictEqual([
+      "CMA source",
+      "BNY CMA",
+      "Target allocation",
+    ]);
+    expect(
+      labelled(withBny, { ...withBny, bnyMappings: bnyMappings.toReversed() }),
+    ).toStrictEqual([]);
+  });
+
+  // Stepping across rate changes when optional keys (bny, bnyMappings,
+  // cmaMode, children, drawdown) are added and removed stays valid
+  // under exactOptionalPropertyTypes (never writing undefined keys).
+  it("walks BNY, CMA mode, and optional-field rate steps cleanly in movedSince", () => {
+    const withAll = closing({
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      children: children.slice(0, 1),
+      cmaMode: "average",
+      drawdown: "pension-first",
+      next: 21,
+      rateSet: "cma",
+    });
+    const added = movedSince(
+      closing({ rateSet: "cma" }),
+      closed(closing({ rateSet: "cma" }), {
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings,
+        cmaMode: "average",
+      }),
+    );
+    expect(added.rates).toStrictEqual(["cmaMode", "bny", "targets"]);
+    expect(added.steps.map(({ groups }) => groups)).toStrictEqual([["rates"]]);
+
+    const closedAll = closed(withAll);
+    const removed = movedSince(withAll, {
+      ...closing({ next: 21, rateSet: "cma" }),
+      accounts: closedAll.accounts,
+      asOf: closedAll.asOf,
+      children: children.slice(0, 1),
+      drawdown: "pension-first",
+    });
+    expect(removed.rates).toStrictEqual(["cmaMode", "bny", "targets"]);
+    expect(removed.steps.map(({ groups }) => groups)).toStrictEqual([
+      ["rates"],
     ]);
   });
 });
