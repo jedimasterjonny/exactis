@@ -8,6 +8,7 @@ import type { PortfolioFeed, PortfolioHandoff } from "@/data/portfolio";
 import type { Target, Targets } from "@/data/targets";
 
 import { syncTargetsFromPortfolio } from "@/actions/targets";
+import { bnyCma, bnyMappings } from "@/data/cma.fixture";
 import { soundKept } from "@/data/household";
 import { kept, today } from "@/data/household.fixture";
 import { targets, targetsUnder } from "@/data/targets.fixture";
@@ -372,6 +373,7 @@ describe("Cogitator", () => {
     );
     vi.mocked(getHousehold).mockResolvedValue({
       ...household,
+      bny: null,
       cma: null,
       split: { stocks: 0.75 },
       targets: equityTargets,
@@ -380,6 +382,83 @@ describe("Cogitator", () => {
     render(await cogitator());
 
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("resolves target bond share from BNY in BNY mode and falls back to BNY when BlackRock is missing or unblendable", async () => {
+    const equityTargets: Targets = {
+      ...targetsUnder("Equity"),
+      portfolios: [],
+    };
+    vi.mocked(getPortfolioFeed).mockResolvedValue(
+      feedOf({ categories: equityTargets.categories }),
+    );
+
+    // BNY mode uses BNY mappings even when BlackRock is unmapped.
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "bny",
+      mappings: [],
+      split: { stocks: 0.75 },
+      targets: equityTargets,
+    });
+    const { rerender } = render(await cogitator());
+
+    expect(
+      screen.getByText(
+        "The target allocation holds 0% in bonds; the plan holds 25% now",
+      ),
+    ).toBeInTheDocument();
+
+    // BNY mode with unblendable BNY mappings says nothing of bonds.
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings: [],
+      cmaMode: "bny",
+      split: { stocks: 0.75 },
+      targets: equityTargets,
+    });
+    rerender(await cogitator());
+
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+
+    // BlackRock mode falls back to BNY when BlackRock cannot blend.
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "blackrock",
+      mappings: [],
+      split: { stocks: 0.75 },
+      targets: equityTargets,
+    });
+    rerender(await cogitator());
+
+    expect(
+      screen.getByText(
+        "The target allocation holds 0% in bonds; the plan holds 25% now",
+      ),
+    ).toBeInTheDocument();
+
+    // BlackRock mode falls back to BNY when BlackRock has not been pulled.
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cma: null,
+      cmaMode: "blackrock",
+      split: { stocks: 0.75 },
+      targets: equityTargets,
+    });
+    rerender(await cogitator());
+
+    expect(
+      screen.getByText(
+        "The target allocation holds 0% in bonds; the plan holds 25% now",
+      ),
+    ).toBeInTheDocument();
   });
 
   // The month end's link for an invented £1,250 paid in over August.
