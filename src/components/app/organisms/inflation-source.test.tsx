@@ -97,4 +97,24 @@ describe("InflationSource", () => {
       screen.getByRole("button", { name: "Pull latest curve" }),
     ).toBeEnabled();
   });
+
+  it("adds a 10-year BoE inflation note and labels 10y · BNY beside 20y · plan once BNY is pulled", () => {
+    render(<InflationSource curve={curve} hasBny />, { wrapper: Toaster });
+
+    expect(screen.getAllByRole("paragraph").at(-1)).toHaveTextContent(
+      /BNY's 10-year returns are deflated over 2\.92% 10-year BoE inflation/,
+    );
+    const panel = screen.getByRole("region", { name: "Curve, by maturity" });
+    const terms = within(panel).getAllByRole("term");
+    expect(terms.map((term) => term.textContent)).toStrictEqual([
+      "5y",
+      "10y · BNY",
+      "20y · plan",
+      "30y",
+    ]);
+    expect(terms[1]).not.toHaveClass("text-muted-foreground");
+    expect(terms[2]).not.toHaveClass("text-muted-foreground");
+    expect(terms[0]).toHaveClass("text-muted-foreground");
+    expect(terms[3]).toHaveClass("text-muted-foreground");
+  });
 });

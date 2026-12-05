@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { cma } from "@/data/cma.fixture";
+import { bnyCma, cma } from "@/data/cma.fixture";
 import { curve } from "@/data/inflation.fixture";
 import { targets } from "@/data/targets.fixture";
 
@@ -80,6 +80,18 @@ describe("SourceDates", () => {
       "BoE curve": "1 Sep 2026 · 7 days old",
       "Fees and yield": "Set 8 Sep 2026 · today",
       "Target allocation": "Synced 9 Sep 2026",
+    });
+  });
+
+  it("includes BNY CMA in a five-column strip once pulled", () => {
+    renderStrip({ bny: { latest: bnyCma, previous: null } });
+
+    expect(sources()).toStrictEqual({
+      "BlackRock CMA": "Aug 2026, data 30 Jun 2026 · 70 days old",
+      "BNY CMA": "2026 edition, updated 27 Jan 2026 · 224 days old",
+      "BoE curve": "1 Sep 2026 · 7 days old",
+      "Fees and yield": "Set 8 Sep 2026 · today",
+      "Target allocation": "Synced 7 Sep 2026 · 1 day old",
     });
   });
 });

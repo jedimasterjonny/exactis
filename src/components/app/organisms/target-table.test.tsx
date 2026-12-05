@@ -7,13 +7,13 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Cma, Mapping } from "@/data/cma";
+import type { Cma, CmaHouse, Mapping } from "@/data/cma";
 import type { Target } from "@/data/targets";
 import type { Answer } from "@/lib/answer";
 
 import { mapCategory } from "@/actions/targets";
 import { Toaster } from "@/components/kit/toast";
-import { cma, mappings } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
 import { targets } from "@/data/targets.fixture";
 import { refused, saved } from "@/lib/answer";
 
@@ -76,15 +76,28 @@ function groups(): readonly (readonly (string | undefined)[])[][] {
 // which needs its Toaster mounted.
 function renderTable({
   categories = targets.categories,
+  house = "blackrock",
   latest = cma,
   mapped = mappings,
+  otherCma = null,
+  otherMappings = [],
 }: {
   readonly categories?: readonly Target[];
+  readonly house?: CmaHouse;
   readonly latest?: Cma | null;
   readonly mapped?: readonly Mapping[];
+  readonly otherCma?: Cma | null;
+  readonly otherMappings?: readonly Mapping[];
 } = {}): void {
   render(
-    <TargetTable categories={categories} cma={latest} mappings={mapped} />,
+    <TargetTable
+      categories={categories}
+      cma={latest}
+      house={house}
+      mappings={mapped}
+      otherCma={otherCma}
+      otherMappings={otherMappings}
+    />,
     { wrapper: Toaster },
   );
 }
@@ -101,10 +114,10 @@ function rowOf(name: string): readonly HTMLElement[] {
 }
 
 // The class select of the category named, in its column.
-function selectOf(name: string): HTMLSelectElement {
+function selectOf(name: string, houseName = "BlackRock"): HTMLSelectElement {
   return within(rowOf(name)[2] ?? document.body).getByRole<HTMLSelectElement>(
     "combobox",
-    { name: `CMA class for ${name}` },
+    { name: `${houseName} CMA class for ${name}` },
   );
 }
 
@@ -199,7 +212,7 @@ describe("TargetTable", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "CMA class saved" }),
+        screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
       ).toBeInTheDocument();
     });
   });
@@ -325,13 +338,14 @@ describe("TargetTable", () => {
     expect(mapCategory).toHaveBeenCalledExactlyOnceWith({
       asset: "Global small cap equities",
       category: ukEquity?.id,
+      house: "blackrock",
     });
 
     answer.resolve(saved(mappings));
 
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "CMA class saved" }),
+        screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
       ).toHaveAccessibleDescription("UK equity onto Global small cap equities");
     });
     await waitFor(() => {
@@ -354,13 +368,14 @@ describe("TargetTable", () => {
     expect(mapCategory).toHaveBeenCalledExactlyOnceWith({
       asset: null,
       category: ukEquity?.id,
+      house: "blackrock",
     });
 
     answer.resolve(saved(mappings));
 
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "CMA class saved" }),
+        screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
       ).toHaveAccessibleDescription("UK equity onto no class");
     });
   });
@@ -384,7 +399,7 @@ describe("TargetTable", () => {
     expect(chosen).toHaveValue("UK cash");
     await waitFor(() => {
       expect(
-        screen.getByRole("dialog", { name: "CMA class not saved" }),
+        screen.getByRole("dialog", { name: "BlackRock CMA class not saved" }),
       ).toHaveAccessibleDescription("The latest CMA prices no UK cash");
     });
     await waitFor(() => {
@@ -516,7 +531,7 @@ describe("TargetTable", () => {
     expect(folded).toHaveTextContent(/^FTSE Global All Cap ex-UK48\.00%/);
     expect(
       within(folded ?? document.body).getByRole("combobox", {
-        name: "CMA class for FTSE Global All Cap ex-UK",
+        name: "BlackRock CMA class for FTSE Global All Cap ex-UK",
       }),
     ).toHaveValue("Global ex-UK large cap equities");
     expect(folded).toHaveTextContent(/20y return 7\.722%$/);
@@ -526,5 +541,74 @@ describe("TargetTable", () => {
     for (const column of columns) {
       expect(column).toHaveClass("folded:hidden");
     }
+  });
+
+  it("renders 10y return headings, BNY select labels, BNY unpriced copy, house-named toasts, and sleeve-conflict badges in BNY mode", async () => {
+    vi.mocked(mapCategory).mockResolvedValue(saved(bnyMappings));
+    const ftseAllShare = targets.categories.find(
+      ({ name }) => name === "FTSE All-Share",
+    );
+    const shortGilts = targets.categories.find(
+      ({ name }) => name === "Short-dated gilts",
+    );
+    renderTable({
+      house: "bny",
+      latest: bnyCma,
+      mapped: [
+        ...bnyMappings.filter(
+          ({ category }) =>
+            category !== ukEquity?.id &&
+            category !== ftseAllShare?.id &&
+            category !== shortGilts?.id,
+        ),
+        { asset: "Retired BNY Class", category: ukEquity?.id ?? "" },
+        // Positive-share conflict: BlackRock maps Short-dated gilts to
+        // bonds while BNY maps it to stocks.
+        { asset: "UK Equity", category: shortGilts?.id ?? "" },
+        // Zero-share conflict: BlackRock maps FTSE All-Share to stocks
+        // while BNY maps it to bonds.
+        { asset: "UK Gilt 3-5 Year", category: ftseAllShare?.id ?? "" },
+      ],
+      otherCma: cma,
+      otherMappings: mappings,
+    });
+
+    expect(
+      screen.getAllByRole("columnheader").map((head) => head.textContent),
+    ).toStrictEqual(["Category", "CMA class", "10y return", "Target"]);
+
+    const [foldedShort, nameShort] = rowOf("Short-dated gilts");
+    expect(foldedShort).toHaveTextContent(/10y return 7\.200%$/);
+    const positiveConflict = within(nameShort ?? document.body).getByText(
+      "BlackRock maps to bonds",
+    );
+    expect(positiveConflict).toHaveAttribute("data-variant", "caution");
+    expect(
+      within(foldedShort ?? document.body).getByText("BlackRock maps to bonds"),
+    ).toHaveClass("text-caution");
+
+    const [, nameZero] = rowOf("FTSE All-Share");
+    const zeroConflict = within(nameZero ?? document.body).getByText(
+      "BlackRock maps to stocks",
+    );
+    expect(zeroConflict).toHaveAttribute("data-variant", "outline");
+    expect(zeroConflict).toHaveClass("text-muted-foreground");
+
+    const [, nameStale] = rowOf("UK equity");
+    expect(nameStale).toHaveTextContent("Not in the 2026 BNY CMA");
+
+    fireEvent.change(selectOf("Short-dated gilts", "BNY"), {
+      target: { value: "UK Gilt 3-5 Year" },
+    });
+    expect(mapCategory).toHaveBeenCalledExactlyOnceWith({
+      asset: "UK Gilt 3-5 Year",
+      category: shortGilts?.id,
+      house: "bny",
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("dialog", { name: "BNY CMA class saved" }),
+      ).toHaveAccessibleDescription("Short-dated gilts onto UK Gilt 3-5 Year");
+    });
   });
 });

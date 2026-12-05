@@ -15,6 +15,7 @@ import {
   formatShares,
   formatSignedCurrency,
   formatSignedGbp,
+  formatSignedPoints,
   formatWholePercent,
   negated,
   priceFormatOf,
@@ -242,6 +243,20 @@ describe("formatSignedGbp", () => {
     expect(formatSignedGbp(-11000.4)).toBe("−£11,000");
     expect(formatSignedGbp(0.4)).toBe("£0");
     expect(formatSignedGbp(-0.4)).toBe("£0");
+  });
+});
+
+describe("formatSignedPoints", () => {
+  it("writes a signed difference in percentage points with explicit + and real minus, leaving zero unsigned", () => {
+    expect(formatSignedPoints(0.0065)).toBe("+0.65pp");
+    expect(formatSignedPoints(-0.0099)).toBe("−0.99pp");
+    expect(formatSignedPoints(0)).toBe("0.00pp");
+    expect(formatSignedPoints(-0)).toBe("0.00pp");
+    expect(formatSignedPoints(0.00004)).toBe("0.00pp");
+    expect(formatSignedPoints(-0.00004)).toBe("0.00pp");
+    expect(formatSignedPoints(0.00125, 3)).toBe("+0.125pp");
+    expect(formatSignedPoints(-0.00034, 3)).toBe("−0.034pp");
+    expect(formatSignedPoints(-0.000004, 3)).toBe("0.000pp");
   });
 });
 
