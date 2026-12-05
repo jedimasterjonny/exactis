@@ -61,7 +61,7 @@ const pulled: Kept = {
 // What the Make dialog says of every adoption, and what it adds where
 // adopting moves a share of the target allocation.
 const made =
-  "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock CMA, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household.";
+  "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock and BNY CMAs, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household.";
 const replaced =
   "Adopting also updates the Asset Allocation target weights in the household's portfolio file to match this scenario.";
 

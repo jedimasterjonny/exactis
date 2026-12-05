@@ -128,12 +128,12 @@ export function CompareScreen({
                     <Note>
                       The scenario is laid over the household&apos;s balances,
                       progress points and house prices as they stand, as making
-                      it the household today would. The BlackRock CMA, the BoE
-                      curve and the portfolio holdings are each the newer of the
-                      two. The dashboard sets the scenario&apos;s own balances,
-                      as they stood when it was made or as typed in it since,
-                      against the household, so its differences can read
-                      otherwise.
+                      it the household today would. The BlackRock and BNY CMAs,
+                      the BoE curve and the portfolio holdings are each the
+                      newer of the two. The dashboard sets the scenario&apos;s
+                      own balances, as they stood when it was made or as typed
+                      in it since, against the household, so its differences can
+                      read otherwise.
                     </Note>
                     <Note>
                       {`Retirement and net worth are at each plan's own rates, in today's money. The chance of success runs both plans over the same ${formatCount(runLength)} futures.`}

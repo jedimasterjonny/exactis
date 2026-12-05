@@ -126,7 +126,7 @@ describe("ScenarioDecision", () => {
 
     expect(within(dialog).getByText("Scenario")).toHaveClass("text-brand");
     expect(dialog).toHaveAccessibleDescription(
-      "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock CMA, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household.",
+      "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock and BNY CMAs, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household.",
     );
     expect(field("Why", dialog)).toHaveAccessibleDescription(
       "Optional, up to 200 characters. Kept with the decision, to read back later.",
@@ -177,7 +177,7 @@ describe("ScenarioDecision", () => {
     );
 
     expect(openDialog()).toHaveAccessibleDescription(
-      "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock CMA, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household. Adopting also updates the Asset Allocation target weights in the household's portfolio file to match this scenario.",
+      "The scenario's plan, its target allocation included, replaces the household's. The household keeps its own balances, progress points and house prices, whatever the scenario holds. The BlackRock and BNY CMAs, the BoE curve and the portfolio holdings are each the newer of the two. The scenario is kept under Made the household. Adopting also updates the Asset Allocation target weights in the household's portfolio file to match this scenario.",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
