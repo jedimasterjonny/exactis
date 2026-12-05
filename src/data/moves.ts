@@ -1,7 +1,9 @@
+import type { Mapping, Vintages } from "@/data/cma";
 import type { Sources } from "@/data/household";
 import type { Allocation } from "@/data/rates";
+import type { Targets } from "@/data/targets";
 
-import { derivedSet } from "@/data/cma";
+import { derivedSet, usesBlackRock, usesBny } from "@/data/cma";
 import { resultsOf } from "@/data/rates";
 
 // The sources the CMA-derived rates rested on some while ago, to say
@@ -23,7 +25,8 @@ export interface Moves {
 }
 
 // A source the CMA-derived rates rest on, by what names it.
-export type Source = "cma" | "curve" | "deductions" | "targets";
+export type Source =
+  "bny" | "cma" | "cmaMode" | "curve" | "deductions" | "targets";
 
 // The figures the plan runs on that a change of source can move: the
 // plan rate, the inflation, and the plan rate over it, each a fraction
@@ -41,31 +44,52 @@ interface Step {
   readonly sources: readonly Source[];
 }
 
+// Context passed to each step's reader: the running post-previous-steps
+// sources and the target sources, so steps for BlackRock, BNY, and
+// their mappings are gated on whether that house participates in the
+// running or final CMA mode.
+interface StepContext {
+  readonly current: Sources;
+  readonly target: Sources;
+}
+
 // Each source as the steps take it: what of it is compared, so a change
 // that could move no rate is not counted as one, and how a set of
-// sources takes it from another. The CMA is compared by the classes its
-// latest vintage prices, by name, and by how bonds and equities move
-// together in it, since neither the previous vintage nor the day it was
+// sources takes it from another. CMA mode comes first so subsequent
+// steps gate cleanly on the running post-Step-1 mode; each CMA is
+// compared canonically by its latest vintage's name-sorted assets and
+// correlations (permuting BNY's correlation matrix into the same sorted
+// order), since neither the previous vintage nor the day it was
 // published moves a rate; the curve whole, since the day it stood on
-// sets how much of RPI's wedge comes off; and the target allocation and
-// the fees and yield as blendedBy and deductedBy read them. The curve
-// moves the inflation, and so the real return, and leaves the plan
-// rate, which is nominal, where it was; the yield moves nothing but the
-// split of stocks' return, so a step of fees and yield is the fees'.
+// sets how much of RPI's wedge comes off and, whenever BNY participates,
+// moves the nominal plan rate via 10y -> 20y Fisher re-expression as
+// well as inflation and the real return; the target allocation and
+// active mappings; and the fees and yield.
 const steps: readonly {
-  readonly read: (sources: Sources) => unknown;
+  readonly read: (side: Sources, context: StepContext) => unknown;
   readonly source: Source;
   readonly take: (into: Sources, from: Sources) => Sources;
 }[] = [
   {
-    read: ({ cma }) => ({
-      assets: (cma?.latest.assets ?? []).toSorted((one, other) =>
-        one.name.localeCompare(other.name),
-      ),
-      correlation: cma?.latest.correlation,
-    }),
+    read: ({ cmaMode }) => cmaMode,
+    source: "cmaMode",
+    take: (into, { cmaMode }) => ({ ...into, cmaMode }),
+  },
+  {
+    read: ({ cma }, { current, target }) =>
+      usesBlackRock(current.cmaMode) || usesBlackRock(target.cmaMode)
+        ? canonicalCma(cma)
+        : null,
     source: "cma",
     take: (into, { cma }) => ({ ...into, cma }),
+  },
+  {
+    read: ({ bny }, { current, target }) =>
+      usesBny(current.cmaMode) || usesBny(target.cmaMode)
+        ? canonicalCma(bny)
+        : null,
+    source: "bny",
+    take: (into, { bny }) => ({ ...into, bny }),
   },
   {
     read: ({ curve }) => curve,
@@ -73,9 +97,22 @@ const steps: readonly {
     take: (into, { curve }) => ({ ...into, curve }),
   },
   {
-    read: blendedBy,
+    read: (side, { current, target }) => ({
+      ...(usesBny(current.cmaMode) || usesBny(target.cmaMode)
+        ? { bnyClasses: sortedMappings(side.bnyMappings) }
+        : {}),
+      ...(usesBlackRock(current.cmaMode) || usesBlackRock(target.cmaMode)
+        ? { classes: sortedMappings(side.mappings) }
+        : {}),
+      shares: sharesBy(side.targets),
+    }),
     source: "targets",
-    take: (into, { mappings, targets }) => ({ ...into, mappings, targets }),
+    take: (into, { bnyMappings, mappings, targets }) => ({
+      ...into,
+      bnyMappings,
+      mappings,
+      targets,
+    }),
   },
   {
     read: deductedBy,
@@ -85,19 +122,22 @@ const steps: readonly {
 ];
 
 // The target allocation as a rate reads it: each category's share and
-// the class it is mapped onto, by id, since neither an import's day, nor
-// a name, nor the order a mapping was made in moves a rate.
+// the class it is mapped onto for each house, by id, since neither an
+// import's day, nor a name, nor the order a mapping was made in moves a
+// rate.
 export function blendedBy({
+  bnyMappings = [],
   mappings,
   targets,
-}: Pick<Sources, "mappings" | "targets">): unknown {
+}: {
+  readonly bnyMappings?: readonly Mapping[];
+  readonly mappings: readonly Mapping[];
+  readonly targets: null | Targets;
+}): unknown {
   return {
-    classes: mappings
-      .toSorted((one, other) => one.category.localeCompare(other.category))
-      .map(({ asset, category }) => [category, asset]),
-    shares: (targets?.categories ?? [])
-      .toSorted((one, other) => one.id.localeCompare(other.id))
-      .map(({ id, share }) => [id, share]),
+    bnyClasses: sortedMappings(bnyMappings),
+    classes: sortedMappings(mappings),
+    shares: sharesBy(targets),
   };
 }
 
@@ -110,20 +150,17 @@ export function deductedBy({
 }
 
 // What moved the CMA-derived rates from the sources before to the
-// sources now: each source that changed taken in turn, the CMA's, the
-// curve, the target allocation and the fees and yield, and what each
-// moved over what the ones taken before it had made. Taken in another
-// order a source's share of the move could differ, where two moved
-// together, but the shares would still add up to the move in all. A
-// source that derives no rates taken alone, as a vintage no longer
-// pricing a class the categories were mapped onto before they were
-// mapped again, is taken together with the ones after it until they
-// derive some, and the step names them all. There is nothing to say
-// where the sources before derive no rates, as before a CMA is pulled,
-// or the sources now. Given a split, the glide path's now, every
-// standing holds it rather than its own target allocation's, so the
-// plan rate is the one the plan grows at and what moves it is the
-// sources alone.
+// sources now: each source that changed taken in turn (CMA source mode,
+// BlackRock CMA, BNY CMA, curve, target allocation with active
+// mappings, and fees and yield), and what each moved over what the ones
+// taken before it had made. Taken in another order a source's share of
+// the move could differ, where two moved together, but the shares would
+// still add up to the move in all. A source that derives no rates taken
+// alone is taken together with the ones after it until they derive
+// some, and the step names them all. There is nothing to say where the
+// sources before derive no rates, or the sources now. Given a split,
+// the glide path's now, every standing holds it rather than its own
+// target allocation's.
 export function movesBetween(
   before: Sources,
   now: Sources,
@@ -140,7 +177,11 @@ export function movesBetween(
   let sources = before;
   let standing = first;
   for (const { read, source, take } of steps) {
-    if (JSON.stringify(read(sources)) !== JSON.stringify(read(now))) {
+    const context: StepContext = { current: sources, target: now };
+    if (
+      JSON.stringify(read(sources, context)) !==
+      JSON.stringify(read(now, context))
+    ) {
       sources = take(sources, now);
       pending = [...pending, source];
       const next = standingOf(sources);
@@ -156,6 +197,14 @@ export function movesBetween(
     : null;
 }
 
+// Target allocation category shares alone, sorted by category id, so
+// retarget checks ignore CMA class mappings on either house.
+export function sharesBy(targets: null | Targets): unknown {
+  return (targets?.categories ?? [])
+    .toSorted((one, other) => one.id.localeCompare(other.id))
+    .map(({ id, share }) => [id, share]);
+}
+
 // How far one standing is from another, figure by figure.
 function apart(to: Standing, from: Standing): Standing {
   return {
@@ -163,6 +212,52 @@ function apart(to: Standing, from: Standing): Standing {
     planRate: to.planRate - from.planRate,
     real: to.real - from.real,
   };
+}
+
+// Canonicalizes a vintage's latest asset list and correlations in
+// name-sorted order, permuting both rows and columns of a correlation
+// matrix into that same order so pure asset reordering never shows as a
+// change.
+function canonicalCma(vintages: null | Vintages): unknown {
+  if (vintages === null) {
+    return null;
+  }
+  const { assets, correlation, correlations } = vintages.latest;
+  const ordered = assets
+    .map((asset, index) => ({ asset, index }))
+    .toSorted((one, other) => one.asset.name.localeCompare(other.asset.name));
+  const indices = ordered.map(({ index }) => index);
+  return {
+    assets: ordered.map(({ asset }) => asset),
+    correlation,
+    correlations:
+      correlations === undefined
+        ? undefined
+        : canonicalMatrix(indices, correlations),
+  };
+}
+
+function canonicalMatrix(
+  order: readonly number[],
+  matrix: readonly (readonly number[])[],
+): readonly (readonly number[])[] {
+  return order.map((rowIndex) =>
+    matrix
+      .filter((_, index) => index === rowIndex)
+      .flatMap((row) =>
+        order.flatMap((colIndex) =>
+          row.filter((_, index) => index === colIndex),
+        ),
+      ),
+  );
+}
+
+function sortedMappings(
+  list: readonly Mapping[],
+): readonly (readonly [string, string])[] {
+  return list
+    .toSorted((one, other) => one.category.localeCompare(other.category))
+    .map(({ asset, category }) => [category, asset]);
 }
 
 // What a set of sources comes to at the split given, or at its own

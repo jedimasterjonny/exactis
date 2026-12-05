@@ -4,8 +4,11 @@ import type { Account, Move } from "@/data/accounts";
 import type { Child } from "@/data/children";
 import type {
   AccountGrowth,
+  AccountGrowthSources,
   Asset,
   Cma,
+  CmaHouse,
+  CmaMode,
   Deductions,
   DerivedSet,
   Mapping,
@@ -42,7 +45,9 @@ import {
 } from "@/data/accounts";
 import {
   accountGrowthOf,
+  cmaModes,
   derivedSet,
+  lowerHouseOf,
   openingDeductions,
   sleeves,
   spreadOf,
@@ -88,33 +93,36 @@ import { answerOf, Refusal, refusalOf, unworded } from "@/lib/answer";
 import { fixedMonthly, monthly } from "@/lib/cadence";
 import { endsAfterItStarts } from "@/lib/lines";
 import { paidUntil, termOf } from "@/lib/loans";
-import { monthsBetween } from "@/lib/months";
+import { monthAfter, monthsBetween } from "@/lib/months";
 import { isWithinAllowance } from "@/lib/tax";
 
 // Everything the projection runs on, the owners the wrappers name, the
 // children, none for a household kept listing none, the milestones the
-// plan is laid out by and read against, the progress
-// points the
+// plan is laid out by and read against, the progress points the
 // balances were read at month by month, the house price index last
 // pulled from the Land Registry to write the house into them, or none
 // before one is, the inflation curve last pulled from the Bank of
-// England, or none before one is, the vintages of BlackRock's capital
-// market assumptions last pulled, or none before one is, the rates
-// typed by hand, what comes off the CMA's returns to derive them
-// instead, which of the two sets is chosen, the split of the savings
-// typed by hand, the glide path that sets the split by age in its place
-// when it has anchors, the split the plan holds now, the glide path's at
-// its owner's age or the one for life, the rates the plan runs on as it
-// is, held to the rules
-// every rate is, the target allocation last imported from Portfolio
-// Performance, or none before one is, and the class each of its
-// categories is mapped onto: the whole of what the store holds for the
-// household, with the plan as it stands the day it is read.
+// England, or none before one is, the vintages of BlackRock's and BNY
+// Investments' capital market assumptions last pulled, or none before
+// each is, the CMA source mode choosing between them, the rates typed
+// by hand, what comes off the CMA's returns to derive them instead,
+// which of the two sets is chosen, the split of the savings typed by
+// hand, the glide path that sets the split by age in its place when it
+// has anchors, the split the plan holds now, the glide path's at its
+// owner's age or the one for life, the rates the plan runs on as it is,
+// held to the rules every rate is, the target allocation last imported
+// from Portfolio Performance, or none before one is, and the BlackRock
+// and BNY classes each of its categories is mapped onto: the whole of
+// what the store holds for the household, with the plan as it stands
+// the day it is read.
 export interface Household {
   readonly accounts: readonly Account[];
   readonly allocation: Allocation;
+  readonly bny: null | Vintages;
+  readonly bnyMappings: readonly Mapping[];
   readonly children: readonly Child[];
   readonly cma: null | Vintages;
+  readonly cmaMode: CmaMode;
   readonly curve: Curve | null;
   readonly deductions: Deductions;
   readonly glide: readonly Anchor[];
@@ -138,29 +146,30 @@ export interface Household {
 
 // The household as the store keeps it: the records, the children absent
 // rather than none until one is added, the month their balances are as
-// of, one for the whole household since they are
-// recorded together, the progress points and when the house price
-// index was last written into them, the age the plan runs to rather
-// than the plan it makes with the first listed owner's years, the
-// curve as the Bank gave it rather
-// than the inflation it
-// makes, the vintages as BlackRock priced them, the rates, the split
-// and the glide path's anchors as typed rather than the rate they make,
-// the deductions and the rate
-// set chosen rather than the rates they make, the target allocation as
-// it was imported, the classes its categories are mapped onto, the
-// drawdown, where one is chosen, and the
-// id the next record added is given. That id only
-// ever counts up, so one a deleted record held is never given to
-// another, which a form left open on the deleted one would otherwise
-// write over.
+// of, one for the whole household since they are recorded together, the
+// progress points and when the house price index was last written into
+// them, the age the plan runs to rather than the plan it makes with the
+// first listed owner's years, the curve as the Bank gave it rather than
+// the inflation it makes, the vintages as BlackRock and (optionally)
+// BNY Investments priced them and the optional CMA mode choosing
+// between them, the rates, the split and the glide path's anchors as
+// typed rather than the rate they make, the deductions and the rate set
+// chosen rather than the rates they make, the target allocation as it
+// was imported, the BlackRock and (optionally) BNY classes its
+// categories are mapped onto, the drawdown, where one is chosen, and
+// the id the next record added is given. That id only ever counts up,
+// so one a deleted record held is never given to another, which a form
+// left open on the deleted one would otherwise write over.
 export interface Kept {
   readonly accounts: readonly Account[];
   readonly ages: Pick<PlanAges, "ends">;
   readonly allocation: Allocation;
   readonly asOf: Month;
+  readonly bny?: Vintages;
+  readonly bnyMappings?: readonly Mapping[];
   readonly children?: readonly Child[];
   readonly cma: null | Vintages;
+  readonly cmaMode?: CmaMode;
   readonly curve: Curve | null;
   readonly deductions: Deductions;
   readonly drawdown?: Drawdown;
@@ -178,9 +187,11 @@ export interface Kept {
 }
 
 // What the plan comes to under one split the glide path holds: its
-// rate, the split itself, and how far it strays.
+// rate, the rates it was made from, the split itself, and how far it
+// strays.
 interface AtSplit {
   readonly rate: number;
+  readonly rates: Rates;
   readonly split: Allocation;
   readonly spread: Shortfall | Spread;
 }
@@ -510,26 +521,32 @@ const asset = z.object({
   rate: z.number().min(-1, rules.beyondLoss).max(0.5, rules.beyondGain),
   risk: z
     .object({
-      bonds: correlation,
-      stocks: correlation,
+      bonds: correlation.exactOptional(),
+      stocks: correlation.exactOptional(),
       volatility: z.number().min(0),
     })
+    .refine(
+      ({ bonds, stocks }) => (bonds === undefined) === (stocks === undefined),
+      "An asset's risk carries both factor correlations or neither",
+    )
     .exactOptional(),
   sleeve: z.enum(sleeves),
 }) satisfies z.ZodType<Asset>;
 
-// A vintage as BlackRock priced it: its month, the day its data are as
-// of, and its asset classes, each priced once by its name, since a
-// category of the target allocation is mapped onto one by its name, and
-// a hedged class the hedged form of an unhedged one it prices, since the
-// adjustment hedging makes is read against it; and how its government
-// bonds and equities move together, where it says, short of wholly,
-// since every class's correlations are read against the two as apart.
+// A vintage as BlackRock or BNY Investments priced it: its month, the
+// day its data are as of, and its asset classes, each priced once by
+// its name, since a category of the target allocation is mapped onto
+// one by its name, and a hedged class the hedged form of an unhedged
+// one it prices, since the adjustment hedging makes is read against it;
+// and either how its government bonds and equities move together for
+// BlackRock's two-factor risk model, or the exact square symmetric
+// pairwise correlation matrix for BNY, never both.
 const vintage = z
   .object({
     asOf: z.iso.date(),
     assets: z.array(asset),
     correlation: z.number().gt(-1).lt(1).exactOptional(),
+    correlations: z.array(z.array(correlation)).exactOptional(),
     vintage: month,
   })
   .refine(
@@ -548,6 +565,27 @@ const vintage = z
         ]),
       ),
     "A hedged asset class hedges one its CMA prices unhedged",
+  )
+  .refine(
+    ({ correlation: twoFactor, correlations }) =>
+      twoFactor === undefined || correlations === undefined,
+    "A CMA carries either a two-factor correlation or a correlation matrix, not both",
+  )
+  .refine(
+    ({ assets, correlations }) =>
+      correlations === undefined ||
+      isValidCorrelationMatrix(correlations, assets.length),
+    "A CMA's correlation matrix is square, symmetric, and 1 along its diagonal",
+  )
+  .refine(
+    ({ assets, correlations }) =>
+      correlations !== undefined ||
+      assets.every(
+        ({ risk }) =>
+          risk === undefined ||
+          (risk.bonds !== undefined && risk.stocks !== undefined),
+      ),
+    "A two-factor CMA's risked asset classes carry correlations with bonds and equities",
   ) satisfies z.ZodType<Cma>;
 
 // The vintages kept: the latest, and the one it replaced, which is an
@@ -761,8 +799,11 @@ export const household = z
   .object({
     accounts: z.array(account),
     allocation,
+    bny: vintages.nullable(),
+    bnyMappings: mappings,
     children: z.array(child),
     cma: vintages.nullable(),
+    cmaMode: z.enum(cmaModes),
     curve: curve.nullable(),
     deductions,
     glide,
@@ -940,12 +981,19 @@ export const household = z
     rules.aboveBalloon,
   ) satisfies z.ZodType<Household>;
 
-// The sources the CMA-derived rates rest on, as the store keeps them:
-// the vintages, the curve, the deductions, the target allocation and the
-// classes its categories are mapped onto.
+// The sources the CMA-derived rates rest on, normalized as Household
+// holds them: BlackRock and BNY vintages, the active CMA mode, the BoE
+// curve, deductions, target allocation, and both houses' mappings.
 export type Sources = Pick<
-  Kept,
-  "cma" | "curve" | "deductions" | "mappings" | "targets"
+  Household,
+  | "bny"
+  | "bnyMappings"
+  | "cma"
+  | "cmaMode"
+  | "curve"
+  | "deductions"
+  | "mappings"
+  | "targets"
 >;
 
 // The sources as a kept household holds them, each defaulted where a
@@ -953,7 +1001,10 @@ export type Sources = Pick<
 // for these alone, to compare its rates with the latest's, and may
 // predate any of them.
 const sources = z.object({
+  bny: vintages.nullable().default(null),
+  bnyMappings: mappings.default([]),
   cma: vintages.nullable().default(null),
+  cmaMode: z.enum(cmaModes).default("blackrock"),
   curve: curve.nullable().default(null),
   deductions: deductions.default(openingDeductions),
   mappings: mappings.default([]),
@@ -1021,8 +1072,11 @@ const kept = z
       ),
     allocation,
     asOf: month,
+    bny: vintages.exactOptional(),
+    bnyMappings: mappings.exactOptional(),
     children: z.array(child).exactOptional(),
     cma: vintages.nullable(),
+    cmaMode: z.enum(cmaModes).exactOptional(),
     curve: curve.nullable(),
     deductions,
     drawdown: z.enum(drawdowns).exactOptional(),
@@ -1093,16 +1147,7 @@ export function balancesIn(value: unknown): KeptBalances | null {
 // refuse a change the plan's own years would let through, and choosing
 // the rates typed lets it through.
 export function holdWhileLive(
-  kept: Pick<
-    Kept,
-    | "cma"
-    | "curve"
-    | "deductions"
-    | "glide"
-    | "mappings"
-    | "rateSet"
-    | "targets"
-  >,
+  kept: AccountGrowthSources,
   change: { readonly cannot: string; readonly then: string },
 ): void {
   if (kept.rateSet === "custom") {
@@ -1277,11 +1322,23 @@ function endsInAYear(line: {
 // plan, split and spread are as they were made.
 function glidedOf(
   kept: Kept,
-  plan: Plan,
-  live: DerivedSet,
-): Pick<Household, "plan" | "split" | "spread"> {
+  {
+    live,
+    lockedHouse,
+    plan,
+  }: {
+    readonly live: DerivedSet;
+    readonly lockedHouse: CmaHouse | undefined;
+    readonly plan: Plan;
+  },
+): Pick<Household, "liveRates" | "plan" | "split" | "spread"> {
   if (kept.glide.length === 0) {
-    return { plan, split: live.allocation, spread: spreadOf(kept, live) };
+    return {
+      liveRates: live.rates,
+      plan,
+      split: live.allocation,
+      spread: spreadOf(kept, live, lockedHouse),
+    };
   }
   const known = new Map<null | number, AtSplit>();
   const atSplitIn = (year: number): AtSplit => {
@@ -1290,11 +1347,12 @@ function glidedOf(
     if (found !== undefined) {
       return found;
     }
-    const held = liveOf(kept, bonds);
+    const held = liveOf(kept, bonds, lockedHouse);
     const atSplit = {
       rate: planRate(held.rates, held.allocation, held.rebalancing),
+      rates: held.rates,
       split: held.allocation,
-      spread: spreadOf(kept, held),
+      spread: spreadOf(kept, held, lockedHouse),
     };
     known.set(bonds, atSplit);
     return atSplit;
@@ -1304,6 +1362,7 @@ function glidedOf(
     atSplitIn(plan.from + offset),
   );
   return {
+    liveRates: now.rates,
     plan: { ...plan, byYear: years.map(({ rate }) => rate), rate: now.rate },
     split: now.split,
     spread: straysAlong(
@@ -1321,14 +1380,18 @@ function glidedOf(
 // qualifying years, counted to the retirement the plan lays out, earn a
 // State Pension paid it from their State Pension age, on a line of the
 // household's own after the lines kept, and the children kept, or none
-// where none are.
+// where none are. Under Lower of the two with CMA rates live, the
+// winning house is locked once at the opening split and carried through
+// liveRates, every glide-path year, spread, and bespoke linked savings.
 function householdOf(kept: Kept): Household {
-  const live = liveOf(kept);
+  const lockedHouse = lockedHouseOf(kept);
+  const live = liveOf(kept, null, lockedHouse);
   const {
+    liveRates,
     plan: glidedPlan,
     split,
     spread: glidedSpread,
-  } = glidedOf(kept, planOf(kept, live), live);
+  } = glidedOf(kept, { live, lockedHouse, plan: planOf(kept, live) });
   const { accountRates, accountSpreads } = accountGrowthsOf(kept, glidedPlan);
   const plan: Plan =
     accountRates === undefined ? glidedPlan : { ...glidedPlan, accountRates };
@@ -1341,13 +1404,16 @@ function householdOf(kept: Kept): Household {
       moving(account, kept.milestones, plan),
     ),
     allocation: kept.allocation,
+    bny: kept.bny ?? null,
+    bnyMappings: kept.bnyMappings ?? [],
     children: kept.children ?? [],
     cma: kept.cma,
+    cmaMode: kept.cmaMode ?? "blackrock",
     curve: kept.curve,
     deductions: kept.deductions,
     glide: kept.glide,
     housePrices: kept.housePrices,
-    liveRates: live.rates,
+    liveRates,
     mappings: kept.mappings,
     milestones: kept.milestones,
     owners: kept.owners,
@@ -1410,6 +1476,40 @@ function isRetiringOnConditions({ retirement }: Owner): boolean {
   );
 }
 
+// Whether a correlation matrix is square N x N, 1 along its diagonal,
+// and symmetric within tolerance.
+function isValidCorrelationMatrix(
+  matrix: readonly (readonly number[])[],
+  size: number,
+): boolean {
+  return (
+    matrix.length === size &&
+    matrix.every((row, rowIndex) =>
+      isValidCorrelationRow(matrix, row, rowIndex),
+    )
+  );
+}
+
+function isValidCorrelationRow(
+  matrix: readonly (readonly number[])[],
+  row: readonly number[],
+  rowIndex: number,
+): boolean {
+  for (const [colIndex, entry] of row.entries()) {
+    if (rowIndex === colIndex) {
+      if (entry !== 1) {
+        return false;
+      }
+    } else {
+      const opposite = matrix[colIndex]?.[rowIndex];
+      if (opposite === undefined || Math.abs(entry - opposite) > tolerance) {
+        return false;
+      }
+    }
+  }
+  return row.length === matrix.length;
+}
+
 // The rates and the split the plan runs on: those typed, or those the
 // CMA gives when its rates are chosen, the split then the target
 // allocation's, which a household holds to giving them, since a plan set
@@ -1421,11 +1521,15 @@ function isRetiringOnConditions({ retirement }: Owner): boolean {
 // the rates typed are chosen again. Given a share in bonds, as the glide
 // path gives one for a year, the plan holds that split instead, under
 // either set.
-function liveOf(kept: Kept, bonds: null | number = null): DerivedSet {
+function liveOf(
+  kept: Kept,
+  bonds: null | number = null,
+  lockedHouse?: CmaHouse,
+): DerivedSet {
   const split = bonds === null ? null : { stocks: 1 - bonds };
   switch (kept.rateSet) {
     case "cma": {
-      const derived = derivedSet(kept, split);
+      const derived = derivedSet(kept, split, lockedHouse);
       if ("short" in derived) {
         throw new Refusal(
           `${derived.short}, so the plan cannot run on the CMA's rates`,
@@ -1440,6 +1544,28 @@ function liveOf(kept: Kept, bonds: null | number = null): DerivedSet {
         rebalancing: 0,
       };
   }
+}
+
+// Resolves the globally locked CMA house once at the opening split when
+// Lower of the two is active under CMA rates.
+function lockedHouseOf(kept: Kept): CmaHouse | undefined {
+  if (kept.rateSet !== "cma" || (kept.cmaMode ?? "blackrock") !== "lower") {
+    return undefined;
+  }
+  const ownerBorn = kept.owners.reduceRight((_, { born }) => born, 0);
+  const openingBonds = bondsAt(
+    kept.glide,
+    monthAfter(kept.asOf).year - ownerBorn,
+  );
+  const openingSplit =
+    openingBonds === null ? null : { stocks: 1 - openingBonds };
+  const winner = lowerHouseOf(kept, openingSplit);
+  if (typeof winner !== "string") {
+    throw new Refusal(
+      `${winner.short}, so the plan cannot run on the CMA's rates`,
+    );
+  }
+  return winner;
 }
 
 // Whether a debt's own fixed sum has anything to pay down: what the debt

@@ -2,11 +2,12 @@
 
 import * as z from "zod";
 
-import type { Deductions } from "@/data/cma";
+import type { CmaMode, Deductions } from "@/data/cma";
 import type { Drawdown, PlanAges } from "@/data/plan";
 import type { Allocation, Anchor, Rates, RateSet } from "@/data/rates";
 import type { Answer } from "@/lib/answer";
 
+import { cmaModes } from "@/data/cma";
 import { atAge } from "@/data/milestones";
 import { ageIn, drawdowns, oldestAge } from "@/data/plan";
 import { rateSets } from "@/data/rates";
@@ -175,6 +176,15 @@ export async function saveAnchor(
     },
     result: written,
   }));
+}
+
+// Writes which CMA source mode is active (BlackRock, BNY, Average, or
+// Lower of the two) and hands it back as written. Checks the session
+// before parsing, and validates through soundKept when From CMA is live.
+export async function saveCmaMode(mode: CmaMode): Promise<Answer<CmaMode>> {
+  await requireSession();
+  const cmaMode = z.enum(cmaModes).parse(mode);
+  return amend(({ kept }) => ({ kept: { ...kept, cmaMode }, result: cmaMode }));
 }
 
 // Writes what comes off the CMA's returns to derive the rates, the

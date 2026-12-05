@@ -3,7 +3,7 @@ import { refresh } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 
-import { cma } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, cma } from "@/data/cma.fixture";
 import { blank, kept as reference, today } from "@/data/household.fixture";
 import { atAge } from "@/data/milestones";
 import { owners, sam } from "@/data/owners.fixture";
@@ -21,6 +21,7 @@ import {
   saveAges,
   saveAllocation,
   saveAnchor,
+  saveCmaMode,
   saveDeductions,
   saveDrawdown,
   saveRates,
@@ -641,5 +642,65 @@ describe("saveRateSet", () => {
       ),
     );
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
+  });
+});
+
+describe("saveCmaMode", () => {
+  it("checks the session before validating the mode and writes nothing without a session", async () => {
+    vi.mocked(requireSession).mockRejectedValue(new Error("redirected"));
+
+    await expect(
+      Reflect.apply(saveCmaMode, undefined, ["other"]),
+    ).rejects.toThrow("redirected");
+    expect(await readLatest(db, "")).toBeNull();
+  });
+
+  it("rejects an unknown CMA mode without writing", async () => {
+    await expect(
+      Reflect.apply(saveCmaMode, undefined, ["other"]),
+    ).rejects.toThrow(z.ZodError);
+    expect(await readLatest(db, "")).toBeNull();
+  });
+
+  it("writes the chosen CMA mode under custom and live CMA rates, refusing unready modes while live", async () => {
+    await keepAfter(db, { scenario: "", version: 0 }, reference);
+
+    // Under custom rates, saving a mode without BNY pulled succeeds.
+    expect(await saveCmaMode("average")).toStrictEqual(saved("average"));
+    expect(await readLatest(db, "")).toMatchObject({
+      household: { cmaMode: "average" },
+      version: 2,
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+
+    // Under live CMA rates without BNY pulled, switching to BNY refuses.
+    await keepAfter(
+      db,
+      { scenario: "", version: 2 },
+      { ...reference, cmaMode: "blackrock", rateSet: "cma" },
+    );
+    expect(await saveCmaMode("bny")).toStrictEqual(
+      refused(
+        "No BNY CMA is pulled, so the plan cannot run on the CMA's rates",
+      ),
+    );
+
+    // With BNY pulled and mapped, switching to lower succeeds.
+    await keepAfter(
+      db,
+      { scenario: "", version: 3 },
+      {
+        ...reference,
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings,
+        cmaMode: "blackrock",
+        rateSet: "cma",
+      },
+    );
+    expect(await saveCmaMode("lower")).toStrictEqual(saved("lower"));
+    expect(await readLatest(db, "")).toMatchObject({
+      household: { cmaMode: "lower" },
+      version: 5,
+    });
   });
 });

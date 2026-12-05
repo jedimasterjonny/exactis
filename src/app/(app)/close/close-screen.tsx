@@ -106,7 +106,7 @@ const groupNames: Record<Group, string> = {
 
 // The sources each tab of the assumptions screen holds, in its order.
 const tabs: readonly (readonly RateSource[])[] = [
-  ["rateSet", "rates", "cma", "curve", "deductions"],
+  ["rateSet", "cmaMode", "rates", "cma", "bny", "curve", "deductions"],
   ["targets"],
   ["glide"],
 ];

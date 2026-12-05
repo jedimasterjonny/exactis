@@ -2,14 +2,17 @@
 import { refresh } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 
-import { cma } from "@/data/cma.fixture";
+import { bnyMappings, cma } from "@/data/cma.fixture";
 import { kept, today } from "@/data/household.fixture";
 import { stamped } from "@/data/shapes";
-import { keepAfter, readLatest } from "@/db/household";
+import { decideScenario, keepAfter, readLatest } from "@/db/household";
 import { inMemory } from "@/db/memory.fixture";
 import { standUp } from "@/db/store.fixture";
 import { refused, saved } from "@/lib/answer";
+import { readBnyCma } from "@/lib/bny-workbook";
+import { bnyFile } from "@/lib/bny-workbook.fixture";
 import { cmaFile, priced, startingPointOf } from "@/lib/cma-workbook.fixture";
+import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
 import { workbookOf } from "@/lib/workbook.fixture";
 
@@ -51,11 +54,13 @@ function blackRockSends(response: Response): ReturnType<typeof vi.fn> {
 describe("pullCma", () => {
   standUp(memory, { today });
 
-  it("sends for nothing and writes nothing without a session", async () => {
+  it("checks the session before validating the house, sends for nothing, and writes nothing without a session", async () => {
     const fetch = blackRockSends(new Response(file));
     vi.mocked(requireSession).mockRejectedValue(new Error("redirected"));
 
-    await expect(pullCma()).rejects.toThrow("redirected");
+    await expect(Reflect.apply(pullCma, undefined, ["other"])).rejects.toThrow(
+      "redirected",
+    );
     expect(fetch).not.toHaveBeenCalled();
     expect(await readLatest(db, "")).toBeNull();
   });
@@ -176,5 +181,237 @@ describe("pullCma", () => {
       refused("The workbook has no sheet Starting point"),
     );
     expect(await readLatest(db, "")).toBeNull();
+  });
+
+  // Pre-fetch branch checks: decided scenarios and unreadable branches
+  // refuse before making any outbound HTTP request; unexpected store
+  // errors propagate; open scenarios save onto their own branch.
+  it("checks branch editability before fetching and saves onto an open scenario branch", async () => {
+    await keepAfter(db, { scenario: "Retire early", version: 0 }, kept);
+    await decideScenario(
+      db,
+      { scenario: "Retire early", version: 1 },
+      { decision: "rejected", reason: null },
+    );
+    vi.mocked(openedScenario).mockResolvedValue("Retire early");
+    const fetch = blackRockSends(new Response(file));
+
+    expect(await pullCma()).toStrictEqual(
+      refused(
+        "This scenario is decided, so it takes no edits; make a new scenario from it to change it",
+      ),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Open scenario allows pull and keeps on that scenario branch.
+    await keepAfter(db, { scenario: "Plan B", version: 0 }, kept);
+    vi.mocked(openedScenario).mockResolvedValue("Plan B");
+    expect(await pullCma()).toStrictEqual(saved(cma));
+    expect(await readLatest(db, "Plan B")).toMatchObject({ version: 2 });
+
+    // Refusal thrown by readHeld (e.g. missing scenario) refuses before
+    // fetching.
+    const fetchDeleted = blackRockSends(new Response(file));
+    vi.mocked(openedScenario).mockResolvedValue("Deleted scenario");
+    expect(await pullCma()).toStrictEqual(
+      refused("No scenario is kept under that name"),
+    );
+    expect(fetchDeleted).not.toHaveBeenCalled();
+
+    // Unexpected non-Refusal errors propagate without fetching.
+    vi.mocked(openedScenario).mockRejectedValueOnce(new Error("cookie broken"));
+    await expect(pullCma()).rejects.toThrow("cookie broken");
+  });
+
+  // Same-vintage copy dated earlier than the kept copy is refused so an
+  // older cached file cannot overwrite a newer reissue.
+  it("refuses a same-vintage reissue dated earlier than the copy already kept", async () => {
+    const newerCopy = { ...cma, asOf: "2026-07-15" };
+    await keepAfter(
+      db,
+      { scenario: "", version: 0 },
+      { ...kept, cma: { latest: newerCopy, previous: may } },
+    );
+    blackRockSends(new Response(file));
+
+    expect(await pullCma()).toStrictEqual(
+      refused(
+        "BlackRock's August 2026 workbook is dated 30 Jun 2026, before the 15 Jul 2026 copy already kept",
+      ),
+    );
+    expect(await readLatest(db, "")).toMatchObject({ version: 1 });
+  });
+
+  // BNY Investments 10-year GBP CMA probing across [year+1, year, year-1]:
+  // 2027 404 falls back to 2026; newer edition moves previous; same
+  // edition replaces latest; earlier edition and same-edition date
+  // regressions are refused; live BNY plan guards against unpriced
+  // mapped classes; non-404 errors stop immediately; all-404 refuses;
+  // and overall budget abort stops hung probes cleanly.
+  it("probes BNY Investments editions newest first, keeps vintages, and handles 404 fallback and errors", async () => {
+    const bny2026Bytes = new Uint8Array(bnyFile());
+    const bny2026 = readBnyCma(bny2026Bytes, 2026);
+    const bny2025Bytes = new Uint8Array(
+      bnyFile({ modified: "2025-01-20T12:00:00Z" }),
+    );
+    const bny2025 = readBnyCma(bny2025Bytes, 2025);
+
+    const fetchFallback = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(bny2026Bytes));
+    vi.stubGlobal("fetch", fetchFallback);
+
+    expect(await pullCma("bny")).toStrictEqual(saved(bny2026));
+    expect(fetchFallback).toHaveBeenNthCalledWith(
+      1,
+      "https://www.bny.com/content/dam/imemea/documents/global-docs/en/BNY-Investments-2027-Capital-Market-Assumptions-GBP.xlsx",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    expect(fetchFallback).toHaveBeenNthCalledWith(
+      2,
+      "https://www.bny.com/content/dam/imemea/documents/global-docs/en/BNY-Investments-2026-Capital-Market-Assumptions-GBP.xlsx",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    expect(await readLatest(db, "")).toMatchObject({
+      household: { bny: { latest: bny2026, previous: null } },
+      version: 1,
+    });
+
+    // Earlier edition (2025) refused against kept 2026.
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(bny2025Bytes)),
+    );
+    expect(await pullCma("bny")).toStrictEqual(
+      refused(
+        "BNY Investments's workbook is its 2025 vintage, before the 2026 one already kept",
+      ),
+    );
+
+    // Same-edition date regression refused; newer reissue replaces
+    // latest preserving previous.
+    await keepAfter(
+      db,
+      { scenario: "", version: 1 },
+      {
+        ...kept,
+        bny: { latest: { ...bny2026, asOf: "2026-02-01" }, previous: bny2025 },
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(bny2026Bytes)),
+    );
+    expect(await pullCma("bny")).toStrictEqual(
+      refused(
+        "BNY Investments's 2026 workbook is dated 27 Jan 2026, before the 1 Feb 2026 copy already kept",
+      ),
+    );
+
+    // Live BNY plan refuses a pull dropping a mapped class.
+    const droppedUk = new Uint8Array(
+      bnyFile({
+        modified: "2026-03-01T12:00:00Z",
+        rows: [
+          {
+            arithmetic: 0.08,
+            geometric: 0.07,
+            index: "MSCI ACWI",
+            name: "Global Equity",
+            section: "Equity",
+            volatility: 0.15,
+          },
+        ],
+      }),
+    );
+    await keepAfter(
+      db,
+      { scenario: "", version: 2 },
+      {
+        ...kept,
+        bny: { latest: bny2026, previous: null },
+        bnyMappings,
+        cmaMode: "bny",
+        rateSet: "cma",
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(droppedUk)),
+    );
+    expect(await pullCma("bny")).toStrictEqual(
+      refused(
+        "FTSE Global All Cap ex-UK, Global emerging markets, UK equity, Global bonds, hedged, Index-linked gilts and Short-dated gilts are mapped onto a class the 2026 BNY CMA does not price, so this vintage cannot be kept while the plan runs on the CMA's rates. Choose custom rates, pull it and map onto its classes, then choose From CMA again",
+      ),
+    );
+
+    // Non-404 error stops immediately without probing older editions.
+    const fetchServerError = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchServerError);
+    expect(await pullCma("bny")).toStrictEqual(
+      refused(
+        "BNY Investments answered 503 rather than sending its capital market assumptions",
+      ),
+    );
+    expect(fetchServerError).toHaveBeenCalledOnce();
+
+    // All three editions returning 404 refuses naming all three years.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+    );
+    expect(await pullCma("bny")).toStrictEqual(
+      refused(
+        "BNY Investments has no GBP capital market assumptions workbook for 2027, 2026 or 2025",
+      ),
+    );
+  });
+
+  // Overall 9-second BNY probe budget aborts hung fetches cleanly after
+  // two slow 404 probes consume 7 seconds.
+  it("aborts BNY edition probing when the overall time budget expires", async () => {
+    vi.useFakeTimers({
+      now: today,
+      toFake: ["Date", "setTimeout", "clearTimeout"],
+    });
+    const slow404 = async (): Promise<Response> =>
+      new Promise<Response>((resolve) => {
+        setTimeout(() => {
+          resolve(new Response(null, { status: 404 }));
+        }, 3500);
+      });
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(slow404)
+      .mockImplementationOnce(slow404)
+      .mockImplementationOnce(
+        async (_url: unknown, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const pending = pullCma("bny");
+    await vi.advanceTimersByTimeAsync(9000);
+
+    expect(await pending).toStrictEqual(
+      refused("BNY Investments did not send its capital market assumptions"),
+    );
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });

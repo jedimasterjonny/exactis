@@ -54,7 +54,9 @@ const columns = [headings.stocks, headings.bonds, "Portfolio"] as const;
 
 // What each source is named as in the rows of what moved the rates.
 const sourceNames: Record<Source, string> = {
+  bny: "BNY CMA",
   cma: "BlackRock CMA",
+  cmaMode: "CMA source",
   curve: "BoE curve",
   deductions: "Fees and yield",
   targets: "Target allocation",
@@ -127,7 +129,16 @@ export function CmaWorksheet({
       ? null
       : movesBetween(
           before.sources,
-          { cma, curve, deductions, mappings, targets },
+          {
+            bny: null,
+            bnyMappings: [],
+            cma,
+            cmaMode: "blackrock",
+            curve,
+            deductions,
+            mappings,
+            targets,
+          },
           split,
         );
   return (

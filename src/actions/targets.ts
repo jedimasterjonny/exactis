@@ -2,11 +2,12 @@
 
 import * as z from "zod";
 
-import type { Mapping } from "@/data/cma";
+import type { CmaHouse, Mapping } from "@/data/cma";
 import type { Targets } from "@/data/targets";
 import type { Answer } from "@/lib/answer";
 
 import { suggestedMappings } from "@/data/class-table";
+import { cmaHouses } from "@/data/cma";
 import { holdWhileLive } from "@/data/household";
 import { effectiveSyncedOn } from "@/data/portfolio";
 import { named, scenarioName } from "@/data/schemas";
@@ -23,74 +24,91 @@ import { amend } from "@/store/household";
 // branch is open.
 const branch = scenarioName.nullable().optional();
 
-// What a mapping carries: the category by its id, and the asset class
-// it is mapped onto by its name, or none, to map it onto none.
-const mapped = z.object({ asset: named.nullable(), category: z.string() });
+const houseSchema = z.enum(cmaHouses).default("blackrock");
+
+// What a mapping carries: the category by its id, the asset class it is
+// mapped onto by its name (or none), and which CMA house's mapping
+// table is edited.
+const mapped = z.object({
+  asset: named.nullable(),
+  category: z.string(),
+  house: houseSchema,
+});
 
 // Maps every category of the target allocation the latest CMA cannot
 // blend, with no class or one it does not price, onto the class its name
-// suggests, and hands back what it mapped. A category on a class the CMA
-// prices is left as it was chosen, so nothing chosen by hand is written
-// over. An action answers a POST from anywhere, so it checks the session
-// for itself. Mapping by name before a CMA is pulled and a target
-// allocation imported is refused, as is mapping when no category without
-// a class has one suggested, since the screen offers it only when there
-// is something to map.
-export async function mapByName(): Promise<Answer<readonly Mapping[]>> {
+// suggests for the chosen house, and hands back what it mapped. A
+// category on a class the house's CMA prices is left as it was chosen.
+export async function mapByName(
+  house: CmaHouse = "blackrock",
+): Promise<Answer<readonly Mapping[]>> {
   await requireSession();
+  const source = houseSchema.parse(house);
   return amend(({ kept }) => {
-    if (kept.cma === null || kept.targets === null) {
+    const vintages = source === "bny" ? (kept.bny ?? null) : kept.cma;
+    if (vintages === null || kept.targets === null) {
       throw new Refusal(
         "Categories are mapped by name once a CMA is pulled and a target allocation synced",
       );
     }
+    const existing =
+      source === "bny" ? (kept.bnyMappings ?? []) : kept.mappings;
     const suggested = suggestedMappings(
-      kept.cma.latest,
+      vintages.latest,
       kept.targets,
-      kept.mappings,
+      existing,
     );
     if (suggested.length === 0) {
       throw new Refusal("No category without a class has one suggested");
     }
-    const mappings = [
-      ...kept.mappings.filter(
+    const updated = [
+      ...existing.filter(
         ({ category }) => !suggested.some((each) => each.category === category),
       ),
       ...suggested,
     ];
-    return { kept: { ...kept, mappings }, result: suggested };
+    return {
+      kept:
+        source === "bny"
+          ? { ...kept, bnyMappings: updated }
+          : { ...kept, mappings: updated },
+      result: suggested,
+    };
   });
 }
 
 // Maps a category of the target allocation onto an asset class the
-// latest CMA prices, over whatever class it was mapped onto, or onto
-// none, and hands back every category's mapping as kept. An action
-// answers a POST from anywhere, so it checks the session for itself and
-// parses what it was sent rather than trusting the screen. A category
-// the target allocation does not list is refused, and so is a class the
-// latest CMA does not price, or any class before a CMA is pulled, since
-// the screen offers only those. Mapping onto none is never refused, so a
-// mapping the CMA has stopped pricing can still be taken off.
+// chosen house's latest CMA prices, over whatever class it was mapped
+// onto, or onto none, and hands back every category's mapping for that
+// house as kept.
 export async function mapCategory(draft: {
   readonly asset: null | string;
   readonly category: string;
+  readonly house?: CmaHouse;
 }): Promise<Answer<readonly Mapping[]>> {
   await requireSession();
-  const { asset, category } = mapped.parse(draft);
+  const { asset, category, house } = mapped.parse(draft);
   return amend(({ kept }) => {
     const listed = kept.targets?.categories ?? [];
     if (!listed.some(({ id }) => id === category)) {
       throw new Refusal("A category is mapped once it is synced");
     }
-    const priced = kept.cma?.latest.assets ?? [];
+    const priced = (house === "bny" ? kept.bny : kept.cma)?.latest.assets ?? [];
     if (asset !== null && !priced.some(({ name }) => name === asset)) {
-      throw new Refusal(`The latest CMA prices no ${asset}`);
+      throw new Refusal(
+        `The latest ${house === "bny" ? "BNY " : ""}CMA prices no ${asset}`,
+      );
     }
-    const others = kept.mappings.filter(
-      (mapping) => mapping.category !== category,
-    );
-    const mappings = asset === null ? others : [...others, { asset, category }];
-    return { kept: { ...kept, mappings }, result: mappings };
+    const existing = house === "bny" ? (kept.bnyMappings ?? []) : kept.mappings;
+    const others = existing.filter((mapping) => mapping.category !== category);
+    const updated = asset === null ? others : [...others, { asset, category }];
+    return {
+      kept:
+        house === "bny"
+          ? { ...kept, bnyMappings: updated }
+          : { ...kept, mappings: updated },
+      result: updated,
+    };
   });
 }
 

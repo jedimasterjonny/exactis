@@ -68,10 +68,19 @@ export interface Moved {
 }
 
 // A source of the rates, as the walk tells them apart: the set chosen,
-// the rates and the split typed, the CMA, the curve, the fees and the
-// yield, the target allocation with its mappings, and the glide path.
+// the CMA source mode, the rates and the split typed, BlackRock's CMA,
+// BNY's CMA, the curve, the fees and the yield, the target allocation
+// with its mappings, and the glide path.
 export type RateSource =
-  "cma" | "curve" | "deductions" | "glide" | "rates" | "rateSet" | "targets";
+  | "bny"
+  | "cma"
+  | "cmaMode"
+  | "curve"
+  | "deductions"
+  | "glide"
+  | "rates"
+  | "rateSet"
+  | "targets";
 
 // What a plan comes to at its own rates, as the dashboard reads it: the
 // age it runs to, the age its owner retires at, or null where they never
@@ -131,7 +140,9 @@ export const areaNames: Record<Area, string> = {
 // What each source of the rates is called, as the assumptions screen
 // names it.
 export const sourceNames: Record<RateSource, string> = {
+  bny: "BNY CMA",
   cma: "BlackRock CMA",
+  cmaMode: "CMA source",
   curve: "BoE curve",
   deductions: "Fees and yield",
   glide: "Glide path",
@@ -178,11 +189,21 @@ const sources: readonly {
   readonly source: RateSource;
 }[] = [
   { keys: ["rateSet"], source: "rateSet" },
+  {
+    keys: ["cmaMode"],
+    read: ({ cmaMode }) => cmaMode ?? "blackrock",
+    source: "cmaMode",
+  },
   { keys: ["rates", "allocation"], source: "rates" },
   { keys: ["cma"], source: "cma" },
+  { keys: ["bny"], read: ({ bny }) => bny ?? null, source: "bny" },
   { keys: ["curve"], source: "curve" },
   { keys: ["deductions"], read: deductedBy, source: "deductions" },
-  { keys: ["targets", "mappings"], read: blendedBy, source: "targets" },
+  {
+    keys: ["targets", "mappings", "bnyMappings"],
+    read: blendedBy,
+    source: "targets",
+  },
   { keys: ["glide"], source: "glide" },
 ];
 
@@ -426,12 +447,7 @@ export function movedSince(
     {
       group: "rates",
       isChanged: rates.length > 0,
-      take: (kept) => ({
-        ...kept,
-        ...Object.fromEntries(
-          sources.flatMap(({ keys }) => keys.map((key) => [key, now[key]])),
-        ),
-      }),
+      take: (kept) => takeRateSources(kept, now),
     },
     { group: "changes", isChanged: changes.length > 0, take: () => now },
   ];
@@ -630,6 +646,36 @@ function standingAt(future: Future, age: number): Standing {
     found.age >= age ? found : measured,
   );
   return { liquid: year.liquid, retired: future.retired };
+}
+
+// Swaps every rate source from now into kept without writing explicit
+// undefined keys (preserving exactOptionalPropertyTypes for Zod).
+function takeRateSources(kept: Kept, now: Kept): Kept {
+  return {
+    accounts: kept.accounts,
+    ages: kept.ages,
+    allocation: now.allocation,
+    asOf: kept.asOf,
+    ...(now.bny !== undefined && { bny: now.bny }),
+    ...(now.bnyMappings !== undefined && { bnyMappings: now.bnyMappings }),
+    ...(kept.children !== undefined && { children: kept.children }),
+    cma: now.cma,
+    ...(now.cmaMode !== undefined && { cmaMode: now.cmaMode }),
+    curve: now.curve,
+    deductions: now.deductions,
+    ...(kept.drawdown !== undefined && { drawdown: kept.drawdown }),
+    glide: now.glide,
+    housePrices: kept.housePrices,
+    mappings: now.mappings,
+    milestones: kept.milestones,
+    next: kept.next,
+    owners: kept.owners,
+    points: kept.points,
+    rates: now.rates,
+    rateSet: now.rateSet,
+    schedule: kept.schedule,
+    targets: now.targets,
+  };
 }
 
 // Target allocation as rates read it in movedSince: the global blend

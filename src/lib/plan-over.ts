@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import type { Account } from "@/data/accounts";
-import type { Deductions, Vintages } from "@/data/cma";
+import type { Deductions, Mapping, Vintages } from "@/data/cma";
 import type { Kept } from "@/data/household";
 
 import { deductedBy } from "@/data/moves";
@@ -29,39 +29,15 @@ export function forkOf(copy: unknown): ReadonlySet<number> {
 // balance and the day it was set, the month the balances are as of, the
 // progress points, the house price index, and then, each the newer of
 // the two, the household's on a tie or where the scenario holds none,
-// the CMA and the inflation curve, taken whole as pulledOver says, and
-// the holdings imported from Portfolio Performance, with the day, the
-// cash and what was paid in. The rest is the plan, and the
-// scenario's: the owners, the children, the accounts and what pays into
-// them, the milestones, both schedules, the ages, the rates typed and
-// which set is live, the drawdown, the split, the glide path, the
-// deductions, the target allocation's shares and its mappings, and the
-// next record's id. Where the scenario's import is the newer, its
-// target allocation is taken whole; where it is no newer, the
-// household's import is kept under the scenario's shares, laid over it
-// by category in the scenario's order, a category only the household's
-// lists following at the 0% it asks, and one only the scenario's lists
-// dropped, since the household's file no longer holds it. A category
-// only one lists that asks more than 0% is refused, since the shares
-// would then not add up to the whole, so the operator imports into the
-// scenario first. A scenario holding no target allocation leaves the
-// household's whole, its mappings among it, and a category only the
-// household's import lists keeps the household's mapping where the
-// scenario holds none for it, since a scenario holds no plan for a
-// category it never listed. The deductions are the household's, with
-// the day they were set, where the scenario's fees and yield read the
-// same, dated no later, and the scenario's otherwise. Balances go by
-// the account's id: an account in both takes the household's balance,
-// one only the scenario holds keeps its own, and one only the household
-// holds is gone, since the scenario deleted it. That holds only for an
-// account the scenario's own first version held, whose ids are handed
-// in as forked: one the household holds that it did not would be gone
-// unsaid, or read as the scenario's own under the same id, its balance
-// laid over that one. So a household holding an account whose id is not
-// among them is refused. The merged household gives its next
-// record the higher of the two ids, since an id only ever counts up and
-// each branch's next stands where its own additions moved it, an
-// account since taken out among them.
+// BlackRock's CMA, BNY's CMA, and the inflation curve, taken whole as
+// pulledOver says, and the holdings imported from Portfolio
+// Performance, with the day, the cash and what was paid in. The rest is
+// the plan, and the scenario's: the owners, the children, the accounts
+// and what pays into them, the milestones, both schedules, the ages,
+// the rates typed, which set and CMA source mode are live, the
+// drawdown, the split, the glide path, the deductions, the target
+// allocation's shares and both houses' mappings, and the next record's
+// id.
 export function planOver(
   household: Kept,
   scenario: Kept,
@@ -73,32 +49,46 @@ export function planOver(
     );
   }
   return {
-    ...scenario,
     accounts: scenario.accounts.map((account) => {
       const kept = household.accounts.find(({ id }) => id === account.id);
       return kept === undefined ? account : balancedAs(account, kept);
     }),
+    ages: scenario.ages,
+    allocation: scenario.allocation,
     asOf: household.asOf,
+    ...(scenario.children !== undefined && { children: scenario.children }),
+    ...(scenario.cmaMode !== undefined && { cmaMode: scenario.cmaMode }),
     deductions: deductionsOver(household, scenario),
+    ...(scenario.drawdown !== undefined && { drawdown: scenario.drawdown }),
+    glide: scenario.glide,
     housePrices: household.housePrices,
+    milestones: scenario.milestones,
     next: Math.max(household.next, scenario.next),
+    owners: scenario.owners,
     points: household.points,
+    rates: scenario.rates,
+    rateSet: scenario.rateSet,
+    schedule: scenario.schedule,
     ...pulledOver(household, scenario),
     ...targetsOver(household, scenario),
   };
 }
 
-// The CMA and the inflation curve the scenario leaves, as planOver
-// says: each the newer pull of the two, taken whole, a CMA by its
-// latest vintage and then the day that vintage's data are as of, a
-// curve by the day it stood on, and a side holding none older than
-// any; the household's on a tie.
+// The CMAs (BlackRock and BNY) and the inflation curve the scenario
+// leaves, as planOver says: each the newer pull of the two, taken
+// whole, a CMA by its latest vintage and then the day that vintage's
+// data are as of, a curve by the day it stood on, and a side holding
+// none older than any; the household's on a tie.
 export function pulledOver(
   household: Kept,
   scenario: Kept,
-): Pick<Kept, "cma" | "curve"> {
+): Pick<Kept, "bny" | "cma" | "curve"> {
   const { curve } = scenario;
+  const bny = isNewer(scenario.bny ?? null, household.bny ?? null)
+    ? scenario.bny
+    : household.bny;
   return {
+    ...(bny !== undefined && { bny }),
     cma: isNewer(scenario.cma, household.cma) ? scenario.cma : household.cma,
     curve:
       curve !== null &&
@@ -141,18 +131,52 @@ function isNewer(ours: null | Vintages, theirs: null | Vintages): boolean {
   return later > 0 || (later === 0 && ours.latest.asOf > theirs.latest.asOf);
 }
 
-// The target allocation and the mappings the scenario leaves, as
-// planOver says.
+// Preserves mappings from the household for categories only the
+// household's import lists (at 0% share) while keeping the scenario's
+// own mappings for everything else.
+function mergedMappings(
+  householdMappings: readonly Mapping[],
+  scenarioMappings: readonly Mapping[],
+  {
+    ours,
+    theirs,
+  }: {
+    readonly ours: ReadonlySet<string>;
+    readonly theirs: ReadonlyMap<string, unknown>;
+  },
+): readonly Mapping[] {
+  const mapped = new Set(scenarioMappings.map(({ category }) => category));
+  return [
+    ...scenarioMappings,
+    ...householdMappings.filter(
+      ({ category }) =>
+        theirs.has(category) && !ours.has(category) && !mapped.has(category),
+    ),
+  ];
+}
+
+// The target allocation and both houses' mappings the scenario leaves,
+// as planOver says.
 function targetsOver(
-  { mappings, targets: held }: Kept,
+  { bnyMappings, mappings, targets: held }: Kept,
   scenario: Kept,
-): Pick<Kept, "mappings" | "targets"> {
+): Pick<Kept, "bnyMappings" | "mappings" | "targets"> {
   const { targets } = scenario;
   if (targets === null) {
-    return { mappings, targets: held };
+    return {
+      ...(bnyMappings !== undefined && { bnyMappings }),
+      mappings,
+      targets: held,
+    };
   }
   if (held === null || targets.importedOn > held.importedOn) {
-    return { mappings: scenario.mappings, targets };
+    return {
+      ...(scenario.bnyMappings !== undefined && {
+        bnyMappings: scenario.bnyMappings,
+      }),
+      mappings: scenario.mappings,
+      targets,
+    };
   }
   const theirs = new Map(
     held.categories.map((category) => [category.id, category]),
@@ -166,15 +190,16 @@ function targetsOver(
       "The household's portfolio and the scenario's do not list the same categories with a target above 0%, so the scenario's targets cannot be laid over the household's; sync from Portfolio in the scenario first, then retarget it again if it was retargeted",
     );
   }
-  const mapped = new Set(scenario.mappings.map(({ category }) => category));
+  const mergedBny =
+    scenario.bnyMappings === undefined && bnyMappings === undefined
+      ? undefined
+      : mergedMappings(bnyMappings ?? [], scenario.bnyMappings ?? [], {
+          ours,
+          theirs,
+        });
   return {
-    mappings: [
-      ...scenario.mappings,
-      ...mappings.filter(
-        ({ category }) =>
-          theirs.has(category) && !ours.has(category) && !mapped.has(category),
-      ),
-    ],
+    ...(mergedBny !== undefined && { bnyMappings: mergedBny }),
+    mappings: mergedMappings(mappings, scenario.mappings, { ours, theirs }),
     targets: {
       ...held,
       categories: [

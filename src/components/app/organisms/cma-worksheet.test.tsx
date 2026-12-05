@@ -20,7 +20,10 @@ const sheet = "CMA-derived rates, worked out";
 
 // The body's own sources, as the store would keep them.
 const sources: Sources = {
+  bny: null,
+  bnyMappings: [],
   cma: { latest: cma, previous: null },
+  cmaMode: "blackrock",
   curve,
   deductions: { dividends: 0.02, fees: 0.002 },
   mappings,

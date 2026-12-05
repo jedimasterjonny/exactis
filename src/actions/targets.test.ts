@@ -3,7 +3,7 @@ import { refresh } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 
-import { mappings } from "@/data/cma.fixture";
+import { bnyCma, bnyMappings, mappings } from "@/data/cma.fixture";
 import { blank, kept as reference, today } from "@/data/household.fixture";
 import { stamped } from "@/data/shapes";
 import { targets } from "@/data/targets.fixture";
@@ -153,6 +153,57 @@ describe("mapCategory", () => {
     ).rejects.toThrow(z.ZodError);
     expect(await readLatest(db, "")).toBeNull();
   });
+
+  // Mapping and clearing categories for BNY Investments updates
+  // bnyMappings independently of BlackRock mappings, and refuses
+  // unpriced classes or missing BNY vintages.
+  it("maps and clears categories for BNY Investments independently of BlackRock", async () => {
+    await keepAfter(
+      db,
+      { scenario: "", version: 0 },
+      { ...reference, bny: { latest: bnyCma, previous: null } },
+    );
+
+    expect(
+      await mapCategory({
+        asset: "UK Equity",
+        category: ukEquity ?? "",
+        house: "bny",
+      }),
+    ).toStrictEqual(saved([{ asset: "UK Equity", category: ukEquity }]));
+    expect(await readLatest(db, "")).toMatchObject({
+      household: {
+        bnyMappings: [{ asset: "UK Equity", category: ukEquity }],
+        mappings,
+      },
+      version: 2,
+    });
+
+    expect(
+      await mapCategory({
+        asset: null,
+        category: ukEquity ?? "",
+        house: "bny",
+      }),
+    ).toStrictEqual(saved([]));
+
+    expect(
+      await mapCategory({
+        asset: "Not A BNY Class",
+        category: ukEquity ?? "",
+        house: "bny",
+      }),
+    ).toStrictEqual(refused("The latest BNY CMA prices no Not A BNY Class"));
+
+    await keepAfter(db, { scenario: "", version: 3 }, reference);
+    expect(
+      await mapCategory({
+        asset: "UK Equity",
+        category: ukEquity ?? "",
+        house: "bny",
+      }),
+    ).toStrictEqual(refused("The latest BNY CMA prices no UK Equity"));
+  });
 });
 
 describe("mapByName", () => {
@@ -243,6 +294,56 @@ describe("mapByName", () => {
 
     expect(await mapByName()).toStrictEqual(refusal);
     expect(await readLatest(db, "")).toMatchObject({ version: 2 });
+  });
+
+  // Mapping by name for BNY Investments fills unmapped categories into
+  // bnyMappings independently of BlackRock, and refuses when no BNY CMA
+  // is pulled yet.
+  it("maps categories by name for BNY Investments and refuses before a BNY CMA is pulled", async () => {
+    await keepAfter(db, { scenario: "", version: 0 }, reference);
+
+    expect(await mapByName("bny")).toStrictEqual(
+      refused(
+        "Categories are mapped by name once a CMA is pulled and a target allocation synced",
+      ),
+    );
+
+    // With no bnyMappings stored yet, mapByName maps every suggested
+    // category into bnyMappings.
+    await keepAfter(
+      db,
+      { scenario: "", version: 1 },
+      { ...reference, bny: { latest: bnyCma, previous: null } },
+    );
+    expect(await mapByName("bny")).toMatchObject({ kind: "saved" });
+
+    const partial = bnyMappings.filter(({ category }) => category !== ukEquity);
+    await keepAfter(
+      db,
+      { scenario: "", version: 3 },
+      {
+        ...reference,
+        bny: { latest: bnyCma, previous: null },
+        bnyMappings: partial,
+      },
+    );
+
+    expect(await mapByName("bny")).toStrictEqual(
+      saved([
+        { asset: "UK Equity", category: ukEquity },
+        { asset: "US Equity", category: usa },
+      ]),
+    );
+    expect(await readLatest(db, "")).toMatchObject({
+      household: {
+        bnyMappings: [
+          ...partial,
+          { asset: "UK Equity", category: ukEquity },
+          { asset: "US Equity", category: usa },
+        ],
+      },
+      version: 5,
+    });
   });
 });
 

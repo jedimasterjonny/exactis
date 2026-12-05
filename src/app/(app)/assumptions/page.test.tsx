@@ -641,7 +641,10 @@ describe("Assumptions", () => {
     vi.mocked(getSourcesDaysAgo).mockResolvedValue({
       savedOn: "2026-09-07",
       sources: {
+        bny: null,
+        bnyMappings: [],
         cma: household.cma,
+        cmaMode: "blackrock",
         curve,
         deductions: household.deductions,
         mappings,

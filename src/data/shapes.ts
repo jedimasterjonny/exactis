@@ -57,6 +57,13 @@ type Step = (document: Record<string, unknown>) => Record<string, unknown>;
 // none, so the step carries it as it is. It is taken so that a build of
 // the fifth shape refuses a household of the sixth rather than reading
 // it with every group name dropped and saving it back that way.
+//
+// 6 to 7: a household may keep BNY Investments' 10-year GBP CMA
+// vintages, its category mappings, and the active CMA mode (BlackRock,
+// BNY, Average, or Lower of the two). One kept in the sixth shape holds
+// none and runs on BlackRock, so the step carries it as it is. It is
+// taken so that a build of the sixth shape refuses a household of the
+// seventh rather than stripping BNY data and the CMA mode on save.
 const steps: readonly Step[] = [
   (document): Record<string, unknown> => {
     const { accounts } = document;
@@ -64,6 +71,7 @@ const steps: readonly Step[] = [
       ? { ...document, accounts: accounts.map(unmarked) }
       : document;
   },
+  (document): Record<string, unknown> => document,
   (document): Record<string, unknown> => document,
   (document): Record<string, unknown> => document,
   (document): Record<string, unknown> => document,

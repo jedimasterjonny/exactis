@@ -461,16 +461,17 @@ async function cachedSourcesAsOf(
         savedOn: dayOf(kept.savedAt),
         sources: {
           ...sources,
+          bny: sources.bny && { latest: sources.bny.latest, previous: null },
           cma: sources.cma && { latest: sources.cma.latest, previous: null },
         },
       };
 }
 
 // The closes kept on a branch for the twelve months before the month
-// given, oldest first, each with the month it closed and the household
-// it kept as readCloses reads it, carried through the chain and held to
-// every rule as the latest is, both as kept and as it makes it, or the
-// refusal in their words.
+// given, oldest first, each with the month it closed and the projected
+// household and kept balances landedSince reads, carried through the
+// chain and held to every rule as the latest is, or the refusal in
+// their words.
 async function closesBefore(
   scenario: string,
   month: Month,
@@ -480,7 +481,18 @@ async function closesBefore(
     to: monthBefore(month),
   });
   return closes.map(({ household, month: closed }) => ({
-    before: answerOf(() => soundKept(upcast(household))),
+    before: answerOf(() => {
+      const read = soundKept(upcast(household));
+      return {
+        household: {
+          accounts: read.household.accounts,
+          plan: read.household.plan,
+          schedule: read.household.schedule,
+          spread: read.household.spread,
+        },
+        kept: { accounts: read.kept.accounts, asOf: read.kept.asOf },
+      };
+    }),
     month: closed,
   }));
 }
