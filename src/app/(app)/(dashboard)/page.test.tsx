@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Household } from "@/data/household";
 
 import { accounts } from "@/data/accounts.fixture";
+import { bnyCma, bnyMappings } from "@/data/cma.fixture";
 import { expenseLines } from "@/data/expenses.fixture";
 import { soundKept } from "@/data/household";
 import { blank, kept } from "@/data/household.fixture";
@@ -108,20 +109,93 @@ describe("Dashboard", () => {
   });
 
   // The fixture's CMA is the August 2026 vintage, and a plan running on
-  // the rates derived from it is badged with the vintage.
-  it("names the CMA's vintage when the plan runs on the rates derived from it", async () => {
+  // CMA-derived rates badges the active mode, house(s), and vintage(s).
+  it("names the active CMA mode and house vintage(s) when CMA-derived rates are live", async () => {
     vi.mocked(getHousehold).mockResolvedValue({
       ...household,
       cma: kept.cma,
+      cmaMode: "blackrock",
       rateSet: "cma",
     });
 
-    render(await Dashboard());
+    const { rerender } = render(await Dashboard());
 
-    expect(screen.getByText("CMA-derived rates · Aug 2026")).toHaveAttribute(
+    expect(
+      screen.getByText("CMA-derived rates · BlackRock Aug 2026"),
+    ).toHaveAttribute("data-variant", "secondary");
+
+    // BNY-only mode without BlackRock pulled.
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cma: null,
+      cmaMode: "bny",
+      rateSet: "cma",
+    });
+    rerender(await Dashboard());
+
+    expect(screen.getByText("CMA-derived rates · BNY 2026")).toHaveAttribute(
       "data-variant",
       "secondary",
     );
+
+    // Average mode naming both houses' vintages.
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cma: kept.cma,
+      cmaMode: "average",
+      rateSet: "cma",
+    });
+    rerender(await Dashboard());
+
+    expect(
+      screen.getByText("CMA-derived rates · Average (Aug 2026, 2026)"),
+    ).toHaveAttribute("data-variant", "secondary");
+
+    // Lower of the two where BNY is lower (without a glide path).
+    const dualBase = soundKept({
+      ...kept,
+      bny: { latest: bnyCma, previous: null },
+      bnyMappings,
+      cmaMode: "lower",
+      rateSet: "cma",
+    }).household;
+    vi.mocked(getHousehold).mockResolvedValue(dualBase);
+    rerender(await Dashboard());
+
+    expect(
+      screen.getByText("CMA-derived rates · Lower (BNY 2026)"),
+    ).toHaveAttribute("data-variant", "secondary");
+
+    // Lower of the two with a glide path where BlackRock is lower at
+    // the opening split.
+    const higherBny = {
+      ...bnyCma,
+      assets: bnyCma.assets.map((asset) => ({
+        ...asset,
+        rate: asset.rate + 0.05,
+      })),
+    };
+    const lowerBrHousehold = soundKept({
+      ...kept,
+      bny: { latest: higherBny, previous: null },
+      bnyMappings,
+      cmaMode: "lower",
+      glide: [
+        { age: 30, bonds: 0.2 },
+        { age: 65, bonds: 0.6 },
+      ],
+      rateSet: "cma",
+    }).household;
+    vi.mocked(getHousehold).mockResolvedValue(lowerBrHousehold);
+    rerender(await Dashboard());
+
+    expect(
+      screen.getByText("CMA-derived rates · Lower (BlackRock Aug 2026)"),
+    ).toHaveAttribute("data-variant", "secondary");
   });
 
   it("offers the assumptions action in the header", async () => {
