@@ -73,15 +73,17 @@ describe("shapes", () => {
 
   // The third shape keeps no reading on a point, the fourth no
   // portfolio link on an account, the fifth no group on a schedule
-  // line, and the sixth no BNY CMA vintages, mappings, or CMA mode, so
-  // each step carries them as they are; the steps exist so earlier
-  // builds refuse newer shapes.
-  it("carries a household kept in the third through sixth shapes to the seventh as it is, the shape kept now", () => {
+  // line, the sixth no BNY CMA vintages, mappings, or CMA mode, and
+  // the seventh no note or year planned on a point, so each step
+  // carries them as they are; the steps exist so earlier builds refuse
+  // newer shapes.
+  it("carries a household kept in the third through seventh shapes to the eighth as it is, the shape kept now", () => {
     expect(upcast({ ...kept, shape: 3 })).toStrictEqual(kept);
     expect(upcast({ ...kept, shape: 4 })).toStrictEqual(kept);
     expect(upcast({ ...kept, shape: 5 })).toStrictEqual(kept);
     expect(upcast({ ...kept, shape: 6 })).toStrictEqual(kept);
-    expect(currentShape).toBe(7);
+    expect(upcast({ ...kept, shape: 7 })).toStrictEqual(kept);
+    expect(currentShape).toBe(8);
   });
 
   // A step carries what it finds and leaves what it does not: an entry
