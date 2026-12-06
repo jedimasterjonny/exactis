@@ -38,11 +38,12 @@ in Postgres on Neon and the app on Vercel.
   inflation curve, the house price index and the stored `.portfolio` file
   checked first for freshness and sync, each marked stale once a newer one
   should be out, checked against what the plan expected, which records a
-  progress point, then what moved the plan since the close before, as a
-  waterfall, where the invested balances landed among the futures of the oldest
-  close in the year before that can be read, that reading kept month after month
-  as the plan's track record beside how retirement has moved, and the cash each
-  account holds uninvested, from the stored `.portfolio` file, to invest.
+  progress point, with any note written on the month, then what moved the plan
+  since the close before, as a waterfall, where the invested balances landed
+  among the futures of the oldest close in the year before that can be read,
+  that reading kept month after month as the plan's track record beside how
+  retirement has moved, and the cash each account holds uninvested, from the
+  stored `.portfolio` file, to invest.
 - Cogitator — what to buy and sell next in an account, towards that target
   allocation, with trade handoff links into Portfolio to record each recommended
   purchase or sale.
