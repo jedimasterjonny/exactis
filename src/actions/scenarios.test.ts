@@ -14,6 +14,7 @@ import { soundKept } from "@/data/household";
 import { blank, kept as reference, today } from "@/data/household.fixture";
 import { homePart, homeValues } from "@/data/houses.fixture";
 import { maxPortfolioBytes } from "@/data/portfolio";
+import { noted } from "@/data/progress.fixture";
 import { currentShape, stamped, upcast } from "@/data/shapes";
 import { areTargetsEquivalent } from "@/data/targets";
 import { portfolios, targets } from "@/data/targets.fixture";
@@ -264,6 +265,19 @@ describe("createScenario", () => {
     expect(updateTag).toHaveBeenCalledTimes(2);
     expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.household);
     expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.scenarios);
+  });
+
+  it("copies the note and the year planned a point keeps", async () => {
+    const noting = {
+      ...reference,
+      points: [noted, ...reference.points.slice(1)],
+    };
+    await keepFirst("", noting);
+    await make("Retire early");
+
+    expect((await latestOf("Retire early")).points).toStrictEqual(
+      noting.points,
+    );
   });
 
   it("copies the household before anything is saved, as it opens", async () => {
