@@ -299,6 +299,66 @@ describe("ProgressPoints", () => {
     ).toStrictEqual(["May 2025+£3,000£279,000", "Apr 2025+£4,000£275,000"]);
   });
 
+  // February's close kept an invented note and March's an unbroken one,
+  // and January's none. Folded months carry their note inside the
+  // folded cell beneath the disclosure so the folded table stays one
+  // column; unfolded months show a spanning note row beneath with
+  // headers cleared, the month's rule dropped only when unfolded, and
+  // held to the columns' width rather than sizing any.
+  it("reads each month's note back beneath the month in both table forms, and draws none for a month without one", () => {
+    const unbroken = "x".repeat(200);
+    render(
+      <ProgressPoints
+        points={points.map((point, index) => {
+          if (index === 3) {
+            return { ...point, note: "Car serviced from savings" };
+          }
+          return index === 4 ? { ...point, note: unbroken } : point;
+        })}
+      />,
+    );
+
+    const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    const [march, marchNote, february, februaryNote, january] = rows;
+
+    expect(
+      rows.map((row) => within(row).getAllByRole("cell").length),
+    ).toStrictEqual([10, 1, 10, 1, 10]);
+    expect(
+      [marchNote, februaryNote].map((row) => row?.textContent),
+    ).toStrictEqual([
+      `Your note: ${unbroken}`,
+      "Your note: Car serviced from savings",
+    ]);
+    expect(
+      [march, february].map(
+        (row) =>
+          within(row ?? document.body).getByRole("paragraph").textContent,
+      ),
+    ).toStrictEqual([
+      `Your note: ${unbroken}`,
+      "Your note: Car serviced from savings",
+    ]);
+    expect(
+      within(january ?? document.body).queryByRole("paragraph"),
+    ).not.toBeInTheDocument();
+    expect(march).toHaveClass("unfolded:border-b-0");
+    expect(february).toHaveClass("unfolded:border-b-0");
+    expect(january).not.toHaveClass("unfolded:border-b-0");
+    for (const noteRow of [marchNote, februaryNote]) {
+      expect(noteRow).toHaveClass("folded:hidden");
+      expect(
+        within(noteRow ?? document.body).getByRole("cell"),
+      ).toHaveAttribute("colspan", "9");
+      expect(
+        within(noteRow ?? document.body).getByRole("cell"),
+      ).toHaveAttribute("headers", "");
+      expect(
+        within(noteRow ?? document.body).getByRole("paragraph"),
+      ).toHaveClass("w-0", "min-w-full");
+    }
+  });
+
   it("draws what would fill the card before any point is kept", () => {
     render(<ProgressPoints points={[]} />);
 
