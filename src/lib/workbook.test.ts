@@ -47,6 +47,19 @@ function storedListed(content: Uint8Array, times: number): Uint8Array {
   return listed;
 }
 
+// Bytes that do not compress, so a deflated entry claiming a larger
+// unzipped size stays inside deflate's 1032:1 ceiling and reaches the
+// filter rather than being refused as a malformed zip first.
+function uncompressible(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  let state = 1;
+  for (let at = 0; at < length; at++) {
+    state = Math.imul(state, 1_664_525) + 1_013_904_223;
+    bytes[at] = state >>> 24;
+  }
+  return bytes;
+}
+
 // The zip given with the file named rewritten as nothing here can read
 // it: its entry says it unzips to the size given, and names a
 // compression no reader inflates, so a reader counting the file refuses
@@ -417,10 +430,8 @@ describe("readWorkbook", () => {
 
 describe("unzipped", () => {
   it("refuses a zip whose files say they unzip to more than 32 MB together", () => {
-    const zip = zipSaying(
-      { one: new Uint8Array(8), two: new Uint8Array(8) },
-      16_000_001,
-    );
+    const payload = uncompressible(16_000);
+    const zip = zipSaying({ one: payload, two: payload }, 16_000_001);
 
     expect(() => unzipped(zip, "The file is not a zip")).toThrow(
       new Refusal(
@@ -448,9 +459,9 @@ describe("unzipped", () => {
   it("refuses a zip listing more than 1,000 files", () => {
     const one = new Uint8Array([7]);
 
-    expect(
-      unzipped(storedListed(one, 1000), "The file is not a zip"),
-    ).toStrictEqual({ part: one });
+    expect({
+      ...unzipped(storedListed(one, 1000), "The file is not a zip"),
+    }).toStrictEqual({ part: one });
     expect(() =>
       unzipped(storedListed(one, 1001), "The file is not a zip"),
     ).toThrow(
@@ -466,7 +477,7 @@ describe("unzipped", () => {
   it("cuts a file unzipping to more than its zip says off at what it says", () => {
     const zip = zipSaying({ part: new Uint8Array(1_000_000) }, 1000);
 
-    expect(unzipped(zip, "The file is not a zip")).toStrictEqual({
+    expect({ ...unzipped(zip, "The file is not a zip") }).toStrictEqual({
       part: new Uint8Array(1000),
     });
   });
@@ -483,18 +494,15 @@ describe("unzipped", () => {
       32_000_001,
     );
 
-    expect(
-      unzipped(zip, "The file is not a zip", (path) => path === "kept"),
-    ).toStrictEqual({ kept });
+    expect({
+      ...unzipped(zip, "The file is not a zip", (path) => path === "kept"),
+    }).toStrictEqual({ kept });
   });
 
   it("refuses a zip whose files wanted say they unzip to more than 32 MB together", () => {
+    const payload = uncompressible(16_000);
     const zip = zipSaying(
-      {
-        one: new Uint8Array(8),
-        three: new Uint8Array(8),
-        two: new Uint8Array(8),
-      },
+      { one: payload, three: payload, two: payload },
       16_000_001,
     );
 
