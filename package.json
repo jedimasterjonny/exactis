@@ -71,7 +71,7 @@
     "eslint-plugin-sonarjs": "4.2.3",
     "eslint-plugin-testing-library": "7.16.3",
     "jsdom": "31.3.0",
-    "knip": "6.55.0",
+    "knip": "6.56.0",
     "lint-staged": "17.7.0",
     "next-devtools-mcp": "0.4.2",
     "oxlint": "1.97.0",
