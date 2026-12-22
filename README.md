@@ -7,7 +7,8 @@ property and debts month by month, after each owner's own tax, through
 retirement to a chosen end age.
 
 Next.js, React 19, Tailwind CSS and shadcn/ui over Base UI, with the household
-in Postgres on Neon and the app on Vercel.
+in Cloud Firestore and Google Cloud Storage, and the app on Cloud Run behind
+Identity-Aware Proxy.
 
 ## The screens
 
@@ -71,14 +72,16 @@ making a new scenario from it.
 ## Getting started
 
 Bun runs the app, at the version `packageManager` pins; the git hooks also need
-Node, at the version `.node-version` pins. Copy `.env.example` to `.env.local`
-and fill it in as its comments say, with `DATABASE_URL` on a Neon branch of your
-own. A migration runs as the branch's owner, so it takes the owner's URL at a
-prompt:
+Node, at the version `.node-version` pins. Local persistence runs against the
+Firebase Firestore and Cloud Storage emulators (requiring OpenJDK 27 and the
+Firebase CLI). Copy `.env.example` to `.env.local`, fill in `SESSION_PASSWORD`,
+`APP_PASSWORD_HASH` and `HOUSE_PRICE_REGION`, and leave `EXACTIS_USE_LIVE_GCP`
+unset so `src/db/client.ts` refuses live GCP:
 
 ```bash
 bun install --frozen-lockfile
-( read -rs DATABASE_URL && export DATABASE_URL && bun run db:migrate )
+firebase emulators:start --project demo-exactis --only firestore,storage \
+  --import=.emulator-data --export-on-exit=.emulator-data
 bun dev
 ```
 
@@ -93,7 +96,8 @@ once a pull request is out of draft, at each commit beneath it.
   [`src/engine/README.md`](src/engine/README.md) is the model's specification.
 - `src/data/` — the household's model, the rules every save is held to, and the
   derived rates.
-- `src/db/`, `drizzle/` — the table, its queries and its migrations.
+- `src/db/` — the two-database Firestore and Cloud Storage layer, its schemas,
+  queries and in-memory test fake.
 - `src/store/`, `src/actions/` — the reads every screen goes through, and the
   server actions every save goes to.
 - `src/lib/` — shared helpers, the session and most of the file readers among
@@ -103,43 +107,57 @@ once a pull request is out of draft, at each commit beneath it.
 
 ## The store
 
-The household is a `jsonb` document in one Postgres table, a row per version,
-read through Drizzle over Neon's HTTP driver. A save inserts the next version in
-one statement, and is refused if what it was made from has changed since, or if
-it breaks a rule, most of them in `src/data/household.ts`. Triggers refuse any
-update or truncate, and any delete but a scenario's. A second table,
-`portfolio_files`, keeps up to the latest 750 binary versions of the household's
-`.portfolio` file outside the JSONB household document, pruning older ones on
-insert while triggers refuse update, truncate and deletion within the kept
-window.
+The household is stored as gzipped UTF-8 JSON documents across two Cloud
+Firestore Standard databases, with binary `.portfolio` files held in Google
+Cloud Storage:
 
-Changing the household's shape needs no migration. A change older versions
-cannot be read under appends a step to `src/data/shapes.ts`, which carries them
-forward on read. So does one an older build would misread by dropping what it
-adds; the step makes that build refuse the new shape instead. The table itself
-changes only by migration, as `AGENTS.md` sets out.
+- `(default)` holds append-only `household_versions` and `portfolio_versions`
+  metadata, keyed by zero-padded 10-digit version numbers. The runtime service
+  account holds append-only IAM (`get`, `list`, `create` — no `update` or
+  `delete`), so committed household history cannot be altered or erased by the
+  app.
+- `scenarios` holds mutable scenario `branches`, version `streams` and
+  `tombstones`, confining edits and deletes to scenarios.
+- The GCS bucket holds each binary `.portfolio` file at a unique
+  `portfolio/{version}-{uuid}.portfolio` path written once with
+  `ifGenerationMatch: 0` and CRC32C validation, pinned by object generation in
+  `portfolio_versions`. The runtime service account holds object-create and
+  object-view IAM only, so saved snapshots stay immutable.
+
+A save runs in a Firestore transaction and is refused if the base version or
+latest portfolio version has moved since, or if it breaks a rule, most of them
+in `src/data/household.ts`.
+
+Changing the household's shape needs no database migration. A change older
+versions cannot be read under appends a step to `src/data/shapes.ts`, which
+carries them forward on read. So does one an older build would misread by
+dropping what it adds; the step makes that build refuse the new shape instead.
+Composite indexes are managed in infrastructure-as-code, as `AGENTS.md` and
+`docs/deploying.md` set out.
 
 ## Signing in
 
-Every deployment sits behind Vercel Authentication, so only someone signed in to
-Vercel with access to the project reaches the app at all. Behind that is one
-password, and no user table. `APP_PASSWORD_HASH` is its scrypt hash, and
-`SESSION_PASSWORD` seals the session cookie. To make the hash without the
-password showing:
+Production sits behind Cloud Run Identity-Aware Proxy (IAP) with IAM invoker
+enforcement enabled, so only an allowlisted Google account reaches the app at
+all. Behind that is one password, and no user table. `APP_PASSWORD_HASH` is its
+scrypt hash, and `SESSION_PASSWORD` seals the session cookie. To make the hash
+without the password showing:
 
 ```bash
 read -rs PASSWORD && printf %s "$PASSWORD" | bun run hash-password
 ```
 
 A session lives only in its cookie, sealed with a digest of the hash, so
-rotating either value and redeploying signs everyone out.
+rotating either secret in Secret Manager and rolling a fresh Cloud Run revision
+signs everyone out.
 
 ## Deploying
 
-Vercel projects `exactis` (from `main`) and `exactis-dev` (from `dev`), each on
-its own Neon branch. Migrations are applied by hand before the deploy that needs
-them, and the app connects as a role holding only the grants its queries need.
-[`docs/deploying.md`](docs/deploying.md) has the setup and the runbook.
+Cloud Run (`europe-north2`), built and deployed keylessly from `main` by
+`.github/workflows/ci.yml` via Workload Identity Federation (`build-image` →
+`deploy`), gated by `scripts/deploy-ignore.sh`.
+[`docs/deploying.md`](docs/deploying.md) has the setup, required Environment
+secrets, secret rotation procedure and local emulator runbook.
 
 ## Working on it
 

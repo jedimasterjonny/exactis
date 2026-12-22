@@ -131,11 +131,18 @@ imported. A test that asserts nothing fails, and test order is shuffled.
   on a missing `document` rather than misreporting.
 
 `e2e/` is a second suite, run by `bun run test:e2e`. It serves the last
-`bun run build` with `next start` and drives it over HTTP, as a browser with
-JavaScript off would, so it reaches what the unit suite mocks: the proxy as Next
-runs it, a server action posted from a form, and the cookie that action sets. It
-needs a build, so it runs in CI after one rather than in a hook. Anything the
-server writes to stderr fails it, as console output fails a unit test.
+`bun run build` directly via `.next/standalone/server.js` (with every GCP
+environment variable poisoned so local ADC credentials can never be reached) and
+drives it over HTTP, as a browser with JavaScript off would, so it reaches what
+the unit suite mocks: the proxy as Next runs it, a server action posted from a
+form, and the cookie that action sets. It needs a build, so it runs in CI after
+one rather than in a hook. Anything the server writes to stderr fails it, as
+console output fails a unit test.
+
+Unit tests (`bun run test:coverage`) stay pure in-process and Java-free using
+the strict invariant-checking in-memory Firestore and GCS fake in
+`src/db/memory.fixture.ts`, so pre-push hooks and per-commit CI runners need no
+emulator or JDK.
 
 # Components
 
@@ -192,33 +199,37 @@ section, since a rule stated in four places drifted in the one a change missed.
 `README.md` and `TODO.md` point at it rather than restating it: the one tours
 the app around the engine, and the other lists what the model does not yet hold.
 
-# Migrations
+# Store schema and indexes
 
-A change to the table is a migration, written with `bun run db:generate` and
-committed with the change. Whatever drizzle-kit cannot write, such as a trigger,
-is written into it by hand, with `db:generate --custom` for a migration that
-holds nothing else. The suite applies every migration to PGlite, so one that
-does not apply fails before it reaches a database.
+There are no SQL migrations. Changes to the household document shape append a
+step to `src/data/shapes.ts` so older versions carry forward on read and older
+builds refuse newer shapes.
 
-A migration is applied before the deploy that needs it, as `docs/deploying.md`
-sets out, so the code already deployed runs against the migrated table in
-between. A migration therefore never takes away or tightens what that code
-relies on. A new column is nullable or defaulted. A column is dropped or renamed
-only once no deployed code uses it, and constrained only once all deployed code
-meets the constraint, each in a later migration.
+Persistence is split across two Firestore Standard databases and one GCS bucket:
 
-The deployed app connects as `exactis_app`, which holds only the grants its
-queries need. A migration that adds a table grants the role what its queries
-need on it, in the same migration, and only where the role exists, since PGlite
-and branches older than the role have none:
+- `(default)` holds append-only `household_versions` and `portfolio_versions`
+  documents keyed by zero-padded 10-digit version numbers (`pad10`). The Cloud
+  Run runtime service account has append-only IAM (`get`, `list`, `create` — no
+  `update` or `delete`), so code targeting `(default)` must only create new
+  documents via `tx.create()` and never update or delete them.
+- `scenarios` holds mutable scenario `branches`, version `streams` and
+  `tombstones`. Deleting a scenario atomically records a tombstone and removes
+  the branch summary before calling `recursiveDelete` on the stream.
+- Binary `.portfolio` blobs are written to unique GCS paths
+  (`portfolio/{pad10(v)}-{uuid}.portfolio`) with `ifGenerationMatch: 0` before
+  their `portfolio_versions` metadata document is created, and downloads pin the
+  recorded `generation`. Runtime IAM grants object-create and object-view only.
+- `src/db/client.ts` fails closed unless `EXACTIS_USE_LIVE_GCP=1` is set (Cloud
+  Run only) or both `FIRESTORE_EMULATOR_HOST` and `STORAGE_EMULATOR_HOST` are
+  present. Never set `EXACTIS_USE_LIVE_GCP=1` in tests or local dev config.
 
-```sql
-DO $$ BEGIN
-	IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'exactis_app') THEN
-		GRANT SELECT, INSERT ON "a_new_table" TO exactis_app;
-	END IF;
-END $$;
-```
+Any new Firestore query that requires a composite index must be added to
+infrastructure-as-code and applied before the commit that runs the query lands
+on `main`. Keep `src/db/memory.fixture.ts` aligned with real Firestore and GCS
+invariants (valid doc IDs, no `undefined` or nested arrays, 1 MiB document
+limit, reads before writes in transactions, inequality-first `orderBy`,
+append-only `(default)` WORM, and GCS `ifGenerationMatch: 0` / generation
+checks).
 
 # Commit hygiene
 
