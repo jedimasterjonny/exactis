@@ -1,35 +1,35 @@
-import type { SQL } from "drizzle-orm";
-
-import {
-  and,
-  asc,
-  between,
-  desc,
-  eq,
-  gt,
-  inArray,
-  lte,
-  ne,
-  sql,
-} from "drizzle-orm";
-import * as z from "zod";
+import { Timestamp } from "@google-cloud/firestore";
+import { randomUUID } from "node:crypto";
 
 import type { Kept } from "@/data/household";
 import type { Month } from "@/data/schedule";
-import type { Database } from "@/db/client";
+import type { Database, FirestoreCollection, FirestoreDb } from "@/db/client";
+import type { DecisionKind } from "@/db/schema";
 
 import { stamped } from "@/data/shapes";
 import { queried } from "@/db/queried";
-import { householdVersions, portfolioFiles } from "@/db/schema";
+import {
+  branchId,
+  collections,
+  compressHousehold,
+  decompressHousehold,
+  householdMetadata,
+  householdVersionDoc,
+  monotonicTimestamp,
+  monthCode,
+  nextCloseStarts,
+  pad10,
+  portfolioVersionDoc,
+  scenarioBranchDoc,
+  scenarioVersionDoc,
+} from "@/db/schema";
 import { Refusal } from "@/lib/answer";
 import { monthsBetween } from "@/lib/months";
 
 // A decision kept on a scenario: which it was, the reason given for it,
 // or null where none was, and when it was kept.
 export interface Decided {
-  readonly decision: NonNullable<
-    (typeof householdVersions.$inferSelect)["decision"]
-  >;
+  readonly decision: DecisionKind;
   readonly reason: null | string;
   readonly savedAt: Date;
 }
@@ -60,25 +60,19 @@ export interface Version {
   readonly version: number;
 }
 
-// The highest next id as the store hands it back: the one row an
-// aggregate makes, holding a whole number.
-const highestOf = z.tuple([
-  z.object({ highest: z.number().int().nonnegative() }),
-]);
-
-// Every query below names the branch it reads or writes, the household
-// being the scenario with no name, and none defaults it, so a branch
-// forgotten is a type error rather than a save written to the household.
-// Each is run through queried, so none fails with its values.
+interface PreparedPayload {
+  readonly closedMonth: null | number;
+  readonly householdGz: Uint8Array<ArrayBuffer>;
+  readonly nextId: number;
+  readonly rateSet: null | string;
+}
 
 // Keeps a decision on a scenario as the version after the one read: that
-// version copied whole, the household as the store holds it and so with
-// the shape it was stamped with, through no chain, and the decision and
-// the reason given, or none, set on the copy. When another save has kept
-// the version after first, or the version read has gone, the scenario
-// changed after it was read, so the decision is refused and nothing is
-// written, as a save is. The household takes no decision; asking it to
-// is a bug, so it fails here before the store is asked.
+// version copied whole as raw gzipped bytes (preserving whatever shape it
+// was stored with) and the decision and reason set on the copy. Refuses
+// when the scenario moved or was dropped since it was read. The household
+// takes no decision; asking it to is a bug, so it fails here before the
+// store is asked.
 export async function decideScenario(
   db: Database,
   { scenario, version }: Read,
@@ -87,65 +81,114 @@ export async function decideScenario(
   if (scenario === "") {
     throw new Error("The household takes no decision");
   }
-  const rows = await queried(
-    db
-      .insert(householdVersions)
-      .select(
-        db
-          .select({
-            decision: sql<typeof decision>`${decision}`.as("decision"),
-            household: householdVersions.household,
-            reason: sql<null | string>`${reason}`.as("reason"),
-            savedAt: sql<Date>`now()`.as("saved_at"),
-            scenario: householdVersions.scenario,
-            version: sql<number>`${householdVersions.version} + 1`.as(
-              "version",
-            ),
-          })
-          .from(householdVersions)
-          .where(
-            and(
-              eq(householdVersions.scenario, scenario),
-              eq(householdVersions.version, version),
-            ),
-          ),
-      )
-      .onConflictDoNothing()
-      .returning({ version: householdVersions.version }),
+  const didDecide = await queried(
+    "household.decideScenario",
+    db.scenarios.runTransaction(async (tx) => {
+      const branchRef = db.scenarios
+        .collection(collections.branches)
+        .doc(branchId(scenario));
+      const branchSnap = await tx.getDoc(branchRef);
+      if (!branchSnap.isPresent) {
+        return false;
+      }
+      const branch = scenarioBranchDoc.parse(branchSnap.data());
+      if (branch.latestVersion !== version) {
+        return false;
+      }
+      const versionsCol = scenarioVersions(db.scenarios, branch.streamId);
+      const prevSnap = await tx.getDoc(versionsCol.doc(pad10(version)));
+      const prev = scenarioVersionDoc.parse(prevSnap.data());
+      const nextVersion = version + 1;
+      const savedAt = monotonicTimestamp(new Date(), branch.latestSavedAt);
+      tx.update(branchRef, {
+        latestDecision: decision,
+        latestSavedAt: savedAt,
+        latestVersion: nextVersion,
+      });
+      tx.create(versionsCol.doc(pad10(nextVersion)), {
+        closedMonth: prev.closedMonth,
+        decision,
+        householdGz: prev.householdGz,
+        rateSet: prev.rateSet,
+        reason,
+        savedAt,
+        scenario,
+        version: nextVersion,
+      });
+      return true;
+    }),
   );
-  if (rows.length === 0) {
+  if (!didDecide) {
     throw new Refusal(
       "The scenario changed while this was being decided, so nothing was",
     );
   }
 }
 
-// Drops every version of a scenario, its decisions with them. The
-// household is never dropped, which the trigger holds too; asking to is
-// a bug, so it fails here before the store is asked.
+// Drops every version of a scenario, its decisions with them, by atomically
+// detaching its branch pointer into a tombstone and then recursively
+// deleting the detached stream so same-name recreation cannot race with
+// cleanup and deletion is immune to Firestore's 500-write batch cap. The
+// household is never dropped; asking to is a bug.
 export async function dropScenario(db: Database, name: string): Promise<void> {
   if (name === "") {
     throw new Error("The household is never dropped");
   }
+  const streamId = await queried(
+    "household.dropScenario",
+    db.scenarios.runTransaction(async (tx) => {
+      const branchRef = db.scenarios
+        .collection(collections.branches)
+        .doc(branchId(name));
+      const branchSnap = await tx.getDoc(branchRef);
+      if (!branchSnap.isPresent) {
+        return null;
+      }
+      const branch = scenarioBranchDoc.parse(branchSnap.data());
+      tx.delete(branchRef);
+      tx.create(
+        db.scenarios.collection(collections.tombstones).doc(branch.streamId),
+        { deletedAt: Timestamp.fromDate(new Date()) },
+      );
+      return branch.streamId;
+    }),
+  );
+  if (streamId === null) {
+    return;
+  }
   await queried(
-    db.delete(householdVersions).where(eq(householdVersions.scenario, name)),
+    "household.dropScenario.versions",
+    db.scenarios.recursiveDelete(
+      db.scenarios.collection(collections.streams).doc(streamId),
+    ),
+  );
+  await queried(
+    "household.dropScenario.tombstone",
+    db.scenarios.collection(collections.tombstones).doc(streamId).delete(),
   );
 }
 
 // Keeps the household as the version after the one the save read on its
-// branch, stamped with the shape it is kept in, so a later app can carry
-// it into its own. When another save has kept that version first, or
-// when portfolioVersion is given and portfolio_files has moved past it,
-// what this one worked out is from state that is gone, so it is refused
-// and nothing is written. A new scenario's first version is kept after
-// none, so a second scenario of the same name is refused the same way.
+// branch, stamped with the shape it is kept in. On the household branch
+// (`""`), runs a phantom-safe append-only `(default)` transaction that
+// optionally gates atomically on `portfolio_versions` still standing at
+// `portfolioVersion`. On a scenario branch, updates `branches/{branchId}`
+// and creates the next version under its `streamId`.
 export async function keepAfter(
   db: Database,
   read: Read & { readonly portfolioVersion?: number },
   household: Kept,
 ): Promise<void> {
-  const rows = await writeAfter(db, read, household);
-  if (rows.length === 0) {
+  const kept = stamped(household);
+  const payload = {
+    householdGz: compressHousehold(kept),
+    ...householdMetadata(kept),
+  };
+  const didWrite =
+    read.scenario === ""
+      ? await writeHouseholdAfter(db.household, read, payload)
+      : await writeScenarioAfter(db.scenarios, read, payload);
+  if (!didWrite) {
     throw new Refusal(
       "The household changed while this was being saved, so nothing was",
     );
@@ -154,150 +197,157 @@ export async function keepAfter(
 
 // Each scenario kept, the household not among them, in order of name,
 // as its latest version stands: the name, the decision that version
-// carries, or null for a scenario still open, and when it was saved, so
-// one saved to since a decision, as by an app from before decisions,
-// reads as open. One query, reading no document.
+// carries, or null for a scenario still open, and when it was saved.
 export async function listScenarios(db: Database): Promise<readonly Listed[]> {
-  return queried(
-    db
-      .selectDistinctOn([householdVersions.scenario], {
-        decision: householdVersions.decision,
-        name: householdVersions.scenario,
-        savedAt: householdVersions.savedAt,
-      })
-      .from(householdVersions)
-      .where(ne(householdVersions.scenario, ""))
-      .orderBy(
-        asc(householdVersions.scenario),
-        desc(householdVersions.version),
-      ),
+  const snap = await queried(
+    "household.listScenarios",
+    db.scenarios.collection(collections.branches).orderBy("name", "asc").get(),
   );
+  return snap.docs.map((doc) => {
+    const parsed = scenarioBranchDoc.parse(doc.data());
+    return {
+      decision: parsed.latestDecision,
+      name: parsed.name,
+      savedAt: parsed.latestSavedAt.toDate(),
+    };
+  });
 }
 
 // The version of the branch the CMA-derived rates stood at by the moment
 // given, and when it was saved: the last one saved by then that ran on
-// them, or the first one to where none by then did, as in a branch
-// younger than the moment or one that chose them since, so a comparison
-// has the oldest rates there are to go back to. A version that ran on
-// them is one they derived from, since the household refuses them
-// otherwise, which a version merely holding a CMA, a curve and a target
-// allocation is not: its categories may not all have a class yet. Null
-// while none ran on them. A scenario with no version saved by the
-// moment did not exist then, so the household's version as of it is
-// read in its place, which is what the scenario was made from. The
-// filter on rateSet reads the stored document in SQL, outside the chain
-// of shapes, so a step that renames or moves rateSet changes this query
-// too.
+// them, or the first one to where none by then did. A scenario with no
+// version saved by the moment did not exist then, so the household's
+// version as of it is read in its place.
 export async function readAsOf(
   db: Database,
   scenario: string,
   at: Date,
 ): Promise<null | (Version & { readonly savedAt: Date })> {
-  const columns = {
-    household: householdVersions.household,
-    savedAt: householdVersions.savedAt,
-    version: householdVersions.version,
-  };
-  const branch = eq(householdVersions.scenario, scenario);
-  const derived: SQL = sql`${householdVersions.household} ->> 'rateSet' = 'cma'`;
-  const [kept] = await queried(
-    db
-      .select(columns)
-      .from(householdVersions)
-      .where(and(branch, derived, lte(householdVersions.savedAt, at)))
-      .orderBy(desc(householdVersions.version))
-      .limit(1),
+  const target = await versionCollectionOf(db, scenario);
+  if (target === null) {
+    return readAsOf(db, "", at);
+  }
+  const atTimestamp = Timestamp.fromDate(at);
+  const keptSnap = await queried(
+    "household.readAsOf",
+    target
+      .where("rateSet", "==", "cma")
+      .where("savedAt", "<=", atTimestamp)
+      .orderBy("savedAt", "desc")
+      .orderBy("version", "desc")
+      .limit(1)
+      .get(),
   );
-  if (kept !== undefined) {
-    return kept;
+  const [keptDoc] = keptSnap.docs;
+  if (keptDoc !== undefined) {
+    return parseDatedVersion(scenario, keptDoc.data());
   }
   if (scenario !== "") {
-    const [since] = await queried(
-      db
-        .select({ version: householdVersions.version })
-        .from(householdVersions)
-        .where(and(branch, lte(householdVersions.savedAt, at)))
-        .limit(1),
+    const sinceSnap = await queried(
+      "household.readAsOf.since",
+      target.where("savedAt", "<=", atTimestamp).limit(1).get(),
     );
-    if (since === undefined) {
+    if (sinceSnap.docs.length === 0) {
       return readAsOf(db, "", at);
     }
   }
-  const [first] = await queried(
-    db
-      .select(columns)
-      .from(householdVersions)
-      .where(and(branch, derived))
-      .orderBy(asc(householdVersions.version))
-      .limit(1),
+  const firstSnap = await queried(
+    "household.readAsOf.first",
+    target
+      .where("rateSet", "==", "cma")
+      .orderBy("version", "asc")
+      .limit(1)
+      .get(),
   );
-  return first ?? null;
+  const [firstDoc] = firstSnap.docs;
+  return firstDoc === undefined
+    ? null
+    : parseDatedVersion(scenario, firstDoc.data());
 }
 
-// The version the close of a month kept on the branch, or null where no
-// version holds it. A close writes the month its balances are as of and
-// the progress point for it together, so a version matching the month
-// on both is one a close of it wrote or one saved after it before the
-// next; a first save, which records no point, and a point imported from
-// a sheet, as of no month the balances were, match on neither. The walk
-// goes back from the latest version matching, past every version
-// matching before it, to the first of that unbroken run, so a month
-// closed again later, or an import that took the balances back to it,
-// reads the latest run rather than the first close of the month ever
-// kept. The filter reads the stored document in SQL, outside the chain
-// of shapes, so a step that renames or moves asOf or points changes
-// this query too.
-// ponytail: a scan of the branch's versions, as readAsOf's; an index on
-// the two fields once the versions run to thousands.
+// The version the close of a month kept on the branch (the first of the
+// latest unbroken run holding that close), or null where no version holds
+// it. Looked up in O(1) via the branch's carried-forward `closeStarts` map.
 export async function readClosed(
   db: Database,
   scenario: string,
   month: Month,
 ): Promise<null | Version> {
-  const { household, version } = householdVersions;
-  const branch = eq(householdVersions.scenario, scenario);
-  const closed = sql`${JSON.stringify(month)}::jsonb`;
-  const closes: SQL = sql`${household} -> 'asOf' = ${closed} and ${household} -> 'points' -> -1 -> 'month' = ${closed}`;
-  const latest = sql`(select max(${version}) from ${householdVersions} where ${branch} and ${closes})`;
-  const broken = sql`(select coalesce(max(${version}), 0) from ${householdVersions} where ${branch} and ${version} < ${latest} and (${closes}) is not true)`;
-  const [first] = await queried(
-    db
-      .select({ household, version })
-      .from(householdVersions)
-      .where(and(branch, lte(version, latest), gt(version, broken)))
-      .orderBy(asc(version))
-      .limit(1),
+  const key = String(monthCode(month));
+  if (scenario === "") {
+    const latestSnap = await queried(
+      "household.readClosed.head",
+      db.household
+        .collection(collections.householdVersions)
+        .orderBy("version", "desc")
+        .limit(1)
+        .get(),
+    );
+    const [latestDoc] = latestSnap.docs;
+    if (latestDoc === undefined) {
+      return null;
+    }
+    const latest = householdVersionDoc.parse(latestDoc.data());
+    const startVersion = latest.closeStarts[key];
+    if (startVersion === undefined) {
+      return null;
+    }
+    if (startVersion === latest.version) {
+      return {
+        household: decompressHousehold(latest.householdGz),
+        version: latest.version,
+      };
+    }
+    const snap = await queried(
+      "household.readClosed.version",
+      db.household
+        .collection(collections.householdVersions)
+        .doc(pad10(startVersion))
+        .get(),
+    );
+    const found = householdVersionDoc.parse(snap.data());
+    return {
+      household: decompressHousehold(found.householdGz),
+      version: found.version,
+    };
+  }
+  const branchSnap = await queried(
+    "household.readClosed.branch",
+    db.scenarios.collection(collections.branches).doc(branchId(scenario)).get(),
   );
-  return first ?? null;
+  if (!branchSnap.isPresent) {
+    return null;
+  }
+  const branch = scenarioBranchDoc.parse(branchSnap.data());
+  const startVersion = branch.closeStarts[key];
+  if (startVersion === undefined) {
+    return null;
+  }
+  const snap = await queried(
+    "household.readClosed.version",
+    scenarioVersions(db.scenarios, branch.streamId)
+      .doc(pad10(startVersion))
+      .get(),
+  );
+  const found = scenarioVersionDoc.parse(snap.data());
+  return {
+    household: decompressHousehold(found.householdGz),
+    version: found.version,
+  };
 }
 
-// The versions the closes of the months from one to another kept on
-// the branch, both ends among them, each with the month it closed,
-// oldest month first, a month no version holds the close of left out:
-// for each, the first of the latest unbroken run of versions holding
-// it, as readClosed reads one. One query marks each version of the
-// branch with the month of the span it is a close of, where its asOf is
-// that month and the same as its last point's month, compared in SQL as
-// readClosed compares them, and hands back only the versions from the
-// first close of a month of the span to the last, since no version
-// before or after them can start, carry or break such a month's latest
-// run. The runs are then walked in JS. The documents of the versions
-// picked are read in a second query, by key, and with none picked it is
-// not run. The fields are read in SQL outside the chain of shapes, as
-// readClosed's are, so a step that renames or moves asOf or points
-// changes this query too.
-// ponytail: a scan of the branch's versions, each document read for
-// its asOf and last point. No bound on the scan is sound, since a
-// version of any age can start a month's latest run, as one an import
-// took the balances back to does; an index on the two fields, as
-// readClosed's would want, once the versions run to thousands.
+// The versions the closes of the months from one to another kept on the
+// branch, both ends inclusive, oldest month first, using `closeStarts` and
+// a single batched `getAll` read when any months match.
 export async function readCloses(
   db: Database,
   scenario: string,
   { from, to }: { readonly from: Month; readonly to: Month },
 ): Promise<readonly (Version & { readonly month: Month })[]> {
-  const { household, version } = householdVersions;
-  const branch = eq(householdVersions.scenario, scenario);
+  const head = await readCloseStartsHead(db, scenario);
+  if (head === null) {
+    return [];
+  }
   const span = Array.from(
     { length: monthsBetween(from, to) + 1 },
     (_, offset) => ({
@@ -305,116 +355,68 @@ export async function readCloses(
       year: from.year + Math.floor((from.month + offset) / 12),
     }),
   );
-  const months = sql`array[${sql.join(
-    span.map((month) => sql`${JSON.stringify(month)}::jsonb`),
-    sql`, `,
-  )}]`;
-  const asOf = sql`${household} -> 'asOf'`;
-  const point = sql`${household} -> 'points' -> -1 -> 'month'`;
-  const closes = sql<
-    null | number
-  >`case when ${asOf} = ${point} then array_position(${months}, ${asOf}) end`;
-  const marked = db
-    .select({ closes: closes.as("closes"), version })
-    .from(householdVersions)
-    .where(branch)
-    .as("marked");
-  const bounded = db
-    .select({
-      closes: marked.closes,
-      first:
-        sql<number>`min(${marked.version}) filter (where ${marked.closes} is not null) over ()`.as(
-          "first",
-        ),
-      last: sql<number>`max(${marked.version}) filter (where ${marked.closes} is not null) over ()`.as(
-        "last",
-      ),
-      version: marked.version,
-    })
-    .from(marked)
-    .as("bounded");
-  const rows = await queried(
-    db
-      .select({ closes: bounded.closes, version: bounded.version })
-      .from(bounded)
-      .where(between(bounded.version, bounded.first, bounded.last))
-      .orderBy(asc(bounded.version)),
-  );
-  const starts = new Map<number, number>();
-  let running: null | number = null;
-  let start = 0;
-  for (const row of rows) {
-    if (row.closes === null) {
-      running = null;
-    } else {
-      if (row.closes !== running) {
-        running = row.closes;
-        start = row.version;
-      }
-      starts.set(row.closes, start);
-    }
-  }
-  const picked = span.flatMap((month, place) => {
-    const first = starts.get(place + 1);
-    return first === undefined ? [] : [{ month, version: first }];
+  const picked = span.flatMap((month) => {
+    const version = head.closeStarts[String(monthCode(month))];
+    return version === undefined ? [] : [{ month, version }];
   });
   if (picked.length === 0) {
     return [];
   }
-  const documents = await queried(
-    db
-      .select({ household, version })
-      .from(householdVersions)
-      .where(
-        and(
-          branch,
-          inArray(
-            version,
-            picked.map((each) => each.version),
-          ),
-        ),
-      ),
+  const snaps = await queried(
+    "household.readCloses.versions",
+    head.targetDb.getAll(
+      ...picked.map(({ version }) => head.versionsCol.doc(pad10(version))),
+    ),
   );
-  const kept = new Map(documents.map((row) => [row.version, row.household]));
+  const kept = new Map(
+    snaps.map((snap) => {
+      const parsed = parseDatedVersion(scenario, snap.data());
+      return [parsed.version, parsed.household] as const;
+    }),
+  );
   return picked.map((each) => ({ ...each, household: kept.get(each.version) }));
 }
 
-// The first version kept on the branch, or null before anything is. A
-// scenario's is the copy it was made from, which stays until the
-// scenario is dropped, so what it was made from is read back off it.
+// The first version kept on the branch, or null before anything is.
 export async function readFirst(
   db: Database,
   scenario: string,
 ): Promise<null | Version> {
-  return readEnd(db, scenario, asc);
+  return readEnd(db, scenario, "asc");
 }
 
 // The highest next id any branch's latest version holds, the household's
-// and every scenario's, decided or not, or nought where nothing is kept:
-// past every id a branch has given out, since each branch's next only
-// counts up. One query, reading the documents of the latest versions
-// alone, as listScenarios picks them. It reads next in SQL, outside the
-// chain of shapes, so a step that renames or moves next changes this
-// query too.
+// and every scenario's, decided or not, or nought where nothing is kept.
 export async function readHighestNext(db: Database): Promise<number> {
-  const { household, scenario, version } = householdVersions;
-  const latest = db
-    .selectDistinctOn([scenario], { scenario, version })
-    .from(householdVersions)
-    .orderBy(asc(scenario), desc(version))
-    .as("latest");
-  const rows = await queried(
-    db
-      .select({
-        highest: sql<number>`coalesce(max((${household} ->> 'next')::int), 0)`,
-      })
-      .from(householdVersions)
-      .innerJoin(
-        latest,
-        and(eq(scenario, latest.scenario), eq(version, latest.version)),
-      ),
-  );
-  return highestOf.parse(rows)[0].highest;
+  const [householdSnap, scenarioSnap] = await Promise.all([
+    queried(
+      "household.readHighestNext.household",
+      db.household
+        .collection(collections.householdVersions)
+        .orderBy("version", "desc")
+        .limit(1)
+        .get(),
+    ),
+    queried(
+      "household.readHighestNext.scenarios",
+      db.scenarios
+        .collection(collections.branches)
+        .orderBy("latestNext", "desc")
+        .limit(1)
+        .get(),
+    ),
+  ]);
+  const [householdDoc] = householdSnap.docs;
+  const [scenarioDoc] = scenarioSnap.docs;
+  const householdNext =
+    householdDoc === undefined
+      ? 0
+      : householdVersionDoc.parse(householdDoc.data()).nextId;
+  const scenarioNext =
+    scenarioDoc === undefined
+      ? 0
+      : scenarioBranchDoc.parse(scenarioDoc.data()).latestNext;
+  return Math.max(householdNext, scenarioNext);
 }
 
 // The latest version kept on the branch, or null before anything is.
@@ -422,94 +424,302 @@ export async function readLatest(
   db: Database,
   scenario: string,
 ): Promise<null | Version> {
-  return readEnd(db, scenario, desc);
+  return readEnd(db, scenario, "desc");
 }
 
-// The version at one end of the branch, the versions ordered as given,
-// with the decision it carries where it is one, or null before anything
-// is kept there.
-async function readEnd(
-  db: Database,
+function parseDatedVersion(
   scenario: string,
-  ordered: typeof asc,
-): Promise<null | Version> {
-  const [row] = await queried(
-    db
-      .select({
-        decision: householdVersions.decision,
-        household: householdVersions.household,
-        reason: householdVersions.reason,
-        savedAt: householdVersions.savedAt,
-        version: householdVersions.version,
-      })
-      .from(householdVersions)
-      .where(eq(householdVersions.scenario, scenario))
-      .orderBy(ordered(householdVersions.version))
-      .limit(1),
-  );
-  if (row === undefined) {
-    return null;
+  data: Record<string, unknown> | undefined,
+): Version & { readonly savedAt: Date } {
+  if (scenario === "") {
+    const parsed = householdVersionDoc.parse(data);
+    return {
+      household: decompressHousehold(parsed.householdGz),
+      savedAt: parsed.savedAt.toDate(),
+      version: parsed.version,
+    };
   }
-  const { decision, household, reason, savedAt, version } = row;
+  const parsed = scenarioVersionDoc.parse(data);
   return {
-    household,
-    version,
-    ...(decision !== null && { decided: { decision, reason, savedAt } }),
+    household: decompressHousehold(parsed.householdGz),
+    savedAt: parsed.savedAt.toDate(),
+    version: parsed.version,
   };
 }
 
-// Writes the next household version either unconditionally (guarded by
-// primary key conflict alone) or atomically conditioned on
-// portfolio_files still standing at portfolioVersion.
-async function writeAfter(
+async function readCloseStartsHead(
   db: Database,
+  scenario: string,
+): Promise<null | {
+  readonly closeStarts: Readonly<Record<string, number>>;
+  readonly targetDb: FirestoreDb;
+  readonly versionsCol: FirestoreCollection;
+}> {
+  if (scenario === "") {
+    const versionsCol = db.household.collection(collections.householdVersions);
+    const snap = await queried(
+      "household.readCloses.head",
+      versionsCol.orderBy("version", "desc").limit(1).get(),
+    );
+    const [doc] = snap.docs;
+    if (doc === undefined) {
+      return null;
+    }
+    return {
+      closeStarts: householdVersionDoc.parse(doc.data()).closeStarts,
+      targetDb: db.household,
+      versionsCol,
+    };
+  }
+  const branchSnap = await queried(
+    "household.readCloses.branch",
+    db.scenarios.collection(collections.branches).doc(branchId(scenario)).get(),
+  );
+  if (!branchSnap.isPresent) {
+    return null;
+  }
+  const branch = scenarioBranchDoc.parse(branchSnap.data());
+  return {
+    closeStarts: branch.closeStarts,
+    targetDb: db.scenarios,
+    versionsCol: scenarioVersions(db.scenarios, branch.streamId),
+  };
+}
+
+async function readEnd(
+  db: Database,
+  scenario: string,
+  direction: "asc" | "desc",
+): Promise<null | Version> {
+  if (scenario === "") {
+    const snap = await queried(
+      "household.readEnd",
+      db.household
+        .collection(collections.householdVersions)
+        .orderBy("version", direction)
+        .limit(1)
+        .get(),
+    );
+    const [doc] = snap.docs;
+    if (doc === undefined) {
+      return null;
+    }
+    const parsed = householdVersionDoc.parse(doc.data());
+    return {
+      household: decompressHousehold(parsed.householdGz),
+      version: parsed.version,
+    };
+  }
+  const branchSnap = await queried(
+    "household.readEnd.branch",
+    db.scenarios.collection(collections.branches).doc(branchId(scenario)).get(),
+  );
+  if (!branchSnap.isPresent) {
+    return null;
+  }
+  const branch = scenarioBranchDoc.parse(branchSnap.data());
+  const snap = await queried(
+    "household.readEnd",
+    scenarioVersions(db.scenarios, branch.streamId)
+      .orderBy("version", direction)
+      .limit(1)
+      .get(),
+  );
+  const [doc] = snap.docs;
+  if (doc === undefined) {
+    return null;
+  }
+  const parsed = scenarioVersionDoc.parse(doc.data());
+  const { decision, householdGz, reason, savedAt, version } = parsed;
+  return {
+    household: decompressHousehold(householdGz),
+    version,
+    ...(decision !== null && {
+      decided: { decision, reason, savedAt: savedAt.toDate() },
+    }),
+  };
+}
+
+function scenarioVersions(
+  scenarios: FirestoreDb,
+  streamId: string,
+): FirestoreCollection {
+  return scenarios
+    .collection(collections.streams)
+    .doc(streamId)
+    .collection(collections.versions);
+}
+
+async function versionCollectionOf(
+  db: Database,
+  scenario: string,
+): Promise<FirestoreCollection | null> {
+  if (scenario === "") {
+    return db.household.collection(collections.householdVersions);
+  }
+  const branchSnap = await queried(
+    "household.readAsOf.branch",
+    db.scenarios.collection(collections.branches).doc(branchId(scenario)).get(),
+  );
+  if (!branchSnap.isPresent) {
+    return null;
+  }
+  const branch = scenarioBranchDoc.parse(branchSnap.data());
+  return scenarioVersions(db.scenarios, branch.streamId);
+}
+
+async function writeHouseholdAfter(
+  householdDb: FirestoreDb,
   {
     portfolioVersion,
-    scenario,
     version,
-  }: Read & { readonly portfolioVersion?: number },
-  household: Kept,
-): Promise<readonly { readonly version: number }[]> {
-  if (portfolioVersion === undefined) {
-    return queried(
-      db
-        .insert(householdVersions)
-        .values({
-          household: stamped(household),
-          scenario,
-          version: version + 1,
-        })
-        .onConflictDoNothing()
-        .returning({ version: householdVersions.version }),
-    );
-  }
-  const currentPortfolio = db
-    .select({
-      latest: sql<number>`coalesce(max(${portfolioFiles.version}), 0)`.as(
-        "latest",
-      ),
-    })
-    .from(portfolioFiles)
-    .as("current_portfolio");
+  }: { readonly portfolioVersion?: number; readonly version: number },
+  payload: PreparedPayload,
+): Promise<boolean> {
   return queried(
-    db
-      .insert(householdVersions)
-      .select(
-        db
-          .select({
-            decision: sql<null>`null::text`.as("decision"),
-            household: sql<unknown>`${JSON.stringify(
-              stamped(household),
-            )}::jsonb`.as("household"),
-            reason: sql<null>`null::text`.as("reason"),
-            savedAt: sql<Date>`now()`.as("saved_at"),
-            scenario: sql<string>`${scenario}::text`.as("scenario"),
-            version: sql<number>`${version + 1}::integer`.as("version"),
-          })
-          .from(currentPortfolio)
-          .where(eq(currentPortfolio.latest, portfolioVersion)),
-      )
-      .onConflictDoNothing()
-      .returning({ version: householdVersions.version }),
+    "household.keepAfter",
+    householdDb.runTransaction(async (tx) => {
+      const versionsCol = householdDb.collection(collections.householdVersions);
+      const nextVersion = version + 1;
+      const nextRef = versionsCol.doc(pad10(nextVersion));
+      const latestSnap = await tx.getQuery(
+        versionsCol.orderBy("version", "desc").limit(1),
+      );
+      const nextSnap = await tx.getDoc(nextRef);
+      if (portfolioVersion !== undefined) {
+        const portfolioCol = householdDb.collection(
+          collections.portfolioVersions,
+        );
+        const latestPortfolioSnap = await tx.getQuery(
+          portfolioCol.orderBy("version", "desc").limit(1),
+        );
+        const nextPortfolioSnap = await tx.getDoc(
+          portfolioCol.doc(pad10(portfolioVersion + 1)),
+        );
+        const [latestPortfolioDoc] = latestPortfolioSnap.docs;
+        const currentPortfolioVersion =
+          latestPortfolioDoc === undefined
+            ? 0
+            : portfolioVersionDoc.parse(latestPortfolioDoc.data()).version;
+        if (
+          nextPortfolioSnap.isPresent ||
+          currentPortfolioVersion !== portfolioVersion
+        ) {
+          return false;
+        }
+      }
+      const [latestDoc] = latestSnap.docs;
+      const prev =
+        latestDoc === undefined
+          ? null
+          : householdVersionDoc.parse(latestDoc.data());
+      if (nextSnap.isPresent || (prev?.version ?? 0) !== version) {
+        return false;
+      }
+      const savedAt = monotonicTimestamp(new Date(), prev?.savedAt);
+      const closeStarts = nextCloseStarts(prev?.closeStarts ?? {}, {
+        closedMonth: payload.closedMonth,
+        previousClosed: prev?.closedMonth ?? null,
+        version: nextVersion,
+      });
+      tx.create(nextRef, {
+        closedMonth: payload.closedMonth,
+        closeStarts,
+        householdGz: payload.householdGz,
+        nextId: payload.nextId,
+        rateSet: payload.rateSet,
+        savedAt,
+        version: nextVersion,
+      });
+      return true;
+    }),
+  );
+}
+
+async function writeScenarioAfter(
+  scenariosDb: FirestoreDb,
+  { scenario, version }: Read,
+  payload: PreparedPayload,
+): Promise<boolean> {
+  return queried(
+    "household.keepAfter",
+    scenariosDb.runTransaction(async (tx) => {
+      const branchRef = scenariosDb
+        .collection(collections.branches)
+        .doc(branchId(scenario));
+      const branchSnap = await tx.getDoc(branchRef);
+      if (version === 0) {
+        if (branchSnap.isPresent) {
+          return false;
+        }
+        const streamId = randomUUID();
+        const savedAt = Timestamp.fromDate(new Date());
+        const closeStarts = nextCloseStarts(
+          {},
+          {
+            closedMonth: payload.closedMonth,
+            previousClosed: null,
+            version: 1,
+          },
+        );
+        tx.create(branchRef, {
+          closeStarts,
+          latestClosedMonth: payload.closedMonth,
+          latestDecision: null,
+          latestNext: payload.nextId,
+          latestSavedAt: savedAt,
+          latestVersion: 1,
+          name: scenario,
+          streamId,
+        });
+        tx.create(scenarioVersions(scenariosDb, streamId).doc(pad10(1)), {
+          closedMonth: payload.closedMonth,
+          decision: null,
+          householdGz: payload.householdGz,
+          rateSet: payload.rateSet,
+          reason: null,
+          savedAt,
+          scenario,
+          version: 1,
+        });
+        return true;
+      }
+      if (!branchSnap.isPresent) {
+        return false;
+      }
+      const branch = scenarioBranchDoc.parse(branchSnap.data());
+      if (branch.latestVersion !== version) {
+        return false;
+      }
+      const nextVersion = version + 1;
+      const savedAt = monotonicTimestamp(new Date(), branch.latestSavedAt);
+      const closeStarts = nextCloseStarts(branch.closeStarts, {
+        closedMonth: payload.closedMonth,
+        previousClosed: branch.latestClosedMonth,
+        version: nextVersion,
+      });
+      tx.update(branchRef, {
+        closeStarts,
+        latestClosedMonth: payload.closedMonth,
+        latestDecision: null,
+        latestNext: payload.nextId,
+        latestSavedAt: savedAt,
+        latestVersion: nextVersion,
+      });
+      tx.create(
+        scenarioVersions(scenariosDb, branch.streamId).doc(pad10(nextVersion)),
+        {
+          closedMonth: payload.closedMonth,
+          decision: null,
+          householdGz: payload.householdGz,
+          rateSet: payload.rateSet,
+          reason: null,
+          savedAt,
+          scenario,
+          version: nextVersion,
+        },
+      );
+      return true;
+    }),
   );
 }

@@ -18,7 +18,11 @@ import { upcast } from "@/data/shapes";
 import { areTargetsEquivalent } from "@/data/targets";
 import { getDb } from "@/db/client";
 import { keepAfter, readLatest as readLatestHousehold } from "@/db/household";
-import { keepPortfolioAfter, readLatestPortfolio } from "@/db/portfolio";
+import {
+  keepPortfolioAfter,
+  readLatestPortfolio,
+  readLatestPortfolioVersion,
+} from "@/db/portfolio";
 import { Refusal, refused, saved, Stale } from "@/lib/answer";
 import { dayOf, monthBefore, thisMonth } from "@/lib/months";
 import {
@@ -286,8 +290,8 @@ async function syncHouseholdTargets(
   },
 ): Promise<void> {
   const db = getDb();
-  const latestPortfolio = await readLatestPortfolio(db);
-  if (latestPortfolio?.version !== expectedVersion) {
+  const latestPortfolioVersion = await readLatestPortfolioVersion(db);
+  if (latestPortfolioVersion !== expectedVersion) {
     return;
   }
   const latest = await readLatestHousehold(db, "");

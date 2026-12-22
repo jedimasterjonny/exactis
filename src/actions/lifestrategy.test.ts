@@ -19,7 +19,6 @@ import { getDb } from "@/db/client";
 import { decideScenario, keepAfter, readLatest } from "@/db/household";
 import { inMemory } from "@/db/memory.fixture";
 import { keepPortfolioAfter, readLatestPortfolio } from "@/db/portfolio";
-import { householdVersions } from "@/db/schema";
 import { standUp } from "@/db/store.fixture";
 import { refused, saved } from "@/lib/answer";
 import { dayOf } from "@/lib/months";
@@ -461,39 +460,36 @@ describe("retargetFromLifeStrategy", () => {
         { ...reference, allocation: { stocks: 0.7 }, rateSet: "custom" },
       );
 
-      const insert = db.insert.bind(db);
-      let racedFirst: Promise<unknown> = Promise.resolve();
-      let racedSecond: Promise<unknown> = Promise.resolve();
-      const insertSpy = vi
-        .spyOn(db, "insert")
-        .mockImplementationOnce((table) => insert(table))
-        .mockImplementationOnce((table) => {
-          racedFirst = insert(householdVersions)
-            .values({
+      const runTx = db.household.runTransaction.bind(db.household);
+      const txSpy = vi
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(runTx)
+        .mockImplementationOnce(async (fn) => {
+          memory.seedHousehold([
+            {
               household: stamped({ ...reference, ages: { ends: 95 } }),
               scenario: "",
               version: 2,
-            })
-            .execute();
-          return insert(table);
+            },
+          ]);
+          return runTx(fn);
         })
-        .mockImplementationOnce((table) => {
-          racedSecond = insert(householdVersions)
-            .values({
+        .mockImplementationOnce(async (fn) => {
+          memory.seedHousehold([
+            {
               household: stamped({ ...reference, ages: { ends: 96 } }),
               scenario: "",
               version: 3,
-            })
-            .execute();
-          return insert(table);
+            },
+          ]);
+          return runTx(fn);
         });
 
       const answer = await retargetFromLifeStrategy("9244", {
         afterVersion: 1,
         on: null,
       });
-      await Promise.all([racedFirst, racedSecond]);
-      insertSpy.mockRestore();
+      txSpy.mockRestore();
 
       const stored = await readLatestPortfolio(db);
       expect(stored?.version).toBe(2);

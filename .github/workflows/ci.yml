@@ -246,15 +246,6 @@ jobs:
       # beside it, the same shape as an eslint-disable and its -- reason.
       # Not with --audit-level, which silences the next one too.
       #
-      # GHSA-67mh-4wv8-2f99 is esbuild 0.18's development server answering
-      # any origin, fixed in 0.25. The 0.18 copy arrives through
-      # drizzle-kit, which declares @esbuild-kit/esm-loader and never loads
-      # it: its bundled bin.cjs does not mention the package, and it
-      # transpiles the config with the 0.25 esbuild it also declares. A
-      # development server that is never started answers nobody. Nothing
-      # here can drop the declaration, so the advisory is accepted until
-      # drizzle-kit does.
-      #
       # GHSA-vfj7-8cjw-p6xm is braces overflowing the stack on a deeply
       # nested pattern, with no fixed release: 3.0.3 is the latest and is
       # affected. It arrives through fast-glob, under shadcn, ts-morph and
@@ -275,7 +266,7 @@ jobs:
         run: |
           set -uo pipefail
 
-          accepted=(GHSA-67mh-4wv8-2f99 GHSA-vfj7-8cjw-p6xm)
+          accepted=(GHSA-vfj7-8cjw-p6xm)
           ignore=()
           for id in "${accepted[@]}"; do ignore+=(--ignore "$id"); done
 

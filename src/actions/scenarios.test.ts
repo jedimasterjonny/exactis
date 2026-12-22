@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { sql } from "drizzle-orm";
 import { refresh, updateTag } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod";
@@ -26,7 +25,6 @@ import {
 } from "@/db/household";
 import { inMemory } from "@/db/memory.fixture";
 import { keepPortfolioAfter, readLatestPortfolio } from "@/db/portfolio";
-import { householdVersions, portfolioFiles } from "@/db/schema";
 import { standUp } from "@/db/store.fixture";
 import { refused, saved } from "@/lib/answer";
 import {
@@ -445,7 +443,7 @@ describe("createScenario", () => {
   // A store that cannot answer is no rule broken: it stays a failure for
   // the page to report as one.
   it("lets anything but a refusal through as the failure it is, and opens nothing", async () => {
-    vi.spyOn(db, "insert").mockImplementation(() => {
+    vi.spyOn(db.scenarios, "runTransaction").mockImplementation(() => {
       throw new Error("The store is down");
     });
 
@@ -929,15 +927,19 @@ describe("adoptScenario", () => {
     await keepFirst("", reference);
     await keepFirst("Retire early", reference);
     vi.mocked(openedScenario).mockResolvedValue("Retire early");
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert").mockImplementationOnce((table) => {
-      void keepAfter(
-        db,
-        { scenario: "Retire early", version: 1 },
-        { ...reference, ages: { ends: 97 } },
-      );
-      return insert(table);
-    });
+    const runScenarioTx = db.scenarios.runTransaction.bind(db.scenarios);
+    vi.spyOn(db.scenarios, "runTransaction").mockImplementationOnce(
+      async (fn) => {
+        memory.seedHousehold([
+          {
+            household: stamped({ ...reference, ages: { ends: 97 } }),
+            scenario: "Retire early",
+            version: 2,
+          },
+        ]);
+        return runScenarioTx(fn);
+      },
+    );
 
     expect(
       await adoptScenario("Retire early", await shownNow("Retire early")),
@@ -964,12 +966,9 @@ describe("adoptScenario", () => {
     const later = { ...reference, ages: { ends: 97 } };
     await keepFirst("", reference);
     await keepFirst("Retire early", later);
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce(() => {
-        throw new Error("The store is down");
-      });
+    vi.spyOn(db.scenarios, "runTransaction").mockImplementationOnce(() => {
+      throw new Error("The store is down");
+    });
 
     expect(
       await adoptScenario("Retire early", await shownNow("Retire early")),
@@ -1041,7 +1040,7 @@ describe("adoptScenario", () => {
   // version a newer app kept, read once that app is rolled back.
   it("carries both sides through the chain, refusing either a newer app kept in its words", async () => {
     const newer = { ...reference, shape: currentShape + 1 };
-    await db.insert(householdVersions).values([
+    memory.seedHousehold([
       { household: newer, scenario: "Retire early", version: 1 },
       { household: reference, scenario: "Move house", version: 1 },
       { household: newer, scenario: "", version: 1 },
@@ -1212,7 +1211,7 @@ describe("adoptScenario", () => {
 
   it("lets anything but a refusal through as the failure it is, and keeps the scenario", async () => {
     await keepFirst("Retire early", blank);
-    vi.spyOn(db, "insert").mockImplementation(() => {
+    vi.spyOn(db.household, "runTransaction").mockImplementation(() => {
       throw new Error("The store is down");
     });
 
@@ -1576,19 +1575,19 @@ describe("adoptScenario", () => {
       },
     });
 
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce((table) => {
-        void insert(portfolioFiles)
-          .values({
+    const runTx = db.household.runTransaction.bind(db.household);
+    vi.spyOn(db.household, "runTransaction")
+      .mockImplementationOnce(runTx)
+      .mockImplementationOnce(async (fn) => {
+        memory.seedPortfolio([
+          {
             content: concurrent.content,
             fileName: "plan.portfolio",
             savedAt: today,
             version: 2,
-          })
-          .execute();
-        return insert(table);
+          },
+        ]);
+        return runTx(fn);
       });
 
     expect(
@@ -1658,19 +1657,19 @@ describe("adoptScenario", () => {
       },
     });
 
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce((table) => {
-        void insert(portfolioFiles)
-          .values({
+    const runTx = db.household.runTransaction.bind(db.household);
+    vi.spyOn(db.household, "runTransaction")
+      .mockImplementationOnce(runTx)
+      .mockImplementationOnce(async (fn) => {
+        memory.seedPortfolio([
+          {
             content: converged,
             fileName: "plan.portfolio",
             savedAt: today,
             version: 2,
-          })
-          .execute();
-        return insert(table);
+          },
+        ]);
+        return runTx(fn);
       });
 
     expect(
@@ -1714,19 +1713,19 @@ describe("adoptScenario", () => {
       },
     });
 
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce((table) => {
-        void insert(portfolioFiles)
-          .values({
+    const runTx = db.household.runTransaction.bind(db.household);
+    vi.spyOn(db.household, "runTransaction")
+      .mockImplementationOnce(runTx)
+      .mockImplementationOnce(async (fn) => {
+        memory.seedPortfolio([
+          {
             content: incompatible,
             fileName: "plain.portfolio",
             savedAt: today,
             version: 2,
-          })
-          .execute();
-        return insert(table);
+          },
+        ]);
+        return runTx(fn);
       });
 
     expect(
@@ -1768,16 +1767,12 @@ describe("adoptScenario", () => {
       },
     });
 
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce((table) => {
-        void db
-          .execute(
-            sql`DO $$ BEGIN SET LOCAL session_replication_role = replica; DELETE FROM portfolio_files; END $$`,
-          )
-          .then(() => undefined);
-        return insert(table);
+    const runTx = db.household.runTransaction.bind(db.household);
+    vi.spyOn(db.household, "runTransaction")
+      .mockImplementationOnce(runTx)
+      .mockImplementationOnce(async (fn) => {
+        memory.clearPortfolios();
+        return runTx(fn);
       });
 
     expect(
@@ -1826,30 +1821,30 @@ describe("adoptScenario", () => {
       },
     });
 
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce((table) => {
-        void insert(portfolioFiles)
-          .values({
+    const runTx = db.household.runTransaction.bind(db.household);
+    vi.spyOn(db.household, "runTransaction")
+      .mockImplementationOnce(runTx)
+      .mockImplementationOnce(async (fn) => {
+        memory.seedPortfolio([
+          {
             content: firstRace.content,
             fileName: "plan.portfolio",
             savedAt: today,
             version: 2,
-          })
-          .execute();
-        return insert(table);
+          },
+        ]);
+        return runTx(fn);
       })
-      .mockImplementationOnce((table) => {
-        void insert(portfolioFiles)
-          .values({
+      .mockImplementationOnce(async (fn) => {
+        memory.seedPortfolio([
+          {
             content: secondRace.content,
             fileName: "plan.portfolio",
             savedAt: today,
             version: 3,
-          })
-          .execute();
-        return insert(table);
+          },
+        ]);
+        return runTx(fn);
       });
 
     expect(
@@ -1889,9 +1884,9 @@ describe("adoptScenario", () => {
       },
     });
 
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
+    const runTx = db.household.runTransaction.bind(db.household);
+    vi.spyOn(db.household, "runTransaction")
+      .mockImplementationOnce(runTx)
       .mockImplementationOnce(() => {
         throw new Error("The portfolio store is down");
       });
@@ -2024,11 +2019,15 @@ describe("rejectScenario", () => {
   it("refuses a decision a save reached the scenario before, and keeps the save", async () => {
     await keepFirst("Four-day week", reference);
     const shown = await shownNow("Four-day week");
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert").mockImplementationOnce((table) => {
-      void keepAfter(db, { scenario: "Four-day week", version: 1 }, blank);
-      return insert(table);
-    });
+    const runScenarioTx = db.scenarios.runTransaction.bind(db.scenarios);
+    vi.spyOn(db.scenarios, "runTransaction").mockImplementationOnce(
+      async (fn) => {
+        memory.seedHousehold([
+          { household: stamped(blank), scenario: "Four-day week", version: 2 },
+        ]);
+        return runScenarioTx(fn);
+      },
+    );
 
     await expect(rejectScenario("Four-day week", shown)).resolves.toStrictEqual(
       refused(
@@ -2044,7 +2043,7 @@ describe("rejectScenario", () => {
   it("lets anything but a refusal through as the failure it is", async () => {
     await keepFirst("Four-day week", blank);
     const shown = await shownNow("Four-day week");
-    vi.spyOn(db, "insert").mockImplementation(() => {
+    vi.spyOn(db.scenarios, "runTransaction").mockImplementation(() => {
       throw new Error("The store is down");
     });
 
@@ -2159,12 +2158,9 @@ describe("a scenario made from the household or another", () => {
     await keepFirst("", reference);
     await make("Parent");
     await save("Parent", opening("Premium bonds", 4000));
-    const insert = db.insert.bind(db);
-    vi.spyOn(db, "insert")
-      .mockImplementationOnce((table) => insert(table))
-      .mockImplementationOnce(() => {
-        throw new Error("The store is down");
-      });
+    vi.spyOn(db.scenarios, "runTransaction").mockImplementationOnce(() => {
+      throw new Error("The store is down");
+    });
     expect(
       await adoptScenario("Parent", await shownNow("Parent")),
     ).toStrictEqual(saved({ isDecided: false, isPortfolioSynced: true }));

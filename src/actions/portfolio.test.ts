@@ -7,7 +7,6 @@ import { today } from "@/data/household.fixture";
 import { maxPortfolioBytes, portfolioTooLarge } from "@/data/portfolio";
 import { inMemory } from "@/db/memory.fixture";
 import { readLatestPortfolio } from "@/db/portfolio";
-import { portfolioFiles } from "@/db/schema";
 import { standUp } from "@/db/store.fixture";
 import { acceptedOf, refused, saved } from "@/lib/answer";
 import { dayOf } from "@/lib/months";
@@ -655,13 +654,13 @@ describe("fetchPortfolioQuotes", () => {
     ).toStrictEqual(refused("Leave the scenario to fetch quotes"));
     vi.mocked(openedScenario).mockResolvedValue(null);
 
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: Buffer.from("<client/>"),
         fileName: "broken.portfolio",
         version: 1,
-      });
+      },
+    ]);
     expect(
       await fetchPortfolioQuotes({ securityIds: ["sec-world"] }),
     ).toStrictEqual(

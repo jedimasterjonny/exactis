@@ -1555,7 +1555,7 @@ describe("the account actions", () => {
         ...kept,
         owners: [{ ...owners[0], retirement: atAge(30) }],
       };
-      await keepAfter(db, { scenario: "", version: 2 }, retired);
+      await keepAfter(db, { scenario: "", version: 1 }, retired);
       vi.setSystemTime(new Date("2026-09-25T12:00:00Z"));
       await moveTo({ month: 8, year: 2026 });
 
