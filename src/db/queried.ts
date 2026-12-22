@@ -1,44 +1,59 @@
 import * as z from "zod";
 
-// What a failed query keeps: the statement, its values left as
-// placeholders, the driver's code, its words with anything shaped as a
-// URL taken out, and the code of the network failure beneath them where
-// there is one, an address not found or a connection timed out. The rest
-// is dropped, since a failure is written to the server's log: Drizzle's
-// error carries the values bound to the statement, which may be the
-// whole household, a scenario's name, or raw file bytes, the driver's
-// error what it was parsing when it failed, and the driver's words quote
-// a connection string it cannot read whole, password and all.
-const failure = z.object({
-  cause: z.object({
-    code: z.string().optional(),
-    message: z.string().transform((words) =>
-      words
-        .split(/(\s+)/u)
-        .map((word) => (word.includes("://") ? "[a URL]" : word))
-        .join(""),
-    ),
-    sourceError: z
-      .object({ cause: z.object({ code: z.string() }) })
-      .optional()
-      .catch(undefined),
-  }),
-  query: z.string(),
+// Keeps only the error code, scrubbed message, and optional nested network
+// cause code from a Firestore gRPC ServiceError or GCS ApiError. Everything
+// else (gRPC details/metadata, GCS response/headers/errors, document
+// payloads, and raw bytes) is dropped before a failure can reach server logs.
+const storeFailure = z.object({
+  cause: z
+    .object({ code: z.union([z.number(), z.string()]) })
+    .optional()
+    .catch(undefined),
+  code: z.union([z.number(), z.string()]),
+  message: z.string().transform(scrub),
 });
 
-// A query run, and when it fails, failed again with only what a failure
-// keeps, or, for a failure in no shape a query's takes, with only that.
+// Runs a Firestore or GCS store operation and rewrites any failure into a
+// sanitized Error carrying only the fixed operation name, status/errno code,
+// and a message stripped of URLs and GCP resource paths.
 export async function queried<TResult>(
-  query: PromiseLike<TResult>,
+  operation: string,
+  work: PromiseLike<TResult>,
 ): Promise<TResult> {
   try {
-    return await query;
-  } catch (error) {
-    const kept = failure.safeParse(error);
-    throw kept.success
-      ? new Error(`Failed query: ${kept.data.query}`, {
-          cause: kept.data.cause,
-        })
-      : new Error("Failed query, in no shape a query's failure takes");
+    return await work;
+  } catch (error: unknown) {
+    const kept = storeFailure.safeParse(error);
+    if (!kept.success) {
+      throw new Error(
+        `Failed store operation: ${operation}, in no shape a store failure takes`,
+      );
+    }
+    const { cause, code, message } = kept.data;
+    throw new Error(`Failed store operation: ${operation}`, {
+      cause: cause === undefined ? { code, message } : { cause, code, message },
+    });
   }
+}
+
+// Strips URLs and GCP resource paths from a driver error message so project
+// ids, database names, bucket/object paths, and embedded credentials never
+// appear in logs.
+function scrub(words: string): string {
+  return words
+    .split(/(\s+)/u)
+    .map((word) => {
+      if (word.includes("://")) {
+        return "[a URL]";
+      }
+      if (
+        /(?:^|["'(])(?:projects|databases|documents|buckets|objects|streams|branches|portfolio)\//u.test(
+          word,
+        )
+      ) {
+        return "[a resource]";
+      }
+      return word;
+    })
+    .join("");
 }

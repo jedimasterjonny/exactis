@@ -1,12 +1,20 @@
 // @vitest-environment node
-import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
+import { bnyCma } from "@/data/cma.fixture";
 import { blank, kept as reference } from "@/data/household.fixture";
 import { sam } from "@/data/owners.fixture";
 import { currentShape, stamped } from "@/data/shapes";
 import { inMemory } from "@/db/memory.fixture";
-import { householdVersions, portfolioFiles } from "@/db/schema";
+import { branchId, collections, pad10, scenarioBranchDoc } from "@/db/schema";
 
 import {
   decideScenario,
@@ -21,7 +29,8 @@ import {
   readLatest,
 } from "./household";
 
-const { close, db, empty, ready } = inMemory();
+const memory = inMemory();
+const { close, db, empty, ready, seedHousehold, seedPortfolio } = memory;
 
 // The names of the scenarios kept, in order.
 async function namesIn(): Promise<readonly string[]> {
@@ -56,21 +65,27 @@ describe("household store", () => {
     });
   });
 
-  it("stamps every version it keeps with the shape it is kept in", async () => {
-    await keepAfter(db, { scenario: "", version: 0 }, blank);
+  it("stamps every version it keeps and round-trips nested BNY correlation arrays via gzip", async () => {
+    const withBny = { ...reference, bny: { latest: bnyCma, previous: null } };
+    await keepAfter(db, { scenario: "", version: 0 }, withBny);
 
     expect(await readLatest(db, "")).toStrictEqual({
-      household: { ...blank, shape: currentShape },
+      household: { ...withBny, shape: currentShape },
       version: 1,
     });
   });
 
-  it("refuses a save after the version another save has kept, and writes nothing", async () => {
+  it("refuses a save after the version another save has kept, or a forged future version, and writes nothing", async () => {
     await keepAfter(db, { scenario: "", version: 0 }, blank);
     await keepAfter(db, { scenario: "", version: 1 }, named);
 
     await expect(
       keepAfter(db, { scenario: "", version: 1 }, blank),
+    ).rejects.toThrow(
+      "The household changed while this was being saved, so nothing was",
+    );
+    await expect(
+      keepAfter(db, { scenario: "", version: 5 }, blank),
     ).rejects.toThrow(
       "The household changed while this was being saved, so nothing was",
     );
@@ -91,16 +106,21 @@ describe("household store", () => {
       version: 1,
     });
 
-    await db
-      .insert(portfolioFiles)
-      .values({
+    seedPortfolio([
+      {
         content: new Uint8Array([1, 2, 3]),
         fileName: "northstar.portfolio",
         version: 1,
-      });
+      },
+    ]);
 
     await expect(
       keepAfter(db, { portfolioVersion: 0, scenario: "", version: 1 }, named),
+    ).rejects.toThrow(
+      "The household changed while this was being saved, so nothing was",
+    );
+    await expect(
+      keepAfter(db, { portfolioVersion: 5, scenario: "", version: 1 }, named),
     ).rejects.toThrow(
       "The household changed while this was being saved, so nothing was",
     );
@@ -119,11 +139,11 @@ describe("household store", () => {
       version: 2,
     });
 
-    const [row] = await db
-      .select({ savedAt: householdVersions.savedAt })
-      .from(householdVersions)
-      .where(eq(householdVersions.version, 2));
-    expect(row?.savedAt).toBeInstanceOf(Date);
+    const stored = await db.household
+      .collection(collections.householdVersions)
+      .doc(pad10(2))
+      .get();
+    expect(stored.isPresent).toBe(true);
   });
 
   // The household kept twice, then a scenario branched from it and
@@ -155,9 +175,27 @@ describe("household store", () => {
     expect(await readLatest(db, "Never kept")).toBeNull();
   });
 
+  it("handles scenario names with slashes, dots, and double underscores safely", async () => {
+    for (const name of ["50/50 split", ".", "..", "__reserved__"]) {
+      await keepAfter(db, { scenario: name, version: 0 }, blank);
+      await keepAfter(db, { scenario: name, version: 1 }, named);
+      expect(await readLatest(db, name)).toStrictEqual({
+        household: stamped(named),
+        version: 2,
+      });
+    }
+    expect(await namesIn()).toStrictEqual([
+      ".",
+      "..",
+      "50/50 split",
+      "__reserved__",
+    ]);
+  });
+
   // The household and a scenario each at their first version: a save
   // after it lands on either, and a second save after it is refused on
-  // the branch it was made to, as is a second scenario by one name.
+  // the branch it was made to, as is a second scenario by one name or a
+  // save to a dropped scenario.
   it("refuses a save after the version another save has kept on the same branch alone", async () => {
     await keepAfter(db, { scenario: "", version: 0 }, blank);
     await keepAfter(db, { scenario: "Retire early", version: 0 }, blank);
@@ -167,7 +205,17 @@ describe("household store", () => {
     ).rejects.toThrow(
       "The household changed while this was being saved, so nothing was",
     );
+    await expect(
+      keepAfter(db, { scenario: "Missing", version: 1 }, named),
+    ).rejects.toThrow(
+      "The household changed while this was being saved, so nothing was",
+    );
     await keepAfter(db, { scenario: "Retire early", version: 1 }, named);
+    await expect(
+      keepAfter(db, { scenario: "Retire early", version: 1 }, blank),
+    ).rejects.toThrow(
+      "The household changed while this was being saved, so nothing was",
+    );
     await keepAfter(db, { scenario: "", version: 1 }, reference);
     await expect(
       keepAfter(db, { scenario: "", version: 1 }, named),
@@ -199,12 +247,9 @@ describe("household store", () => {
     expect(await namesIn()).toStrictEqual(["Move house", "Retire early"]);
   });
 
-  // Four-day week decided against on the first of November, Sabbatical
-  // year made the household on the third, and Bonds sooner decided
-  // against and then saved to, as by an app from before decisions.
   it("lists each scenario as its latest version stands, decided or open, with when it was saved", async () => {
     const day = (date: string): Date => new Date(`${date}T12:00:00Z`);
-    await db.insert(householdVersions).values([
+    seedHousehold([
       { household: blank, scenario: "", version: 1 },
       { household: blank, scenario: "Four-day week", version: 1 },
       {
@@ -253,12 +298,10 @@ describe("household store", () => {
     ]);
   });
 
-  // The household counted on to 21, one scenario open at 2,021 and
-  // another decided against at 4,021, each next invented.
   it("reads the highest next id any branch's latest version holds, decided or not, and nought before anything is kept", async () => {
     expect(await readHighestNext(db)).toBe(0);
 
-    await db.insert(householdVersions).values([
+    seedHousehold([
       { household: { ...blank, next: 20 }, scenario: "", version: 1 },
       { household: { ...blank, next: 21 }, scenario: "", version: 2 },
       {
@@ -282,18 +325,26 @@ describe("household store", () => {
     expect(await readHighestNext(db)).toBe(4021);
   });
 
-  it("drops every version of a scenario and nothing else, and never the household", async () => {
+  it("drops every version of a scenario, allows safe same-name recreation, ignores missing names, and never drops the household", async () => {
     await keepAfter(db, { scenario: "", version: 0 }, blank);
     await keepAfter(db, { scenario: "Retire early", version: 0 }, blank);
     await keepAfter(db, { scenario: "Retire early", version: 1 }, named);
     await keepAfter(db, { scenario: "Move house", version: 0 }, reference);
 
     await dropScenario(db, "Retire early");
+    await dropScenario(db, "Never kept");
 
     expect(await readLatest(db, "Retire early")).toBeNull();
     expect(await namesIn()).toStrictEqual(["Move house"]);
     expect(await readLatest(db, "")).toStrictEqual({
       household: stamped(blank),
+      version: 1,
+    });
+
+    // Recreating under the same name gets a fresh stream starting at version 1.
+    await keepAfter(db, { scenario: "Retire early", version: 0 }, reference);
+    expect(await readLatest(db, "Retire early")).toStrictEqual({
+      household: stamped(reference),
       version: 1,
     });
 
@@ -303,12 +354,10 @@ describe("household store", () => {
     expect(await readLatest(db, "")).toMatchObject({ version: 1 });
   });
 
-  // A scenario's first version written raw, as an older app kept it,
-  // with no shape stamped on it, then a save after it.
   it("keeps a decision as the version read copied whole after it, read back at the branch's latest alone", async () => {
-    await db
-      .insert(householdVersions)
-      .values({ household: blank, scenario: "Four-day week", version: 1 });
+    seedHousehold([
+      { household: blank, scenario: "Four-day week", version: 1 },
+    ]);
 
     await decideScenario(
       db,
@@ -348,8 +397,6 @@ describe("household store", () => {
     });
   });
 
-  // A save that took the version after the one read, and a scenario
-  // dropped since it was read.
   it("refuses a decision on a version a save has been kept after, or one gone, and writes nothing", async () => {
     await keepAfter(db, { scenario: "Four-day week", version: 0 }, blank);
     await keepAfter(db, { scenario: "Four-day week", version: 1 }, named);
@@ -382,9 +429,8 @@ describe("household store", () => {
     expect(await readLatest(db, "Four-day week")).toBeNull();
   });
 
-  it("never keeps a decision on the household, nor one of no kind there is, and never writes over one", async () => {
+  it("never keeps a decision on the household and enforces append-only WORM on household versions", async () => {
     await keepAfter(db, { scenario: "", version: 0 }, blank);
-    await keepAfter(db, { scenario: "Four-day week", version: 0 }, blank);
 
     await expect(
       decideScenario(
@@ -393,48 +439,26 @@ describe("household store", () => {
         { decision: "adopted", reason: null },
       ),
     ).rejects.toThrow("The household takes no decision");
-    await expect(
-      db.execute(
-        sql`insert into ${householdVersions} (decision, household, scenario, version) values ('postponed', '{}', 'Four-day week', 2)`,
-      ),
-    ).rejects.toMatchObject({
-      cause: { constraint: "household_versions_decision" },
-    });
 
-    await decideScenario(
-      db,
-      { scenario: "Four-day week", version: 1 },
-      { decision: "rejected", reason: "Too tight in the early years" },
-    );
-
+    const ref = db.household
+      .collection(collections.householdVersions)
+      .doc(pad10(1));
+    await expect(ref.delete()).rejects.toThrow("Permission denied");
     await expect(
-      db
-        .update(householdVersions)
-        .set({ reason: "Fridays are worth it" })
-        .where(eq(householdVersions.version, 2)),
-    ).rejects.toMatchObject({
-      cause: {
-        message:
-          "A kept version of the household is never written over or deleted",
-      },
-    });
+      db.household.runTransaction(async (tx) => {
+        await Promise.resolve();
+        tx.update(ref, { version: 2 });
+      }),
+    ).rejects.toThrow("Permission denied");
     expect(await readLatest(db, "")).toStrictEqual({
       household: stamped(blank),
       version: 1,
     });
-    expect(await readLatest(db, "Four-day week")).toMatchObject({
-      decided: { reason: "Too tight in the early years" },
-      version: 2,
-    });
   });
 
-  // The reference household on the rates typed by hand on the first of
-  // September, which holds every source the CMA's are derived from, then
-  // on the CMA's rates on the tenth and the twentieth; and a scenario
-  // branched on the first, on the CMA's rates from the start.
   it("reads the version the CMA's rates stood at by a moment on the branch, or the first to run on them where none by then did", async () => {
     const day = (date: string): Date => new Date(`${date}T12:00:00Z`);
-    await db.insert(householdVersions).values([
+    seedHousehold([
       {
         household: reference,
         savedAt: day("2026-09-01"),
@@ -454,7 +478,7 @@ describe("household store", () => {
       { household: derived, savedAt: day("2026-09-01"), version: 1 },
     );
 
-    await db.insert(householdVersions).values([
+    seedHousehold([
       {
         household: derived,
         savedAt: day("2026-09-10"),
@@ -480,14 +504,17 @@ describe("household store", () => {
     expect(await readAsOf(db, "", day("2026-09-05"))).toMatchObject({
       version: 2,
     });
+    // A nonexistent scenario falls back to the household branch.
+    expect(await readAsOf(db, "Never kept", day("2026-09-15"))).toStrictEqual({
+      household: derived,
+      savedAt: day("2026-09-10"),
+      version: 2,
+    });
   });
 
-  // The household on the CMA's rates from the first of September; a
-  // scenario made on the tenth on the rates typed, which chose the CMA's
-  // on the twentieth; and one made on the twentieth.
   it("reads the household's version for a scenario made after the moment, and a scenario's own once it was there", async () => {
     const day = (date: string): Date => new Date(`${date}T12:00:00Z`);
-    await db.insert(householdVersions).values([
+    seedHousehold([
       {
         household: derived,
         savedAt: day("2026-09-01"),
@@ -524,13 +551,12 @@ describe("household store", () => {
     );
   });
 
-  // A first save, as of August with no point; the reference closed onto
-  // August, then edited; September closed, then closed again; and an
-  // import of the August household over it, which takes the balances
-  // back to August's.
   it("reads the version a month's close kept, the first of the latest run holding it", async () => {
     const august = { month: 7, year: 2026 };
     const september = { month: 8, year: 2026 };
+    expect(await readClosed(db, "", august)).toBeNull();
+    expect(await readClosed(db, "Missing", august)).toBeNull();
+
     const [point] = reference.points.slice(-1);
     const closed = {
       ...reference,
@@ -544,15 +570,13 @@ describe("household store", () => {
       closed,
       closed,
     ];
-    await db
-      .insert(householdVersions)
-      .values(
-        versions.map((household, at) => ({
-          household,
-          scenario: "",
-          version: at + 1,
-        })),
-      );
+    seedHousehold(
+      versions.map((household, at) => ({
+        household,
+        scenario: "",
+        version: at + 1,
+      })),
+    );
 
     expect(await readClosed(db, "", august)).toStrictEqual({
       household: reference,
@@ -568,11 +592,8 @@ describe("household store", () => {
     expect(await readClosed(db, "", august)).toMatchObject({ version: 6 });
   });
 
-  // A point imported for August while the balances are as of July, and
-  // a scenario holding August's close, are no close of August in the
-  // household.
   it("reads no close of a month the branch never closed", async () => {
-    await db.insert(householdVersions).values([
+    seedHousehold([
       {
         household: { ...reference, asOf: { month: 6, year: 2026 } },
         scenario: "",
@@ -583,16 +604,27 @@ describe("household store", () => {
 
     expect(await readClosed(db, "", { month: 7, year: 2026 })).toBeNull();
     expect(
+      await readClosed(db, "Retire early", { month: 6, year: 2026 }),
+    ).toBeNull();
+    expect(
       await readClosed(db, "Retire early", { month: 7, year: 2026 }),
     ).toMatchObject({ version: 1 });
   });
 
-  // June closed; July closed, then edited; a version as of July whose
-  // last point is June's, which breaks July's run; July closed again; a
-  // version whose asOf carries a key the last point's month does not,
-  // which is no close and breaks the run again; July closed once more,
-  // then August; and a scenario holding a close of June of its own.
-  it("reads the closes of a span of months in one light read, each the first of the latest run holding it", async () => {
+  it("reads the closes of a span of months via closeStarts and batched getAll, breaking runs on extra keys", async () => {
+    expect(
+      await readCloses(db, "", {
+        from: { month: 4, year: 2026 },
+        to: { month: 6, year: 2026 },
+      }),
+    ).toStrictEqual([]);
+    expect(
+      await readCloses(db, "Missing", {
+        from: { month: 4, year: 2026 },
+        to: { month: 6, year: 2026 },
+      }),
+    ).toStrictEqual([]);
+
     const closedAt = (month: number): typeof reference => ({
       ...reference,
       asOf: { month, year: 2026 },
@@ -615,16 +647,14 @@ describe("household store", () => {
       july,
       closedAt(7),
     ];
-    await db
-      .insert(householdVersions)
-      .values([
-        ...versions.map((household, at) => ({
-          household,
-          scenario: "",
-          version: at + 1,
-        })),
-        { household: closedAt(5), scenario: "Retire early", version: 1 },
-      ]);
+    seedHousehold([
+      ...versions.map((household, at) => ({
+        household,
+        scenario: "",
+        version: at + 1,
+      })),
+      { household: closedAt(5), scenario: "Retire early", version: 1 },
+    ]);
 
     expect(
       await readCloses(db, "", {
@@ -637,70 +667,49 @@ describe("household store", () => {
     ]);
     expect(
       await readCloses(db, "Retire early", {
+        from: { month: 5, year: 2026 },
+        to: { month: 6, year: 2026 },
+      }),
+    ).toStrictEqual([
+      { household: closedAt(5), month: { month: 5, year: 2026 }, version: 1 },
+    ]);
+    expect(
+      await readCloses(db, "Retire early", {
         from: { month: 6, year: 2026 },
         to: { month: 7, year: 2026 },
       }),
     ).toStrictEqual([]);
   });
 
-  // Postgres refuses a NUL in jsonb, and the values bound to a save are
-  // the whole household, which a failure logged would carry.
-  it("fails a query with the statement and the driver's code and words, and none of the values bound to it", async () => {
-    await expect(
-      keepAfter(
-        db,
-        { scenario: "Retire early", version: 0 },
-        { ...named, owners: [...blank.owners, { ...sam, name: "Sam\u0000" }] },
-      ),
-    ).rejects.toStrictEqual(
-      new Error(
-        'Failed query: insert into "household_versions" ("decision", "household", "reason", "saved_at", "scenario", "version") values (default, $1, default, default, $2, $3) on conflict do nothing returning "version"',
-        {
-          cause: {
-            code: "22P05",
-            message: "unsupported Unicode escape sequence",
-          },
-        },
-      ),
+  it("handles a branch with no version documents cleanly", async () => {
+    await keepAfter(db, { scenario: "Empty stream", version: 0 }, blank);
+    const branchSnap = await db.scenarios
+      .collection(collections.branches)
+      .doc(branchId("Empty stream"))
+      .get();
+    const { streamId } = scenarioBranchDoc.parse(branchSnap.data());
+    await db.scenarios.recursiveDelete(
+      db.scenarios.collection(collections.streams).doc(streamId),
     );
+    expect(await readLatest(db, "Empty stream")).toBeNull();
   });
 
-  it("never writes over a version it has kept, deletes one of the household's, or empties the table", async () => {
-    await keepAfter(db, { scenario: "", version: 0 }, blank);
-    await keepAfter(db, { scenario: "Retire early", version: 0 }, blank);
+  it("scrubs Firestore gRPC errors and drops bound payloads when an operation fails", async () => {
+    vi.spyOn(db.scenarios, "runTransaction").mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          "14 UNAVAILABLE: failed on projects/example-project/databases/scenarios/documents/branches/s_abc",
+        ),
+        { code: 14, details: "sensitive scenario payload" },
+      ),
+    );
 
-    const refused = {
-      cause: {
-        message:
-          "A kept version of the household is never written over or deleted",
-      },
-    };
     await expect(
-      db
-        .update(householdVersions)
-        .set({ household: named })
-        .where(eq(householdVersions.scenario, "Retire early")),
-    ).rejects.toMatchObject(refused);
-    await expect(
-      db.update(householdVersions).set({ household: named }),
-    ).rejects.toMatchObject(refused);
-    await expect(db.delete(householdVersions)).rejects.toMatchObject(refused);
-    await expect(
-      db.execute(sql`TRUNCATE ${householdVersions}`),
-    ).rejects.toMatchObject(refused);
-    expect(await readLatest(db, "")).toStrictEqual({
-      household: stamped(blank),
-      version: 1,
-    });
-    expect(await readLatest(db, "Retire early")).toStrictEqual({
-      household: stamped(blank),
-      version: 1,
-    });
-
-    await db
-      .delete(householdVersions)
-      .where(eq(householdVersions.scenario, "Retire early"));
-
-    expect(await readLatest(db, "Retire early")).toBeNull();
+      keepAfter(db, { scenario: "Retire early", version: 0 }, named),
+    ).rejects.toStrictEqual(
+      new Error("Failed store operation: household.keepAfter", {
+        cause: { code: 14, message: "14 UNAVAILABLE: failed on [a resource]" },
+      }),
+    );
   });
 });

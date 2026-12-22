@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { DerivedSet } from "@/data/cma";
 import type { Kept } from "@/data/household";
+import type { SeedHouseholdRow } from "@/db/memory.fixture";
 import type { Answer } from "@/lib/answer";
 
 import { spreadOf } from "@/data/cma";
@@ -21,7 +22,6 @@ import { currentShape, stamped } from "@/data/shapes";
 import { getDb } from "@/db/client";
 import { decideScenario, keepAfter, readLatest } from "@/db/household";
 import { inMemory } from "@/db/memory.fixture";
-import { householdVersions } from "@/db/schema";
 import { standUp } from "@/db/store.fixture";
 import { Refusal, refused, saved, Stale } from "@/lib/answer";
 import { openedScenario } from "@/lib/scenario";
@@ -197,13 +197,13 @@ describe("the household store", () => {
   // Written raw, since a save stamps this app's shape: as a version a
   // newer app kept, read once that app is rolled back.
   it("carries the latest through the chain, refusing one a newer app kept in its words", async () => {
-    await db
-      .insert(householdVersions)
-      .values({
+    memory.seedHousehold([
+      {
         household: { ...reference, shape: currentShape + 1 },
         scenario: "",
         version: 1,
-      });
+      },
+    ]);
 
     await expect(getHousehold()).rejects.toThrow(
       "This household was saved by a newer app than this one",
@@ -415,16 +415,14 @@ describe("the household store", () => {
   // which UTC still dates the fifth, and read ten days after midday on
   // the fifteenth, which is midday on the fifth.
   it("reads the sources as they stood so many days ago, with the day the version was saved on as the UK names it", async () => {
-    await db
-      .insert(householdVersions)
-      .values([
-        {
-          household: { ...reference, rateSet: "cma" },
-          savedAt: new Date("2026-09-05T23:30:00Z"),
-          scenario: "",
-          version: 1,
-        },
-      ]);
+    memory.seedHousehold([
+      {
+        household: { ...reference, rateSet: "cma" },
+        savedAt: new Date("2026-09-05T23:30:00Z"),
+        scenario: "",
+        version: 1,
+      },
+    ]);
 
     expect(await getSourcesDaysAgo(0)).toMatchObject({ savedOn: "2026-09-06" });
     expect(await getSourcesDaysAgo(10)).toMatchObject({
@@ -738,7 +736,7 @@ describe("the household store", () => {
       scenario: string,
       decision: "adopted" | "rejected",
       day: string,
-    ): readonly (typeof householdVersions.$inferInsert)[] => [
+    ): readonly SeedHouseholdRow[] => [
       { household: blank, scenario, version: 1 },
       {
         decision,
@@ -748,15 +746,13 @@ describe("the household store", () => {
         version: 2,
       },
     ];
-    await db
-      .insert(householdVersions)
-      .values([
-        ...decidedOn("Bonds sooner", "rejected", "2026-11-01"),
-        ...decidedOn("Four-day week", "adopted", "2026-11-02"),
-        ...decidedOn("Move house", "adopted", "2026-11-03"),
-        ...decidedOn("Sabbatical year", "rejected", "2026-11-04"),
-        { household: blank, scenario: "Retire early", version: 1 },
-      ]);
+    memory.seedHousehold([
+      ...decidedOn("Bonds sooner", "rejected", "2026-11-01"),
+      ...decidedOn("Four-day week", "adopted", "2026-11-02"),
+      ...decidedOn("Move house", "adopted", "2026-11-03"),
+      ...decidedOn("Sabbatical year", "rejected", "2026-11-04"),
+      { household: blank, scenario: "Retire early", version: 1 },
+    ]);
 
     expect(await getScenarios()).toStrictEqual({
       adopted: ["Move house", "Four-day week"],
@@ -886,7 +882,7 @@ describe("the household store", () => {
   // quarter of a point, read on the fifteenth: a day back the scenario
   // was there, and five days back only the household was.
   it("reads the sources as they stood on the scenario open, and the household's from before it was made", async () => {
-    await db.insert(householdVersions).values([
+    memory.seedHousehold([
       {
         household: { ...reference, rateSet: "cma" },
         savedAt: new Date("2026-09-05T12:00:00Z"),
@@ -1006,7 +1002,7 @@ describe("the household store", () => {
       ...reference,
       accounts: [...reference.accounts, ...reference.accounts],
     };
-    await db.insert(householdVersions).values([
+    memory.seedHousehold([
       { household: reference, scenario: "", version: 1 },
       { household: reference, scenario: "Four-day week", version: 1 },
       {

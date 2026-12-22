@@ -11,7 +11,6 @@ import { getDb } from "@/db/client";
 import { decideScenario, keepAfter, readLatest } from "@/db/household";
 import { inMemory } from "@/db/memory.fixture";
 import { readLatestPortfolio } from "@/db/portfolio";
-import { portfolioFiles } from "@/db/schema";
 import { standUp } from "@/db/store.fixture";
 import { refused, saved } from "@/lib/answer";
 import { readPortfolioTargets } from "@/lib/portfolio-file";
@@ -365,14 +364,14 @@ describe("syncTargetsFromPortfolio", () => {
   });
 
   it("refuses cleanly when the stored file has no Asset Allocation taxonomy or unbalanced shares", async () => {
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: portfolioFile(clientOf([])),
         fileName: "plain.portfolio",
         savedAt: new Date("2026-09-14T12:00:00Z"),
         version: 1,
-      });
+      },
+    ]);
 
     expect(await syncTargetsFromPortfolio()).toStrictEqual(
       refused("The file has no Asset Allocation taxonomy, only none"),
@@ -407,14 +406,14 @@ describe("syncTargetsFromPortfolio", () => {
       ],
       [12, "GBP"],
     ]);
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: halfWeighted,
         fileName: "half.portfolio",
         savedAt: new Date("2026-09-15T12:00:00Z"),
         version: 2,
-      });
+      },
+    ]);
 
     expect(await syncTargetsFromPortfolio()).toStrictEqual(
       refused("Target category shares must add up to 100%"),
@@ -429,14 +428,14 @@ describe("syncTargetsFromPortfolio", () => {
       { scenario: "", version: 0 },
       { ...reference, rateSet: "cma" },
     );
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: samplePortfolioFile(),
         fileName: "northstar.portfolio",
         savedAt: new Date("2026-09-15T12:00:00Z"),
         version: 1,
-      });
+      },
+    ]);
 
     expect(await syncTargetsFromPortfolio()).toStrictEqual(
       refused(
@@ -450,14 +449,14 @@ describe("syncTargetsFromPortfolio", () => {
   it("stamps importedOn from the file's latest quote or transaction date, falling back to UK save date when undated, without mutating portfolio_files", async () => {
     const datedBytes = samplePortfolioFile();
     const savedAt = new Date("2026-07-01T23:30:00Z");
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: datedBytes,
         fileName: "northstar.portfolio",
         savedAt,
         version: 1,
-      });
+      },
+    ]);
     const { categories: datedCategories, portfolios: datedPortfolios } =
       readPortfolioTargets(datedBytes);
     const expectedDated = {
@@ -511,14 +510,14 @@ describe("syncTargetsFromPortfolio", () => {
       ],
       [12, "GBP"],
     ]);
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: undatedBytes,
         fileName: "undated.portfolio",
         savedAt,
         version: 2,
-      });
+      },
+    ]);
     const { categories: undatedCategories, portfolios: undatedPortfolios } =
       readPortfolioTargets(undatedBytes);
     const expectedUndated = {
@@ -537,14 +536,14 @@ describe("syncTargetsFromPortfolio", () => {
   });
 
   it("refuses a sync naming a branch other than the one open, and keeps nothing", async () => {
-    await db
-      .insert(portfolioFiles)
-      .values({
+    memory.seedPortfolio([
+      {
         content: samplePortfolioFile(),
         fileName: "northstar.portfolio",
         savedAt: new Date("2026-09-14T12:00:00Z"),
         version: 1,
-      });
+      },
+    ]);
 
     expect(await syncTargetsFromPortfolio("Retire early")).toStrictEqual(
       refused(
@@ -572,14 +571,9 @@ describe("syncTargetsFromPortfolio", () => {
     const savedAt = new Date("2026-09-14T12:00:00Z");
     await keepAfter(db, { scenario: "", version: 0 }, reference);
     await keepAfter(db, { scenario: "Retire early", version: 0 }, reference);
-    await db
-      .insert(portfolioFiles)
-      .values({
-        content: bytes,
-        fileName: "northstar.portfolio",
-        savedAt,
-        version: 1,
-      });
+    memory.seedPortfolio([
+      { content: bytes, fileName: "northstar.portfolio", savedAt, version: 1 },
+    ]);
     vi.mocked(openedScenario).mockResolvedValue("Retire early");
 
     const { categories: readCategories, portfolios: readPortfolios } =

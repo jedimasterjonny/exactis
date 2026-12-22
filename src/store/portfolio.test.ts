@@ -11,7 +11,6 @@ import { getDb } from "@/db/client";
 import { keepAfter, readLatest } from "@/db/household";
 import { inMemory } from "@/db/memory.fixture";
 import { readLatestPortfolio } from "@/db/portfolio";
-import { householdVersions, portfolioFiles } from "@/db/schema";
 import { standUp } from "@/db/store.fixture";
 import { Refusal, refused, saved } from "@/lib/answer";
 import { dayOf } from "@/lib/months";
@@ -80,14 +79,14 @@ describe("the portfolio store", () => {
       const bytes = samplePortfolioFile();
       // 23:30 UTC in British Summer Time falls on the next UK calendar day.
       const summerLate = new Date("2026-07-01T23:30:00Z");
-      await db
-        .insert(portfolioFiles)
-        .values({
+      memory.seedPortfolio([
+        {
           content: bytes,
           fileName: "northstar.portfolio",
           savedAt: summerLate,
           version: 1,
-        });
+        },
+      ]);
 
       const owned: null | OwnedPortfolio = await getPortfolio();
       expect(owned).toStrictEqual({
@@ -103,7 +102,7 @@ describe("the portfolio store", () => {
     it("stays readable while a scenario is open and returns the latest version when multiple exist", async () => {
       const firstBytes = samplePortfolioFile("GBP");
       const secondBytes = samplePortfolioFile("EUR");
-      await db.insert(portfolioFiles).values([
+      memory.seedPortfolio([
         {
           content: firstBytes,
           fileName: "northstar-v1.portfolio",
@@ -146,14 +145,14 @@ describe("the portfolio store", () => {
     it("returns the lightweight feed with UK savedOn, no raw bytes, and scenario readability", async () => {
       const bytes = samplePortfolioFile();
       // 23:30 UTC in British Summer Time falls on the next UK calendar day.
-      await db
-        .insert(portfolioFiles)
-        .values({
+      memory.seedPortfolio([
+        {
           content: bytes,
           fileName: "northstar.portfolio",
           savedAt: new Date("2026-07-01T23:30:00Z"),
           version: 1,
-        });
+        },
+      ]);
       vi.mocked(openedScenario).mockResolvedValue("Retire early");
 
       const owned = await getPortfolioFeed();
@@ -170,14 +169,14 @@ describe("the portfolio store", () => {
 
     it("surfaces target taxonomy refusals inside feed.targets without throwing", async () => {
       const withoutTaxonomy = portfolioFile(clientOf([]));
-      await db
-        .insert(portfolioFiles)
-        .values({
+      memory.seedPortfolio([
+        {
           content: withoutTaxonomy,
           fileName: "plain.portfolio",
           savedAt: new Date("2026-09-20T12:00:00Z"),
           version: 1,
-        });
+        },
+      ]);
 
       expect(await getPortfolioFeed()).toStrictEqual({
         feed: {
@@ -504,19 +503,17 @@ describe("the portfolio store", () => {
       expect(updateTag).toHaveBeenCalledTimes(1);
       expect(updateTag).toHaveBeenNthCalledWith(1, cacheTags.portfolio);
 
-      // Post-mutation race: enqueue another version onto PGlite before keepPortfolioAfter runs.
-      let raced: Promise<unknown> = Promise.resolve();
+      // Post-mutation race: seed another version before keepPortfolioAfter commits.
       expect(
         await amendPortfolio(2, (stored) => {
-          raced = db
-            .insert(portfolioFiles)
-            .values({
+          memory.seedPortfolio([
+            {
               content: samplePortfolioFile("USD"),
               fileName: "raced.portfolio",
               savedAt: new Date("2026-09-25T12:00:00Z"),
               version: 3,
-            })
-            .execute();
+            },
+          ]);
           return { content: stored.content, result: { id: "late" } };
         }),
       ).toStrictEqual(
@@ -524,7 +521,6 @@ describe("the portfolio store", () => {
           "The portfolio file changed while this was being saved, so nothing was",
         ),
       );
-      await raced;
       expect(refresh).toHaveBeenCalledTimes(2);
       expect(updateTag).toHaveBeenCalledTimes(2);
       expect(updateTag).toHaveBeenNthCalledWith(2, cacheTags.portfolio);
@@ -1020,31 +1016,32 @@ describe("the portfolio store", () => {
       const firstBytes = samplePortfolioFile("GBP");
       const secondBytes = samplePortfolioFile("EUR");
 
-      let raced: Promise<unknown> = Promise.resolve();
-      const select = db.select.bind(db);
-      const insert = db.insert.bind(db);
-      const selectSpy = vi
-        .spyOn(db, "select")
-        .mockImplementationOnce((fields) => select(fields))
-        .mockImplementationOnce((fields) => select(fields))
-        .mockImplementationOnce((fields) => {
-          raced = insert(portfolioFiles)
-            .values({
+      const runTx = db.household.runTransaction.bind(db.household);
+      const fileSpy = vi.spyOn(db.portfolioBucket, "file");
+      const txSpy = vi
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(async (fn) => {
+          const result = await runTx(fn);
+          memory.seedPortfolio([
+            {
               content: secondBytes,
               fileName: "newer.portfolio",
               savedAt: new Date("2026-09-15T13:00:00Z"),
               version: 2,
-            })
-            .execute();
-          return select(fields);
+            },
+          ]);
+          return result;
         });
 
       const answer = await storePortfolio(0, {
         content: firstBytes,
         fileName: "older.portfolio",
       });
-      await raced;
-      selectSpy.mockRestore();
+      txSpy.mockRestore();
+
+      // Sync checks portfolio version metadata without downloading the GCS blob.
+      expect(fileSpy).toHaveBeenCalledOnce();
+      fileSpy.mockRestore();
 
       const latestAfterRace = await readLatestPortfolio(db);
       expect(latestAfterRace?.version).toBe(2);
@@ -1058,24 +1055,21 @@ describe("the portfolio store", () => {
       // Household stayed at version 1 because version 2 owns syncing.
       expect((await readLatest(db, ""))?.version).toBe(1);
 
-      // Also cover latestPortfolio === null after portfolio commit.
+      // Also cover latestPortfolioVersion === null after portfolio commit.
       await memory.empty();
       await keepAfter(db, { scenario: "", version: 0 }, reference);
-      let emptied: Promise<unknown> = Promise.resolve();
       const nullSpy = vi
-        .spyOn(db, "select")
-        .mockImplementationOnce((fields) => select(fields))
-        .mockImplementationOnce((fields) => select(fields))
-        .mockImplementationOnce((fields) => {
-          emptied = memory.empty();
-          return select(fields);
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(async (fn) => {
+          const result = await runTx(fn);
+          await memory.empty();
+          return result;
         });
 
       const onMissing = await storePortfolio(0, {
         content: firstBytes,
         fileName: "vanished.portfolio",
       });
-      await emptied;
       nullSpy.mockRestore();
 
       expect(onMissing).toMatchObject({
@@ -1085,34 +1079,32 @@ describe("the portfolio store", () => {
       expect(await readLatest(db, "")).toBeNull();
     });
 
-    it("prevents a stale sync from overwriting household_versions when portfolio_files advances after readLatestPortfolio and before keepAfter", async () => {
+    it("prevents a stale sync from overwriting household_versions when portfolio_versions advances after readLatestPortfolioVersion and before keepAfter", async () => {
       await keepAfter(db, { scenario: "", version: 0 }, reference);
       const firstBytes = samplePortfolioFile("GBP");
       const secondBytes = samplePortfolioFile("EUR");
 
-      const insert = db.insert.bind(db);
-      let raced: Promise<unknown> = Promise.resolve();
-      const insertSpy = vi
-        .spyOn(db, "insert")
-        .mockImplementationOnce((table) => insert(table))
-        .mockImplementationOnce((table) => {
-          raced = insert(portfolioFiles)
-            .values({
+      const runTx = db.household.runTransaction.bind(db.household);
+      const txSpy = vi
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(runTx)
+        .mockImplementationOnce(async (fn) => {
+          memory.seedPortfolio([
+            {
               content: secondBytes,
               fileName: "newer.portfolio",
               savedAt: new Date("2026-09-15T13:00:00Z"),
               version: 2,
-            })
-            .execute();
-          return insert(table);
+            },
+          ]);
+          return runTx(fn);
         });
 
       const answer = await storePortfolio(0, {
         content: firstBytes,
         fileName: "older.portfolio",
       });
-      await raced;
-      insertSpy.mockRestore();
+      txSpy.mockRestore();
 
       expect((await readLatestPortfolio(db))?.version).toBe(2);
       expect(answer).toStrictEqual(
@@ -1128,28 +1120,26 @@ describe("the portfolio store", () => {
     it("retries once on a keepAfter optimistic conflict and succeeds against the newer household version", async () => {
       await keepAfter(db, { scenario: "", version: 0 }, reference);
       const bytes = samplePortfolioFile();
-      const insert = db.insert.bind(db);
-      let raced: Promise<unknown> = Promise.resolve();
-      const insertSpy = vi
-        .spyOn(db, "insert")
-        .mockImplementationOnce((table) => insert(table))
-        .mockImplementationOnce((table) => {
-          raced = insert(householdVersions)
-            .values({
+      const runTx = db.household.runTransaction.bind(db.household);
+      const txSpy = vi
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(runTx)
+        .mockImplementationOnce(async (fn) => {
+          memory.seedHousehold([
+            {
               household: stamped({ ...reference, ages: { ends: 95 } }),
               scenario: "",
               version: 2,
-            })
-            .execute();
-          return insert(table);
+            },
+          ]);
+          return runTx(fn);
         });
 
       const answer = await storePortfolio(0, {
         content: bytes,
         fileName: "northstar.portfolio",
       });
-      await raced;
-      insertSpy.mockRestore();
+      txSpy.mockRestore();
 
       const stored = await readLatestPortfolio(db);
       const savedOn = dayOf(stored?.savedAt ?? today);
@@ -1175,39 +1165,36 @@ describe("the portfolio store", () => {
     it("returns syncWarning when keepAfter conflicts on both the initial attempt and its single retry", async () => {
       await keepAfter(db, { scenario: "", version: 0 }, reference);
       const bytes = samplePortfolioFile();
-      const insert = db.insert.bind(db);
-      let racedFirst: Promise<unknown> = Promise.resolve();
-      let racedSecond: Promise<unknown> = Promise.resolve();
-      const insertSpy = vi
-        .spyOn(db, "insert")
-        .mockImplementationOnce((table) => insert(table))
-        .mockImplementationOnce((table) => {
-          racedFirst = insert(householdVersions)
-            .values({
+      const runTx = db.household.runTransaction.bind(db.household);
+      const txSpy = vi
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(runTx)
+        .mockImplementationOnce(async (fn) => {
+          memory.seedHousehold([
+            {
               household: stamped({ ...reference, ages: { ends: 95 } }),
               scenario: "",
               version: 2,
-            })
-            .execute();
-          return insert(table);
+            },
+          ]);
+          return runTx(fn);
         })
-        .mockImplementationOnce((table) => {
-          racedSecond = insert(householdVersions)
-            .values({
+        .mockImplementationOnce(async (fn) => {
+          memory.seedHousehold([
+            {
               household: stamped({ ...reference, ages: { ends: 96 } }),
               scenario: "",
               version: 3,
-            })
-            .execute();
-          return insert(table);
+            },
+          ]);
+          return runTx(fn);
         });
 
       const answer = await storePortfolio(0, {
         content: bytes,
         fileName: "northstar.portfolio",
       });
-      await Promise.all([racedFirst, racedSecond]);
-      insertSpy.mockRestore();
+      txSpy.mockRestore();
 
       const stored = await readLatestPortfolio(db);
       expect(answer).toStrictEqual(
@@ -1226,10 +1213,10 @@ describe("the portfolio store", () => {
 
     it("logs unexpected secondary database failures via console.error and still returns the saved portfolio with syncWarning", async () => {
       await keepAfter(db, { scenario: "", version: 0 }, reference);
-      const insert = db.insert.bind(db);
-      const insertSpy = vi
-        .spyOn(db, "insert")
-        .mockImplementationOnce((table) => insert(table))
+      const runTx = db.household.runTransaction.bind(db.household);
+      const txSpy = vi
+        .spyOn(db.household, "runTransaction")
+        .mockImplementationOnce(runTx)
         .mockImplementationOnce(() => {
           throw new Error("household store unavailable");
         });
@@ -1238,7 +1225,7 @@ describe("the portfolio store", () => {
         content: samplePortfolioFile(),
         fileName: "northstar.portfolio",
       });
-      insertSpy.mockRestore();
+      txSpy.mockRestore();
 
       const stored = await readLatestPortfolio(db);
       expect(stored?.version).toBe(1);

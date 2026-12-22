@@ -16,7 +16,7 @@
       "matchUpdateTypes": ["minor", "patch"]
     },
     {
-      "description": "A lock file refresh lands by itself once every check on it is green. The npm release wait reaches only what package.json names, so bunfig.toml's minimumReleaseAge holds every version the refresh resolves for the same three days. next and the Neon driver are pinned exactly, so a refresh cannot move either.",
+      "description": "A lock file refresh lands by itself once every check on it is green. The npm release wait reaches only what package.json names, so bunfig.toml's minimumReleaseAge holds every version the refresh resolves for the same three days. next and the GCP SDKs are pinned exactly, so a refresh cannot move them.",
       "automerge": true,
       "matchUpdateTypes": ["lockFileMaintenance"]
     },
@@ -42,7 +42,6 @@
       "matchPackageNames": [
         "@google-cloud/firestore",
         "@google-cloud/storage",
-        "@neondatabase/serverless",
         "eslint-config-next",
         "google-auth-library",
         "next"
