@@ -7,6 +7,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  workflow_dispatch:
 
 # A superseded pull request run answers a question nobody is asking any more.
 # A push is not the same: its run is the only thing that ever looks at those
@@ -204,7 +205,7 @@ jobs:
           ${{ !cancelled() && steps.install.outcome == 'success' &&
           steps.proven.outputs.proven != 'true' }}
         run: bun run build
-      # The build just made, served by next start and signed in to over
+      # The build just made, served by the standalone server and signed in to over
       # HTTP. The unit suite mocks Next's server APIs, so this is the one
       # step that runs the proxy, a server action and the cookie it sets the
       # way production does. Gated on the build rather than on the install:
@@ -270,7 +271,7 @@ jobs:
           ignore=()
           for id in "${accepted[@]}"; do ignore+=(--ignore "$id"); done
 
-          if git cat-file -e "$BASE_SHA:bun.lock" 2>/dev/null; then
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:bun.lock" 2>/dev/null; then
             base="$(mktemp -d)"
             git show "$BASE_SHA:package.json" > "$base/package.json"
             git show "$BASE_SHA:bun.lock" > "$base/bun.lock"
@@ -310,7 +311,8 @@ jobs:
         run: |
           set -uo pipefail
 
-          if [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] ||
+          if [ -z "$BASE_SHA" ] ||
+             [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] ||
              ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null ||
              ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null; then
             echo "No usable base commit, or history was rewritten; linting $HEAD_SHA alone."
@@ -408,7 +410,8 @@ jobs:
           # rewritten: the old tip usually still resolves, so resolvability
           # alone is not enough to detect it, and rev-list would then return
           # every rewritten commit rather than the ones actually pushed.
-          if [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] ||
+          if [ -z "$BASE_SHA" ] ||
+             [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] ||
              ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null ||
              ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null; then
             echo "No usable base commit, or history was rewritten; the check job covers $HEAD_SHA."
@@ -566,3 +569,126 @@ jobs:
         with:
           key: green-tree-${{ matrix.tree }}
           path: .green
+
+  # Builds the production container image on main once every gate has passed,
+  # holding zero GCP credentials or WIF tokens. Hands only an OCI image tarball
+  # artifact to the deploy job so repository code and build dependencies never
+  # execute in the same job that exchanges OIDC tokens for Cloud Run access.
+  build-image:
+    needs: [check, range, commit]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name
+      == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.check.result == 'success' && needs.range.result == 'success' &&
+      (needs.commit.result == 'success' || needs.commit.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            while read -r id sha; do
+              [ -n "$id" ] || continue
+              state="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${id}/statuses?per_page=1" --jq '.[0].state // empty' 2>/dev/null || true)"
+              if [ "$state" = "success" ]; then
+                base="$sha"
+                break
+              fi
+            done < <(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=production&per_page=10" --jq '.[] | "\(.id) \(.sha)"' 2>/dev/null || true)
+          fi
+          force="false"
+          [ "$EVENT" = "workflow_dispatch" ] && force="true"
+          if DEPLOY_FORCE="$force" DEPLOY_PREVIOUS_SHA="$base" bash scripts/deploy-ignore.sh; then
+            echo "No container-affecting changes since ${base:-initial}; skipping image build and deploy."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Container build required (previous deployed SHA: ${base:-none})."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.scope.outputs.build == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - if: steps.scope.outputs.build == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          outputs: type=docker,dest=/tmp/exactis-image.tar
+          platforms: linux/amd64
+          provenance: false
+          push: false
+          tags: exactis:${{ github.sha }}
+
+      - if: steps.scope.outputs.build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exactis-image
+          path: /tmp/exactis-image.tar
+          retention-days: 1
+
+  # Keylessly pushes the digest-pinned image built above to Artifact Registry
+  # and rolls Cloud Run to that exact digest. Runs zero repository code (no
+  # checkout, no Bun/Node install) and is gated by both the main-only
+  # production GitHub Environment and the GCP WIF provider CEL policy.
+  deploy:
+    needs: [build-image]
+    if: ${{ needs.build-image.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      cancel-in-progress: false
+      group: deploy-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: exactis-image
+          path: /tmp
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_REGION: europe-north2
+          GIT_SHA: ${{ github.sha }}
+          SERVICE_NAME: exactis
+        run: |
+          set -euo pipefail
+          : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in the production GitHub Environment}"
+          repo="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${SERVICE_NAME}/${SERVICE_NAME}"
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          docker load --input /tmp/exactis-image.tar
+          docker tag "exactis:${GIT_SHA}" "${repo}:${GIT_SHA}"
+          docker push "${repo}:${GIT_SHA}"
+          image_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "${repo}:${GIT_SHA}")"
+          : "${image_digest:?Failed to resolve pushed image digest}"
+          gcloud run services update "${SERVICE_NAME}" \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT_ID}" \
+            --image="${image_digest}" \
+            --update-labels="git-sha=${GIT_SHA}" \
+            --format=none \
+            --quiet 2>&1 | sed -E 's#https://[^[:space:]]*\.run\.app#[redacted]#g'
