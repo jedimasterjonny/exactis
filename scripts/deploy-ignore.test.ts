@@ -14,15 +14,11 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 
-// The step is run against a repository made here, a commit a case, with
-// the last deployment set to the commit before, and judged by its exit
-// code alone: 0 skips the build and 1 runs it. The cases share the
-// repository and run in any order, so each writes over what the one
-// before left rather than over a fixed starting point. Every message the
-// step or git writes is read into the result rather than the terminal.
-const script = join(import.meta.dirname, "vercel-ignore.sh");
+// The deploy-scope gate is run against a repository made here, one commit a
+// case, with DEPLOY_PREVIOUS_SHA set to the commit before, and judged by its
+// exit code alone: 0 skips the build and 1 runs it.
+const script = join(import.meta.dirname, "deploy-ignore.sh");
 
-// Who commits in the repository made here, named as git reads it.
 const identity = Object.fromEntries<string>(
   ["AUTHOR", "COMMITTER"].flatMap((role): [string, string][] => [
     [`GIT_${role}_NAME`, "Test"],
@@ -30,7 +26,6 @@ const identity = Object.fromEntries<string>(
   ]),
 );
 
-// What the manifest holds, by section.
 const manifest = z.object({
   dependencies: z.record(z.string(), z.string()),
   devDependencies: z.record(z.string(), z.string()),
@@ -39,19 +34,12 @@ const manifest = z.object({
 
 let repo = "";
 
-// Writes the files given and commits them, handing back the commit before.
 function commit(files: Readonly<Record<string, string>>): string {
   const before = git("rev-parse", "HEAD");
   write(files);
   return before;
 }
 
-// The environment git and the step run in here: the runner's own less
-// every GIT_ variable, then who commits and whatever else is given. A git
-// hook exports GIT_DIR and its siblings, naming the repository being
-// pushed, and under one git would otherwise run on that repository rather
-// than on the one made here. A variable set to undefined is left out of
-// the child's environment.
 function environment(
   extra: Readonly<Record<string, string>> = {},
 ): NodeJS.ProcessEnv {
@@ -59,7 +47,7 @@ function environment(
     ...process.env,
     ...Object.fromEntries(
       Object.keys(process.env)
-        .filter((key) => key.startsWith("GIT_"))
+        .filter((key) => key.startsWith("GIT_") || key.startsWith("DEPLOY_"))
         .map((key): [string, undefined] => [key, undefined]),
     ),
     ...identity,
@@ -80,8 +68,6 @@ function git(...args: readonly string[]): string {
   return run.stdout.trim();
 }
 
-// The manifest as the repository holds it now, with the versions given
-// moved in whichever section names them.
 function moved(changes: Readonly<Record<string, string>>): string {
   const held = manifest.parse(
     JSON.parse(readFileSync(join(repo, "package.json"), "utf8")),
@@ -96,27 +82,25 @@ function moved(changes: Readonly<Record<string, string>>): string {
   return JSON.stringify(held);
 }
 
-// The step's exit code, run as Vercel runs it for the production branch
-// deployed last at the commit given, or in another environment.
 function verdict(
   base: string | undefined,
-  vercelEnv = "production",
+  { isForced = false } = {},
 ): null | number {
-  const vercel = Object.fromEntries<string>([
-    ["VERCEL_ENV", vercelEnv],
-    ...(base === undefined
-      ? []
-      : [["VERCEL_GIT_PREVIOUS_SHA", base] as [string, string]]),
-  ]);
-  // eslint-disable-next-line sonarjs/no-os-command-from-path -- bash is whatever the runner has, as Vercel's build image has its own
+  const entries: [string, string][] = [];
+  if (isForced) {
+    entries.push(["DEPLOY_FORCE", "true"]);
+  }
+  if (base !== undefined) {
+    entries.push(["DEPLOY_PREVIOUS_SHA", base]);
+  }
+  // eslint-disable-next-line sonarjs/no-os-command-from-path -- bash is whatever the runner has, as the CI runner has its own
   return spawnSync("bash", [script], {
     cwd: repo,
     encoding: "utf8",
-    env: environment(vercel),
+    env: environment(Object.fromEntries(entries)),
   }).status;
 }
 
-// Writes the files given and commits them.
 function write(files: Readonly<Record<string, string>>): void {
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
@@ -126,19 +110,21 @@ function write(files: Readonly<Record<string, string>>): void {
   git("commit", "--quiet", "--message", "a change");
 }
 
-describe("the Ignored Build Step", () => {
+describe("the deploy scope gate", () => {
   beforeAll(() => {
-    repo = mkdtempSync(join(tmpdir(), "vercel-ignore-"));
+    repo = mkdtempSync(join(tmpdir(), "deploy-ignore-"));
     git("init", "--quiet", "--initial-branch=main");
     write({
+      "./Dockerfile": "FROM node:26.14.0-slim\n",
+      ".dockerignore": ".env*\n",
       "bun.lock": "lock 1\n",
-      "drizzle/0000_first.sql": "CREATE TABLE a (id int);\n",
+      "docs/deploying.md": "# Deploying\n",
       "package.json": JSON.stringify({
-        dependencies: { next: "16.4.2", react: "19.3.1" },
+        dependencies: { next: "16.5.0", react: "19.3.1" },
         devDependencies: {
-          eslint: "10.13.0",
-          shadcn: "4.22.1",
-          vitest: "5.0.5",
+          eslint: "10.16.0",
+          shadcn: "4.23.1",
+          vitest: "5.1.2",
         },
         scripts: { build: "next build" },
       }),
@@ -152,26 +138,35 @@ describe("the Ignored Build Step", () => {
     rmSync(repo, { force: true, recursive: true });
   });
 
-  it("skips a document, a test, a migration and an inert tooling bump", () => {
+  it("skips documents, tests, workflows, and inert tooling bumps", () => {
     expect(verdict(commit({ "README.md": "# App\n\nMore.\n" }))).toBe(0);
-    expect(verdict(commit({ "src/lib/helper.test.ts": "test 2\n" }))).toBe(0);
     expect(
-      verdict(commit({ "drizzle/0001_next.sql": "ALTER TABLE a;\n" })),
+      verdict(commit({ "docs/deploying.md": "# Deploying\n\nMore.\n" })),
     ).toBe(0);
+    expect(verdict(commit({ "src/lib/helper.test.ts": "test 2\n" }))).toBe(0);
+    expect(verdict(commit({ ".github/workflows/ci.yml": "name: CI\n" }))).toBe(
+      0,
+    );
     expect(
       verdict(
         commit({
           "bun.lock": "lock 2\n",
-          "package.json": moved({ eslint: "10.14.0" }),
+          "package.json": moved({ eslint: "10.17.0" }),
         }),
       ),
     ).toBe(0);
   });
 
-  it("builds a source change, a dependency, a dev dependency the build reads, a lockfile alone and a script change", () => {
+  it("builds source, container config, runtime dependencies, build-affecting devDependencies, lockfile-only refreshes, and script changes", () => {
     expect(
       verdict(commit({ "src/app/page.ts": "export const page = 2;\n" })),
     ).toBe(1);
+    expect(
+      verdict(
+        commit({ "./Dockerfile": "FROM node:26.14.0-slim\nENV PORT=8080\n" }),
+      ),
+    ).toBe(1);
+    expect(verdict(commit({ ".dockerignore": ".env*\n.git\n" }))).toBe(1);
     expect(
       verdict(
         commit({
@@ -184,7 +179,7 @@ describe("the Ignored Build Step", () => {
       verdict(
         commit({
           "bun.lock": "lock 4\n",
-          "package.json": moved({ shadcn: "4.23.0" }),
+          "package.json": moved({ shadcn: "4.24.0" }),
         }),
       ),
     ).toBe(1);
@@ -201,8 +196,6 @@ describe("the Ignored Build Step", () => {
     ).toBe(1);
   });
 
-  // A file moved out of the build is a change to it, which the diff reads
-  // as a removal only with renames off.
   it("builds a source file moved out of the build", () => {
     const before = git("rev-parse", "HEAD");
     mkdirSync(join(repo, "scripts"), { recursive: true });
@@ -216,17 +209,15 @@ describe("the Ignored Build Step", () => {
     expect(verdict(before)).toBe(1);
   });
 
-  it("builds whatever it cannot decide: nothing changed, no last deployment, or one it cannot reach", () => {
+  it("builds when forced or when it cannot decide: nothing changed, no last deployment, or one it cannot reach", () => {
+    const docsOnly = commit({ "README.md": "# App\n\nForced.\n" });
+
+    expect(verdict(docsOnly, { isForced: true })).toBe(1);
     expect(verdict(git("rev-parse", "HEAD"))).toBe(1);
     expect(verdict(undefined)).toBe(1);
     expect(verdict("0000000000000000000000000000000000000000")).toBe(1);
   });
 
-  // The suite runs under the pre-push hook, and a hook exports GIT_DIR
-  // naming the repository being pushed. Git run here must still reach the
-  // repository made here, and leave the path the variable names alone. That
-  // path is out of the work tree, so should the leak come back, what it
-  // makes there fails this case and no other.
   it("keeps to the repository made here whatever repository GIT_DIR names", () => {
     const elsewhere = join(repo, ".git", "elsewhere.git");
     vi.stubEnv("GIT_DIR", elsewhere);
@@ -235,12 +226,5 @@ describe("the Ignored Build Step", () => {
 
     expect(verdict(before)).toBe(0);
     expect(existsSync(elsewhere)).toBe(false);
-  });
-
-  it("skips anything but the production branch", () => {
-    const before = commit({ "src/app/page.ts": "export const page = 3;\n" });
-
-    expect(verdict(before, "preview")).toBe(0);
-    expect(verdict(before)).toBe(1);
   });
 });
