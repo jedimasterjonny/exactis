@@ -21,11 +21,30 @@
       "matchUpdateTypes": ["lockFileMaintenance"]
     },
     {
-      "description": "Reviewed by hand at any update type. Nothing in CI renders a page that reads the store, or reaches the store through the Neon driver rather than PGlite, so a bump to either can pass every gate and still break at runtime.",
+      "description": "Reviewed by hand at any update type. Workflow actions (actions/*, docker/*, google-github-actions/*, oven-sh/setup-bun) run in CI and Cloud Run deploy jobs with access to repo code, caches or WIF credentials.",
+      "automerge": false,
+      "matchManagers": ["github-actions"]
+    },
+    {
+      "description": "Block force-pushed or re-pointed Git tags on GitHub Actions from automerging without human review.",
+      "automerge": false,
+      "matchDatasources": ["github-tags"],
+      "matchUpdateTypes": ["digest"]
+    },
+    {
+      "description": "Reviewed by hand at any update type. Dockerfile base images define the build toolchain and runtime image deployed to Cloud Run.",
+      "automerge": false,
+      "matchManagers": ["dockerfile"]
+    },
+    {
+      "description": "Reviewed by hand at any update type. Nothing in CI renders a page that reads the store, or reaches the live store through the database or GCP SDKs, so a bump to any of these can pass every gate and still break at runtime.",
       "automerge": false,
       "matchPackageNames": [
+        "@google-cloud/firestore",
+        "@google-cloud/storage",
         "@neondatabase/serverless",
         "eslint-config-next",
+        "google-auth-library",
         "next"
       ]
     }
