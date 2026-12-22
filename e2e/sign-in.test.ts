@@ -15,20 +15,20 @@ describe("the production server", () => {
     await expect(response.text()).resolves.toContain('name="password"');
   });
 
-  it("sends a visit without a session to the login screen", async () => {
+  it("sends a visit without a session to the login screen with a relative Location header", async () => {
     const response = await fetch(`${origin}/accounts`, { redirect: "manual" });
 
     expect(response.status).toBe(307);
-    expect(landing(response)).toBe("/login");
+    expect(response.headers.get("location")).toBe("/login");
   });
 
-  it("sends an unauthenticated .portfolio download to the login screen", async () => {
+  it("sends an unauthenticated .portfolio download to the login screen with a relative Location header", async () => {
     const response = await fetch(`${origin}/portfolio/download`, {
       redirect: "manual",
     });
 
     expect(response.status).toBe(307);
-    expect(landing(response)).toBe("/login");
+    expect(response.headers.get("location")).toBe("/login");
   });
 
   it("answers a wrong password on the login screen with the reason", async () => {

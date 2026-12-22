@@ -49,16 +49,16 @@ export async function actionId(name: string): Promise<string> {
   return id;
 }
 
-// Serves the production build for the run and stops it afterwards. The
-// build is the one `bun run build` left in .next, which this does not make:
-// CI builds once and runs this against what it built, and locally a stale
-// build is served as readily as `bun run start` would serve it.
+// Serves the standalone production build for the run and stops it afterwards.
+// The build is the one `bun run build` left in .next/standalone, which this
+// does not make: CI builds once and runs this against what it built, and
+// locally a stale build is served as readily as `bun run start` would serve it.
 //
-// Each variable the app reads is set here rather than inherited, because
-// next start loads .env.local and a variable already in the environment
-// wins over it. So a developer's own session secret and password hash do
-// not decide what the run can sign in with, and DATABASE_URL names a host
-// that cannot resolve rather than the store .env.local points at: a page
+// Each variable the app reads is set or poisoned here rather than inherited,
+// because the standalone server loads .env.local and a variable already in the
+// environment wins over it. So a developer's own session secret and password
+// hash do not decide what the run can sign in with, EXACTIS_USE_LIVE_GCP is
+// cleared, and all GCP emulator/ADC/metadata env vars are poisoned so a page
 // that queries fails loudly instead of reaching real data.
 //
 // Anything the server writes to stderr fails the run, as console output
@@ -70,24 +70,10 @@ export default async function serve(
   const password = randomBytes(16).toString("hex");
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
-  // The bin link rather than a path inside the package, since the link is
-  // written from next's own `bin` field, and under the Node running this
-  // rather than whichever the link's shebang would find.
-  const server = spawn(
-    process.execPath,
-    [
-      "node_modules/.bin/next",
-      "start",
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      String(port),
-    ],
-    {
-      env: serverEnv(await hashPassword(password)),
-      stdio: ["ignore", "ignore", "pipe"],
-    },
-  );
+  const server = spawn(process.execPath, [".next/standalone/server.js"], {
+    env: serverEnv(await hashPassword(password), port),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   let stderr = "";
   server.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     stderr += chunk;
@@ -105,7 +91,9 @@ export default async function serve(
   return async () => {
     await stop(server);
     if (stderr !== "") {
-      throw new Error(`next start wrote to stderr during the run:\n${stderr}`);
+      throw new Error(
+        `standalone server wrote to stderr during the run:\n${stderr}`,
+      );
     }
   };
 }
@@ -125,14 +113,24 @@ async function freePort(): Promise<number> {
 }
 
 // The environment the server runs in: this one, with every variable the app
-// reads set for the run, and NODE_ENV as next start would set it had the
-// runner not already set it to test.
-function serverEnv(hash: string): NodeJS.ProcessEnv {
+// reads set or poisoned for the run, all GCP ADC/emulator/metadata paths
+// blocked, and NODE_ENV set to production.
+function serverEnv(hash: string, port: number): NodeJS.ProcessEnv {
   const env = { ...process.env };
+  delete env["DATABASE_URL"];
+  delete env["EXACTIS_USE_LIVE_GCP"];
   env["APP_PASSWORD_HASH"] = hash;
-  env["DATABASE_URL"] = "postgresql://store.invalid/none";
+  env["EXACTIS_PORTFOLIO_BUCKET"] = "demo-e2e-invalid";
+  env["FIRESTORE_EMULATOR_HOST"] = "127.0.0.1:1";
+  env["GCE_METADATA_HOST"] = "127.0.0.1:1";
+  env["GOOGLE_APPLICATION_CREDENTIALS"] = "/nonexistent/e2e-blocked.json";
+  env["GOOGLE_CLOUD_PROJECT"] = "demo-e2e-invalid";
+  env["HOSTNAME"] = "127.0.0.1";
+  env["HOUSE_PRICE_REGION"] = "e2e-invalid";
   env.NODE_ENV = "production";
+  env["PORT"] = String(port);
   env["SESSION_PASSWORD"] = randomBytes(32).toString("hex");
+  env["STORAGE_EMULATOR_HOST"] = "http://127.0.0.1:1";
   return env;
 }
 
@@ -156,7 +154,7 @@ async function waitUntilServing(
   while (Date.now() < deadline) {
     if (server.exitCode !== null) {
       throw new Error(
-        `next start exited with ${String(server.exitCode)}. Run bun run build first if there is no build.\n${stderr()}`,
+        `standalone server exited with ${String(server.exitCode)}. Run bun run build first if there is no build.\n${stderr()}`,
       );
     }
     try {
@@ -167,6 +165,6 @@ async function waitUntilServing(
     }
   }
   throw new Error(
-    `next start did not answer within ${String(startupLimit)}ms\n${stderr()}`,
+    `standalone server did not answer within ${String(startupLimit)}ms\n${stderr()}`,
   );
 }
