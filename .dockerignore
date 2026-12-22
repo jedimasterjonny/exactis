@@ -1,0 +1,42 @@
+# Secrets and local household artefacts — never enter the Docker build
+# context, so Next.js standalone cannot bake local env files into image
+# layers.
+.env*
+.private-terms
+SECURITY-STEPS.md
+CLAUDE.local.md
+.emulator-data
+.handover
+WORTH-BUILDING.md
+
+# Repository metadata, tooling, tests, and build caches.
+.git
+.github
+.husky
+.claude
+.next
+out
+node_modules
+coverage
+e2e
+docs
+scripts
+src/test
+**/*.test.ts
+**/*.test.tsx
+vitest.config.mts
+vitest.e2e.config.mts
+vitest.setup.ts
+eslint.config.mjs
+commitlint.config.mjs
+lint-staged.config.mts
+knip.json
+renovate.json
+*.tsbuildinfo
+next-env.d.ts
+README.md
+AGENTS.md
+CLAUDE.md
+TODO.md
+Dockerfile
+.dockerignore

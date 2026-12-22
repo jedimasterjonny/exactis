@@ -110,11 +110,20 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  images: { unoptimized: true },
   logging: {
     // An agent working here reads the terminal and cannot open a browser
     // console, so forwarding is worth more than it would be to a human.
     browserToTerminal: true,
     fetches: { fullUrl: true, hmrRefreshes: true },
+  },
+  output: "standalone",
+  outputFileTracingIncludes: {
+    "/*": [
+      "./node_modules/@google-cloud/firestore/build/protos/**/*",
+      "./node_modules/google-gax/build/protos/**/*",
+      "./node_modules/google-proto-files/**/*",
+    ],
   },
   // A `<Link>` prefetches one App Shell per route, shared by every link to
   // it, rather than a render per link. Every screen reads the store behind
@@ -133,6 +142,7 @@ const nextConfig: NextConfig = {
     panicThreshold: "critical_errors",
   },
   reactStrictMode: true,
+  serverExternalPackages: ["@google-cloud/firestore", "@google-cloud/storage"],
   trailingSlash: false,
   typedRoutes: true,
   typescript: { ignoreBuildErrors: false },
