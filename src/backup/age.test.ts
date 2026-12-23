@@ -244,4 +244,35 @@ describe("age recipient validation and CLI subprocess runner", () => {
       /output stream closed before completion/u,
     );
   });
+
+  it("ignores stdin EPIPE when the subprocess closes stdin before exiting", async () => {
+    const recipient = makeSyntheticClassicRecipient(4);
+    const closeStdinScript = path.join(tmpDir, "close-stdin.sh");
+    await writeFile(
+      closeStdinScript,
+      "#!/bin/sh\nexec <&-\nprintf 'r'\nsleep 0.2\nexit 4\n",
+    );
+    await chmod(closeStdinScript, 0o755);
+
+    const epipeInput = new Readable({
+      read(): void {
+        // Pushed once the child signals that fd 0 is closed.
+      },
+    });
+    const epipeEnc = createCliAgeRunner(closeStdinScript).encryptStream(
+      epipeInput,
+      recipient,
+    );
+    await new Promise<void>((resolve) => {
+      epipeEnc.output.once("readable", resolve);
+    });
+    epipeInput.push(Buffer.alloc(1024, 0x41));
+    epipeInput.push(null);
+    await expect(readReadableToBuffer(epipeEnc.output)).rejects.toThrow(
+      /age encrypt exited with code 4$/u,
+    );
+    await expect(epipeEnc.done).rejects.toThrow(
+      /age encrypt exited with code 4$/u,
+    );
+  });
 });
