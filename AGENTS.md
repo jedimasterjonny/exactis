@@ -331,6 +331,14 @@ the task calls for it rather than every session:
 - `lint-stack-upgrade`, for bumping ESLint or TypeScript or enabling a further
   `react/` or `import/` rule. The short version: peer ranges are enforced by
   nothing here, and TypeScript 7 cannot lint here at all.
+- `live-store`, for checking the real household, running fiscal planning or
+  projections against production, or (with explicit owner authorisation) writing
+  scenarios or updates to the live Firestore and Cloud Storage store. The short
+  version: discover `<project-id>` via `gcloud`, verify ADC, use
+  `bun --no-env-file` and clear emulator vars before `getDb()`, compose
+  `src/db/` + `src/data/` + `src/engine/` instead of `src/store/`, follow the
+  app's scenario/portfolio write invariants, and roll a Cloud Run revision after
+  out-of-band writes.
 
 # Next config traps
 
