@@ -683,7 +683,7 @@ jobs:
           docker load --input /tmp/exactis-image.tar
           docker tag "exactis:${GIT_SHA}" "${repo}:${GIT_SHA}"
           docker push "${repo}:${GIT_SHA}"
-          image_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "${repo}:${GIT_SHA}")"
+          image_digest="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "${repo}:${GIT_SHA}" | awk -v prefix="${repo}@" '!found && index($0, prefix) == 1 { print; found = 1 }')"
           : "${image_digest:?Failed to resolve pushed image digest}"
           gcloud run services update "${SERVICE_NAME}" \
             --region="${GCP_REGION}" \
