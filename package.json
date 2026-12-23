@@ -17,6 +17,8 @@
     "test:e2e": "vitest run --config vitest.e2e.config.mts",
     "knip": "knip",
     "cycles": "bash scripts/cycles.sh",
+    "backup": "bun scripts/backup.ts",
+    "restore": "bun scripts/restore.ts",
     "hash-password": "bun scripts/hash-password.ts",
     "mcp:next": "next-devtools-mcp",
     "mcp:shadcn": "shadcn mcp",
