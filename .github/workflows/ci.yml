@@ -647,7 +647,9 @@ jobs:
   # production GitHub Environment and the GCP WIF provider CEL policy.
   deploy:
     needs: [build-image]
-    if: ${{ needs.build-image.outputs.build == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.build-image.result == 'success' &&
+      needs.build-image.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
