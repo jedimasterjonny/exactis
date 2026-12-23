@@ -21,6 +21,7 @@ coverage
 e2e
 docs
 scripts
+src/backup
 src/test
 **/*.test.ts
 **/*.test.tsx
@@ -39,4 +40,6 @@ AGENTS.md
 CLAUDE.md
 TODO.md
 Dockerfile
+Dockerfile.backup
+Dockerfile.backup.dockerignore
 .dockerignore

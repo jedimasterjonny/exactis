@@ -1,0 +1,12 @@
+# Exclude everything by default so secrets, local household files, tests, docs,
+# and the Next.js app never enter the backup image build context.
+*
+
+!package.json
+!bun.lock
+!bunfig.toml
+!tsconfig.json
+!scripts/backup.ts
+!src/backup/**
+src/backup/**/*.test.ts
+src/backup/**/*.fixture.ts
