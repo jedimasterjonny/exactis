@@ -98,6 +98,8 @@ once a pull request is out of draft, at each commit beneath it.
   derived rates.
 - `src/db/` — the two-database Firestore and Cloud Storage layer, its schemas,
   queries and in-memory test fake.
+- `src/backup/` — the off-GCP encrypted backup job (`scripts/backup.ts`,
+  `Dockerfile.backup`) and restore CLI (`scripts/restore.ts`).
 - `src/store/`, `src/actions/` — the reads every screen goes through, and the
   server actions every save goes to.
 - `src/lib/` — shared helpers, the session and most of the file readers among
@@ -155,9 +157,12 @@ signs everyone out.
 
 Cloud Run (`europe-north2`), built and deployed keylessly from `main` by
 `.github/workflows/ci.yml` via Workload Identity Federation (`build-image` →
-`deploy`), gated by `scripts/deploy-ignore.sh`.
+`deploy` for the `exactis` service gated by `scripts/deploy-ignore.sh`, and
+`build-backup-image` → `deploy-backup` for the `exactis-backup` Cloud Run Job
+gated by `scripts/deploy-backup-ignore.sh`).
 [`docs/deploying.md`](docs/deploying.md) has the setup, required Environment
-secrets, secret rotation procedure and local emulator runbook.
+secrets, backup/restore runbook, secret rotation procedure and local emulator
+runbook.
 
 ## Working on it
 

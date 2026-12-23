@@ -219,9 +219,13 @@ Persistence is split across two Firestore Standard databases and one GCS bucket:
   (`portfolio/{pad10(v)}-{uuid}.portfolio`) with `ifGenerationMatch: 0` before
   their `portfolio_versions` metadata document is created, and downloads pin the
   recorded `generation`. Runtime IAM grants object-create and object-view only.
-- `src/db/client.ts` fails closed unless `EXACTIS_USE_LIVE_GCP=1` is set (Cloud
-  Run only) or both `FIRESTORE_EMULATOR_HOST` and `STORAGE_EMULATOR_HOST` are
-  present. Never set `EXACTIS_USE_LIVE_GCP=1` in tests or local dev config.
+- `src/db/client.ts` (and `src/backup/gcp.ts` for restore) fail closed unless
+  `EXACTIS_USE_LIVE_GCP=1` is set (Cloud Run only) or both
+  `FIRESTORE_EMULATOR_HOST` and `STORAGE_EMULATOR_HOST` are present;
+  `runBackupCli` also authorizes live GCP when Cloud Run sets `CLOUD_RUN_JOB`.
+  Never set `EXACTIS_USE_LIVE_GCP=1` in tests or local dev config. Unit tests
+  for `src/backup/` stay Java-free and `age`-binary-free using
+  `src/backup/memory.fixture.ts` and `/bin/sh` stubs.
 
 Any new Firestore query that requires a composite index must be added to
 infrastructure-as-code and applied before the commit that runs the query lands
