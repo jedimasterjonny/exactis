@@ -148,6 +148,17 @@ describe("the deploy scope gate", () => {
       0,
     );
     expect(
+      verdict(commit({ "src/backup/backup.ts": "export const backup = 1;\n" })),
+    ).toBe(0);
+    expect(
+      verdict(commit({ "./Dockerfile.backup": "FROM node:26.15.1-slim\n" })),
+    ).toBe(0);
+    expect(
+      verdict(
+        commit({ "Dockerfile.backup.dockerignore": "*\n!src/backup/**\n" }),
+      ),
+    ).toBe(0);
+    expect(
       verdict(
         commit({
           "bun.lock": "lock 2\n",
@@ -184,6 +195,13 @@ describe("the deploy scope gate", () => {
       ),
     ).toBe(1);
     expect(verdict(commit({ "bun.lock": "lock 5\n" }))).toBe(1);
+    const beforeMulti = commit({
+      "bun.lock": "lock 5a\n",
+      "package.json": moved({ eslint: "10.18.0" }),
+    });
+    expect(verdict(beforeMulti)).toBe(0);
+    commit({ "bun.lock": "lock 5b\n" });
+    expect(verdict(beforeMulti)).toBe(1);
     expect(
       verdict(
         commit({
