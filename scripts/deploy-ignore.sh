@@ -30,6 +30,7 @@ git diff --quiet --no-renames "$base" HEAD && exit 1
 git diff --quiet --no-renames "$base" HEAD -- . \
   ':!*.md' ':!*.test.ts' ':!*.test.tsx' \
   ':!.github' ':!.husky' ':!.claude' ':!e2e' ':!scripts' ':!docs' \
+  ':!src/backup' ':!Dockerfile.backup' ':!Dockerfile.backup.dockerignore' \
   ':!eslint.config.mjs' ':!knip.json' ':!lint-staged.config.mts' \
   ':!commitlint.config.mjs' ':!vitest.setup.ts' ':!vitest.config.mts' \
   ':!vitest.e2e.config.mts' ':!renovate.json' \
@@ -60,7 +61,16 @@ for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
   if (before[name] !== after[name] && !inert.test(name)) process.exit(1);
 }
 JS
-elif ! git diff --quiet "$base" HEAD -- bun.lock; then
-  exit 1
+fi
+
+# Check lockfile-only maintenance commits independently of package.json so a
+# skipped inert devDependency bump earlier in $base..HEAD cannot mask a later
+# bun.lock refresh.
+if ! git diff --quiet "$base" HEAD -- bun.lock; then
+  for sha in $(git rev-list "$base..HEAD" -- bun.lock); do
+    if [ -z "$(git diff-tree --no-commit-id --name-only -r "$sha" -- package.json)" ]; then
+      exit 1
+    fi
+  done
 fi
 exit 0
