@@ -1,0 +1,94 @@
+# syntax=docker/dockerfile:1
+
+FROM docker.io/oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS deps
+WORKDIR /app
+COPY package.json bun.lock bunfig.toml tsconfig.json ./
+# Override bunfig.toml's isolated linker inside the container build so Node
+# resolves external runtime dependencies from /app/node_modules directly, then
+# prune node_modules down to the exact transitive closure of the two GCP SDKs
+# used by the backup job (dropping Next.js, React, and UI packages).
+RUN bun install --frozen-lockfile --production --linker hoisted --ignore-scripts \
+  && bun -e ' \
+    const fs = require("node:fs"); \
+    const path = require("node:path"); \
+    const root = "/app/node_modules"; \
+    const keep = new Set(); \
+    const queue = ["@google-cloud/firestore", "@google-cloud/storage"]; \
+    const scanPkg = (dir) => { \
+      const pkgPath = path.join(dir, "package.json"); \
+      if (!fs.existsSync(pkgPath)) return; \
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")); \
+      for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) { \
+        for (const dep of Object.keys(pkg[field] ?? {})) queue.push(dep); \
+      } \
+      const nested = path.join(dir, "node_modules"); \
+      if (fs.existsSync(nested)) { \
+        for (const entry of fs.readdirSync(nested)) { \
+          const sub = path.join(nested, entry); \
+          if (entry.startsWith("@")) { \
+            for (const s of fs.readdirSync(sub)) scanPkg(path.join(sub, s)); \
+          } else { \
+            scanPkg(sub); \
+          } \
+        } \
+      } \
+    }; \
+    while (queue.length > 0) { \
+      const name = queue.pop(); \
+      if (keep.has(name)) continue; \
+      const pkgDir = path.join(root, name); \
+      if (!fs.existsSync(path.join(pkgDir, "package.json"))) continue; \
+      keep.add(name); \
+      scanPkg(pkgDir); \
+    } \
+    for (const entry of fs.readdirSync(root)) { \
+      const full = path.join(root, entry); \
+      if (entry.startsWith("@")) { \
+        for (const sub of fs.readdirSync(full)) { \
+          if (!keep.has(`${entry}/${sub}`)) fs.rmSync(path.join(full, sub), { force: true, recursive: true }); \
+        } \
+        if (fs.readdirSync(full).length === 0) fs.rmSync(full, { force: true, recursive: true }); \
+      } else if (!keep.has(entry)) { \
+        fs.rmSync(full, { force: true, recursive: true }); \
+      } \
+    } \
+  ' \
+  && find /app/node_modules/@google-cloud/firestore/build/protos -name 'firestore.proto' | grep -q .
+COPY scripts/backup.ts ./scripts/backup.ts
+COPY src/backup ./src/backup
+RUN bun build scripts/backup.ts \
+  --target=node \
+  --format=esm \
+  --packages=external \
+  --outfile=/app/backup.mjs
+
+FROM docker.io/library/node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS age-bin
+# Debian Trixie ships age 1.2.1, which lacks post-quantum age1pq1... support,
+# so fetch and SHA-256-verify the official upstream release binary instead.
+# renovate: datasource=github-release-attachments depName=FiloSottile/age
+ARG AGE_VERSION=v1.4.0
+ARG AGE_SHA256=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
+  && curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" -o /tmp/age.tar.gz \
+  && echo "${AGE_SHA256}  /tmp/age.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/age.tar.gz -C /usr/local/bin --strip-components=1 age/age \
+  && chmod 0755 /usr/local/bin/age \
+  && /usr/local/bin/age --version \
+  && rm -rf /tmp/age.tar.gz /var/lib/apt/lists/*
+
+FROM docker.io/library/node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS runner
+WORKDIR /app
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=age-bin /usr/local/bin/age /usr/local/bin/age
+ENV NODE_ENV=production \
+    NODE_OPTIONS="--max-old-space-size=512"
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/backup.mjs ./backup.mjs
+USER node
+RUN age --version \
+  && node --check /app/backup.mjs \
+  && node -e "Promise.all([import('@google-cloud/firestore'), import('@google-cloud/storage')]).then(([{ Firestore, Timestamp }, { Storage }]) => { new Firestore({ projectId: 'smoke' }); new Storage({ projectId: 'smoke' }); new Timestamp(0, 0); })"
+ENTRYPOINT ["node", "backup.mjs"]
