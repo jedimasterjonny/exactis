@@ -42,27 +42,77 @@ Two Cloud Firestore Standard databases and one Cloud Storage bucket in
   (with single-field index exemptions on `householdGz` and `closeStarts`).
 - **Backups and restore caveat** — Firestore runs with 7-day PITR, 14-week
   weekly scheduled backups and delete protection, paired with off-GCP encrypted
-  backups. After any out-of-band PITR or backup restore, roll a fresh Cloud Run
-  revision to flush Next.js's in-memory `"use cache: remote"` cache.
+  backups produced by the `exactis-backup` Cloud Run Job (see below). After any
+  out-of-band PITR or backup restore, roll a fresh Cloud Run revision to flush
+  Next.js's in-memory `"use cache: remote"` cache.
+
+## Off-GCP Encrypted Backups and Restore
+
+The `exactis-backup` Cloud Run Job (`Dockerfile.backup`, Node 26 +
+SHA-256-verified upstream `age` binary) creates off-GCP backups under a
+read-only GCP service account:
+
+- Streams both Firestore databases (`(default)` and `scenarios`, preserving
+  exact microsecond `Timestamp` and `Uint8Array` values) and every `.portfolio`
+  object in Cloud Storage into a deterministic POSIX `.tar.gz` archive with a
+  `sha256sum`-compatible `manifest.sha256`.
+- Validates the configured `AGE_RECIPIENT` (supporting both post-quantum
+  `age1pq1...` and classic `age1...` recipients and rejecting secret keys),
+  pipes the archive through `age -r`, and uploads the ciphertext to an
+  S3-compatible object store via zero-dependency AWS SigV4 (atomic single-shot
+  PUT or multipart upload with `AbortMultipartUpload` on any error).
+- Fails closed unless all required environment variables are set:
+  `EXACTIS_USE_LIVE_GCP=1` (or `CLOUD_RUN_JOB` for the backup job, or both
+  emulator hosts), `GOOGLE_CLOUD_PROJECT`, `EXACTIS_PORTFOLIO_BUCKET`,
+  `AGE_RECIPIENT`, `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and
+  `R2_SECRET_ACCESS_KEY`. Optional overrides: `FIRESTORE_HOUSEHOLD_DATABASE`
+  (defaults to `(default)`), `FIRESTORE_SCENARIOS_DATABASE` (defaults to
+  `scenarios`), and `BACKUP_PREFIX` (defaults to `exactis/`).
+
+To verify or restore an encrypted archive locally into a fresh or emulator
+target (requires `age` on `PATH`; pass `--input <file>` for a local archive or
+`--r2-key <object-key>` to download from R2, and set `EXACTIS_USE_LIVE_GCP=1` or
+both emulator hosts — `CLOUD_RUN_JOB` does not authorize restore):
+
+```bash
+# Dry-run: decrypts and verifies every file against manifest.sha256 without writing
+bun run restore -- --input /path/to/backup.tar.gz.age --identity /path/to/age.key --dry-run
+
+# Apply: uploads .portfolio blobs, remaps GCS object generations, and restores both databases
+bun run restore -- --input /path/to/backup.tar.gz.age --identity /path/to/age.key --yes
+```
+
+After restoring into production, roll a fresh Cloud Run revision on `exactis` to
+flush `"use cache: remote"`.
 
 ## CI/CD (Keyless Cloud Run Deploys)
 
 `.github/workflows/ci.yml` deploys automatically on pushes to `main` (and on
-manual `workflow_dispatch`) after `check`, `range` and `commit` all succeed:
+manual `workflow_dispatch`) after `check`, `range` and `commit` all succeed,
+with separate scoped pipelines for the web service and the backup job:
 
-1. **`build-image`** holds zero GCP credentials (`contents: read`,
-   `deployments: read`). It finds the SHA of the last successful `production`
-   deployment, runs `scripts/deploy-ignore.sh` to skip changes that cannot reach
-   the container image (docs, tests, workflows, inert dev-tooling bumps; forced
-   on `workflow_dispatch`), builds the `linux/amd64` container image, and
-   uploads only the image tarball artifact.
-2. **`deploy`** runs in the `production` GitHub Environment (deployment branch
-   policy restricted to `main`, `concurrency` group `deploy-production` with
-   `cancel-in-progress: false`). It does not check out the repository or run
-   Bun/Node code: it downloads the tarball artifact, exchanges a GitHub OIDC
-   token via Workload Identity Federation (`google-github-actions/auth`), pushes
-   the image to `europe-north2-docker.pkg.dev/<project-id>/exactis/exactis`, and
-   updates Cloud Run to the pushed `@sha256:...` digest with
+1. **`build-image` → `deploy`** (Cloud Run service `exactis`) — `build-image`
+   holds zero GCP credentials (`actions: read`, `contents: read`,
+   `deployments: read`). It finds the SHA of the last successful `deploy` job in
+   the `production` GitHub Environment, runs `scripts/deploy-ignore.sh` to skip
+   changes that cannot reach `Dockerfile` (docs, tests, workflows,
+   `src/backup/`, `Dockerfile.backup*`, inert dev-tooling bumps; forced on
+   `workflow_dispatch`), builds the `linux/amd64` container image, and uploads
+   only the OCI tarball artifact. `deploy` runs in `environment: production`
+   (`concurrency` group `deploy-production`, `cancel-in-progress: false`) with
+   zero repository checkout, exchanges a GitHub OIDC token via Workload Identity
+   Federation (`google-github-actions/auth`), pushes to
+   `europe-north2-docker.pkg.dev/<project-id>/exactis/exactis`, and updates the
+   Cloud Run service to the pushed `@sha256:...` digest with
+   `--update-labels=git-sha=<sha>`.
+2. **`build-backup-image` → `deploy-backup`** (Cloud Run Job `exactis-backup`) —
+   mirrors the same split-privilege boundary using `Dockerfile.backup` and
+   `scripts/deploy-backup-ignore.sh` (skipping app-only changes, docs, tests,
+   and unrelated dependencies; comparing against the last successful
+   `deploy-backup` deployment in `production`). `deploy-backup` runs under its
+   own `deploy-backup-production` concurrency group, pushes to
+   `europe-north2-docker.pkg.dev/<project-id>/exactis/exactis-backup`, and
+   updates the Cloud Run Job to the exact pushed `@sha256:...` digest with
    `--update-labels=git-sha=<sha>`.
 
 Configure these three Environment secrets on the `production` GitHub Environment
