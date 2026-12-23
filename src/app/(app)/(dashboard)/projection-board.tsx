@@ -257,8 +257,7 @@ function Board({
   const headlineId = useId();
   const { send } = useSender();
   const conditions = retiresOn(plan);
-  const retires =
-    draft !== null && draft.over === plan.retires ? draft.age : plan.retires;
+  const retires = draft?.over === plan.retires ? draft.age : plan.retires;
   // The engine's run is memoised by hand, and the plan it runs over with
   // it, since the compiler cannot see that nothing after the run changes
   // what it returns. It folded the run into the scope that reads the

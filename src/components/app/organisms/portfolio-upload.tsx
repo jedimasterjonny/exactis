@@ -51,10 +51,7 @@ export function PortfolioUpload({
   const [chosen, setChosen] = useState<ChosenFile | null>(null);
   const { isSending, send } = useSender();
   const isReplacing = currentFileName !== undefined;
-  const pending =
-    !isDisabled && chosen !== null && chosen.forVersion === version
-      ? chosen
-      : null;
+  const pending = !isDisabled && chosen?.forVersion === version ? chosen : null;
 
   const close = (): void => {
     setChosen(null);
