@@ -22,9 +22,10 @@ const tradeAmountPattern = /^\d+(?:\.\d{1,2})?$/u;
 // The portfolio screen, read behind the session: whether a scenario is
 // open, the household's latest stored .portfolio snapshot parsed on the
 // server (so raw binary bytes never cross the RSC boundary), the
-// requested tab (?tab=holdings, ?tab=accounts or ?tab=transactions) or
-// trade handoff (?trade=purchase|sale with optional amount, portfolio,
-// security or category), and the day on the server.
+// requested tab (?tab=holdings, ?tab=performance, ?tab=accounts or
+// ?tab=transactions) or trade handoff (?trade=purchase|sale with
+// optional amount, portfolio, security or category), and the day on
+// the server.
 export default async function Portfolio({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParams> }>): Promise<JSX.Element> {

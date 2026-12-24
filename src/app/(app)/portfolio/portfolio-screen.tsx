@@ -19,6 +19,7 @@ import type {
   CashAccount,
   Holding,
   NewPortfolioTransaction,
+  PortfolioPerformance as PortfolioPerformanceData,
   PortfolioSnapshot,
   PortfolioTransaction,
   SecuritiesAccount,
@@ -39,6 +40,7 @@ import { ScreenTabs } from "@/components/app/molecules/screen-tabs";
 import { PortfolioAccountDialog } from "@/components/app/organisms/portfolio-account-dialog";
 import { PortfolioAccounts } from "@/components/app/organisms/portfolio-accounts";
 import { PortfolioHoldings } from "@/components/app/organisms/portfolio-holdings";
+import { PortfolioPerformance } from "@/components/app/organisms/portfolio-performance";
 import { PortfolioQuotesDialog } from "@/components/app/organisms/portfolio-quotes-dialog";
 import { PortfolioSecurityDialog } from "@/components/app/organisms/portfolio-security-dialog";
 import { PortfolioTransactionDialog } from "@/components/app/organisms/portfolio-transaction-dialog";
@@ -84,6 +86,7 @@ interface OwnedPortfolioTabsProps {
   readonly isInScenario: boolean;
   readonly onActiveTabChange: (tab: PortfolioTab) => void;
   readonly onInitialTradeClosed: () => void;
+  readonly performance: PortfolioPerformanceData;
   readonly scenarioNoteId: string;
   readonly snapshot: PortfolioSnapshot;
   readonly today: string;
@@ -104,7 +107,7 @@ interface PortfolioScreenProps {
   readonly today: string;
 }
 
-type PortfolioTab = "Accounts" | "Holdings" | "Transactions";
+type PortfolioTab = "Accounts" | "Holdings" | "Performance" | "Transactions";
 
 interface ResolvedHandoff {
   readonly amountGbp?: number;
@@ -186,7 +189,7 @@ export function PortfolioScreen({
     );
   }
 
-  const { savedOn, snapshot, version } = owned;
+  const { performance, savedOn, snapshot, version } = owned;
   const snapshotActiveSecurities = snapshot.securitiesAccounts.filter(
     (account) => !account.isRetired,
   );
@@ -262,6 +265,7 @@ export function PortfolioScreen({
         onInitialTradeClosed={() => {
           setCanOpenInitialTrade(false);
         }}
+        performance={performance}
         scenarioNoteId={scenarioNoteId}
         snapshot={snapshot}
         today={today}
@@ -325,11 +329,16 @@ function initialTabOf(
   if (initialTrade !== undefined) {
     return "Transactions";
   }
-  const normalized = tab?.toLowerCase();
-  if (normalized === "accounts") {
-    return "Accounts";
+  switch (tab?.toLowerCase() ?? "") {
+    case "accounts":
+      return "Accounts";
+    case "performance":
+      return "Performance";
+    case "transactions":
+      return "Transactions";
+    default:
+      return "Holdings";
   }
-  return normalized === "transactions" ? "Transactions" : "Holdings";
 }
 
 function isElementVisible(element: HTMLElement): boolean {
@@ -400,6 +409,7 @@ function OwnedPortfolioTabs({
   isInScenario,
   onActiveTabChange,
   onInitialTradeClosed,
+  performance,
   scenarioNoteId,
   snapshot,
   today,
@@ -766,10 +776,19 @@ function OwnedPortfolioTabs({
           },
           {
             children: (
+              <PortfolioPerformance
+                label={subsectionLabel(portfolio, 2)}
+                performance={performance}
+              />
+            ),
+            label: "Performance",
+          },
+          {
+            children: (
               <PortfolioAccounts
                 cashAccounts={snapshot.cashAccounts}
                 isReadOnly={isInScenario}
-                label={subsectionLabel(portfolio, 2)}
+                label={subsectionLabel(portfolio, 3)}
                 onAddCash={() => {
                   setAddingAccount("cash");
                 }}
@@ -794,7 +813,7 @@ function OwnedPortfolioTabs({
                 holdings={snapshot.holdings}
                 isReadOnly={isInScenario}
                 isShowingInactive={isShowingInactiveTransactions}
-                label={subsectionLabel(portfolio, 3)}
+                label={subsectionLabel(portfolio, 4)}
                 onAccountChange={setTransactionsAccountId}
                 onAddTransaction={() => {
                   setIsAddingTransaction(true);
@@ -1190,7 +1209,7 @@ function SectionCardUpload({
     >
       <CardContent>
         <EmptyState
-          description="Upload a binary Portfolio Performance (.portfolio) file to store with the household and view its accounts, holdings and transactions."
+          description="Upload a binary Portfolio Performance (.portfolio) file to store with the household and view its accounts, holdings, performance and transactions."
           icon={Briefcase}
           title="No portfolio file uploaded"
         >
