@@ -17,6 +17,7 @@ import type {
   PortfolioCategory,
   PortfolioFeed,
   PortfolioGrossValue,
+  PortfolioPerformanceBasis,
   PortfolioQuoteBatch,
   PortfolioQuoteUpdate,
   PortfolioSnapshot,
@@ -25,6 +26,10 @@ import type {
   TransactionType,
 } from "@/data/portfolio";
 import type { Portfolio, Target } from "@/data/targets";
+import type {
+  RawPerformanceInput,
+  RawPerformanceSecurity,
+} from "@/lib/portfolio-performance";
 import type { QuotableSecurity } from "@/lib/portfolio-quotes";
 import type { Message } from "@/lib/protobuf";
 
@@ -40,6 +45,7 @@ import { answerOf, Refusal } from "@/lib/answer";
 import { counted } from "@/lib/count";
 import { sumOf } from "@/lib/ledger";
 import { formatPercent } from "@/lib/money";
+import { buildPerformanceBasis } from "@/lib/portfolio-performance";
 import { yahooFeeds } from "@/lib/portfolio-quotes";
 import {
   bytesAt,
@@ -873,100 +879,7 @@ export function readPortfolioSnapshot(
   fileName: string,
 ): PortfolioSnapshot {
   const client = messageOf(opened(file).client);
-  const baseCurrency =
-    optionalText(client, fields.client.baseCurrency) ?? "GBP";
-  const securities = securitiesOf(client);
-  const held = sharesHeld(client);
-  const pounds = poundsPer(client);
-  const transactions = messagesAt(client, fields.client.transactions);
-  const valuations = portfolioValuationsOf(held, securities, pounds);
-  const cashBalances = cashBalancesOf(transactions);
-  const txCounts = rawTransactionCountsOf(transactions);
-
-  const securitiesAccounts: readonly SecuritiesAccount[] = messagesAt(
-    client,
-    fields.client.portfolios,
-  ).map((portfolio, index) => {
-    const id =
-      optionalText(portfolio, fields.portfolio.id) ??
-      `portfolio-${String(index)}`;
-    const note = optionalText(portfolio, fields.portfolio.note);
-    const referenceAccountId = optionalText(
-      portfolio,
-      fields.portfolio.reference,
-    );
-    const valuation = valuations.get(id);
-    return {
-      holdingsCount: valuation?.holdingsCount ?? 0,
-      id,
-      isRetired: int32At(portfolio, fields.portfolio.isRetired) !== 0,
-      marketValue: valuation?.marketValueGbp ?? 0,
-      name: textOf(portfolio, fields.portfolio.name),
-      ...(note !== undefined && { note }),
-      ...(referenceAccountId !== undefined && { referenceAccountId }),
-      transactionCount: txCounts.securitiesAccounts.get(id) ?? 0,
-    };
-  });
-
-  const cashAccounts: readonly CashAccount[] = rawCashAccountsOf(client, {
-    baseCurrency,
-    cashBalances,
-    pounds,
-  }).map(({ note, ...account }) => ({
-    ...account,
-    ...(note !== undefined && { note }),
-    transactionCount: txCounts.cashAccounts.get(account.id) ?? 0,
-  }));
-
-  const { totalGbp: totalCash } = cashTotalsOf(
-    cashAccounts.filter((account) => !account.isRetired),
-  );
-  const activePortfolioIds = new Set(
-    securitiesAccounts
-      .filter((account) => !account.isRetired)
-      .map((account) => account.id),
-  );
-  const totalInvested = roundPence(
-    sumOf(
-      securitiesAccounts.filter((account) => !account.isRetired),
-      (account) => account.marketValue,
-    ),
-  );
-  const { categories, categoryBySecurity, categoryStatusBySecurity } =
-    taxonomyInfoOf(client, securities);
-  const holdings = holdingsOf(securities, held, {
-    activePortfolioIds,
-    categoryBySecurity,
-    categoryStatusBySecurity,
-    pounds,
-    securityTxCounts: txCounts.securities,
-  });
-  const accountNames = new Map(
-    cashAccounts.map((account) => [account.id, account.name]),
-  );
-  const portfolioNames = new Map(
-    securitiesAccounts.map((account) => [account.id, account.name]),
-  );
-  const decodedTransactions = transactionsOf(transactions, {
-    accountNames,
-    baseCurrency,
-    portfolioNames,
-    securities,
-  });
-
-  return {
-    baseCurrency,
-    cashAccounts,
-    categories,
-    fileName,
-    gbpRates: Object.fromEntries(pounds),
-    holdings,
-    latestQuoteDate: latestQuoteDateOf(securities, held, activePortfolioIds),
-    securitiesAccounts,
-    totalCash,
-    totalInvested,
-    transactions: decodedTransactions,
-  };
+  return snapshotFromClient(client, fileName, securitiesOf(client));
 }
 
 // Opens a binary Portfolio Performance file once and reads its Asset
@@ -999,6 +912,38 @@ export function readPortfolioTargets(file: Uint8Array): {
     ),
     portfolios: readPortfoliosFromClient(client),
   };
+}
+
+// Opens a binary Portfolio Performance file once and extracts both the
+// PortfolioSnapshot for the Holdings/Accounts/Transactions tabs and the
+// compact server-only PortfolioPerformanceBasis (decoding each
+// security's price series once).
+export function readPortfolioView(
+  file: Uint8Array,
+  fileName: string,
+): {
+  readonly basis: PortfolioPerformanceBasis;
+  readonly snapshot: PortfolioSnapshot;
+} {
+  const client = messageOf(opened(file).client);
+  const baseCurrency =
+    optionalText(client, fields.client.baseCurrency) ?? "GBP";
+  const decoded = decodedSecuritiesOf(client);
+  // snapshotFromClient validates transaction timestamps and builds
+  // canonical cash account ids (including synthetic fallbacks) before
+  // rawPerformanceTransactionsOf projects them for buildPerformanceBasis.
+  const snapshot = snapshotFromClient(client, fileName, decoded.snapshot);
+  const basis = buildPerformanceBasis({
+    cashAccounts: new Map(
+      snapshot.cashAccounts.map((account) => [account.id, account.currency]),
+    ),
+    securities: decoded.performance,
+    transactions: rawPerformanceTransactionsOf(
+      messagesAt(client, fields.client.transactions),
+      baseCurrency,
+    ),
+  });
+  return { basis, snapshot };
 }
 
 // Extracts stored quote-lookup metadata (currency, resolved feed,
@@ -1453,38 +1398,6 @@ function addHoldingToValuation(
   }
 }
 
-// Record positive GBP FX rates from a transaction's units (in either
-// direction: GBP -> foreign or foreign -> GBP), filtered to gross-value
-// or non-gross units so gross rates take precedence over rounded fee or
-// tax units on the same transaction.
-function applyFxUnits(
-  rates: Map<string, number>,
-  units: readonly Message[],
-  {
-    isGrossOnly,
-    txCurrency,
-  }: { readonly isGrossOnly: boolean; readonly txCurrency: string },
-): void {
-  for (const unit of units) {
-    const isGross = int32At(unit, fields.unit.type) === grossValueUnit;
-    if (isGross !== isGrossOnly) {
-      continue;
-    }
-    const unitCurrency = optionalText(unit, fields.unit.currency) ?? txCurrency;
-    const fxCurrency = optionalText(unit, fields.unit.fxCurrency);
-    const amount = int64At(unit, fields.unit.amount);
-    const foreign = int64At(unit, fields.unit.fxAmount);
-    if (amount <= 0 || foreign <= 0 || fxCurrency === undefined) {
-      continue;
-    }
-    if (unitCurrency === "GBP") {
-      rates.set(fxCurrency, amount / foreign);
-    } else if (fxCurrency === "GBP") {
-      rates.set(unitCurrency, foreign / amount);
-    }
-  }
-}
-
 // A cash account's sterling balance when a GBP rate is known or the
 // balance is zero, or null when a non-zero foreign balance cannot be
 // converted.
@@ -1699,6 +1612,95 @@ function decodeDecimalValue(message: Message): number | undefined {
   }
   const value = Number(unscaled) / 10 ** scale;
   return value > 0 ? value : undefined;
+}
+
+// Decodes every catalogued security once into both the snapshot view
+// (latest positive quote) and the performance view (ascending dated
+// historical quotes merged with latest so same-date latest wins).
+function decodedSecuritiesOf(client: Message): {
+  readonly performance: RawPerformanceInput["securities"];
+  readonly snapshot: ReadonlyMap<string, Security>;
+} {
+  const snapshot = new Map<string, Security>();
+  const performance = new Map<string, RawPerformanceSecurity>();
+  for (const [index, security] of messagesAt(
+    client,
+    fields.client.securities,
+  ).entries()) {
+    const id =
+      optionalText(security, fields.security.id) ?? `security-${String(index)}`;
+    const rawCurrency = optionalText(security, fields.security.currency);
+    const rawName = textOf(security, fields.security.name);
+    const trimmedName = rawName.trim();
+    const { datedPrices, latest } = decodedSecurityQuotesOf(security);
+    snapshot.set(id, {
+      currency: rawCurrency ?? "no currency",
+      isin: optionalText(security, fields.security.isin),
+      isRetired: int32At(security, fields.security.isRetired) !== 0,
+      name: rawName,
+      note: optionalText(security, fields.security.note),
+      price: latest.price,
+      quoteDate: latest.date,
+      ticker: optionalText(security, fields.security.ticker),
+    });
+    performance.set(id, {
+      currency: rawCurrency ?? "",
+      name: trimmedName === "" ? id : trimmedName,
+      prices: datedPrices,
+    });
+  }
+  return { performance, snapshot };
+}
+
+// Single pass over a security's PSecurity.prices and PSecurity.latest
+// messages producing both the latest quote (including undated entries,
+// matching latestQuoteOf) and the sorted, deduplicated dated historical
+// closes. Writing PSecurity.latest into datedByDay after PSecurity.prices
+// matches Portfolio Performance's date-general pricing rule: on any
+// valuation date D, latest applies whenever latest.date <= D and
+// latest.date >= max(prices <= D).
+function decodedSecurityQuotesOf(security: Message): {
+  readonly datedPrices: readonly (readonly [
+    epochDay: number,
+    closeScaled: number,
+  ])[];
+  readonly latest: { readonly date: null | string; readonly price: number };
+} {
+  const datedByDay = new Map<number, number>();
+  let best: { readonly date: null | string; readonly price: number } = {
+    date: null,
+    price: 0,
+  };
+  const visit = (entry: Message): void => {
+    const closeScaled = int64At(entry, fields.price.close);
+    if (closeScaled <= 0) {
+      return;
+    }
+    const epochDay = entry.has(fields.price.date)
+      ? int64At(entry, fields.price.date)
+      : null;
+    const isValidDay =
+      epochDay !== null && epochDay >= minEpochDay && epochDay <= maxEpochDay;
+    const date = isValidDay
+      ? new Date(epochDay * 86_400_000).toISOString().slice(0, 10)
+      : null;
+    if ((date ?? "") >= (best.date ?? "")) {
+      best = { date, price: closeScaled / scaled };
+    }
+    if (isValidDay) {
+      datedByDay.set(epochDay, closeScaled);
+    }
+  };
+  for (const entry of messagesAt(security, fields.security.prices)) {
+    visit(entry);
+  }
+  for (const entry of messagesAt(security, fields.security.latest)) {
+    visit(entry);
+  }
+  return {
+    datedPrices: [...datedByDay].toSorted(([one], [other]) => one - other),
+    latest: best,
+  };
 }
 
 // One decoded transaction alongside its original index for stable
@@ -2601,9 +2603,20 @@ function poundsPer(client: Message): ReadonlyMap<string, number> {
   for (const [, transaction] of dated) {
     const txCurrency =
       optionalText(transaction, fields.transaction.currency) ?? baseCurrency;
-    const units = messagesAt(transaction, fields.transaction.units);
-    applyFxUnits(rates, units, { isGrossOnly: false, txCurrency });
-    applyFxUnits(rates, units, { isGrossOnly: true, txCurrency });
+    const fxUnits = rawFxUnitsOf(
+      messagesAt(transaction, fields.transaction.units),
+      txCurrency,
+    );
+    for (const unit of fxUnits) {
+      if (!unit.isGross) {
+        rates.set(unit.currency, unit.rate);
+      }
+    }
+    for (const unit of fxUnits) {
+      if (unit.isGross) {
+        rates.set(unit.currency, unit.rate);
+      }
+    }
   }
   return new Map([...rates, ...factors]);
 }
@@ -2746,6 +2759,41 @@ function rawCashAccountsOf(
   });
 }
 
+// Positive GBP-involving FX rates carried on a dated transaction's
+// units (ignoring GBP/GBX targets), preserving gross-value priority.
+function rawFxUnitsOf(
+  units: readonly Message[],
+  txCurrency: string,
+): RawPerformanceInput["transactions"][number]["fxUnits"] {
+  const result: {
+    readonly currency: string;
+    readonly isGross: boolean;
+    readonly rate: number;
+  }[] = [];
+  for (const unit of units) {
+    const unitCurrency = optionalText(unit, fields.unit.currency) ?? txCurrency;
+    const fxCurrency = optionalText(unit, fields.unit.fxCurrency);
+    const amount = int64At(unit, fields.unit.amount);
+    const foreign = int64At(unit, fields.unit.fxAmount);
+    if (amount <= 0 || foreign <= 0 || fxCurrency === undefined) {
+      continue;
+    }
+    const unitUpper = unitCurrency.toUpperCase();
+    const fxUpper = fxCurrency.toUpperCase();
+    const isGross = int32At(unit, fields.unit.type) === grossValueUnit;
+    if (unitUpper === "GBP" && fxUpper !== "GBP" && fxUpper !== "GBX") {
+      result.push({ currency: fxCurrency, isGross, rate: amount / foreign });
+    } else if (
+      fxUpper === "GBP" &&
+      unitUpper !== "GBP" &&
+      unitUpper !== "GBX"
+    ) {
+      result.push({ currency: unitCurrency, isGross, rate: foreign / amount });
+    }
+  }
+  return result;
+}
+
 // The set of non-blank raw protobuf field-1 ids present under a
 // repeated client list field (excluding synthetic reader fallbacks).
 function rawIdsOf(
@@ -2761,6 +2809,48 @@ function rawIdsOf(
     }
   }
   return ids;
+}
+
+// Known-type PTransaction entries projected into integer minor-unit and
+// scaled-share records for monthly performance basis construction.
+function rawPerformanceTransactionsOf(
+  rawTransactions: readonly Message[],
+  baseCurrency: string,
+): RawPerformanceInput["transactions"] {
+  const result: RawPerformanceInput["transactions"][number][] = [];
+  for (const [index, entry] of rawTransactions.entries()) {
+    const type = transactionTypes.get(int32At(entry, fields.transaction.type));
+    if (type === undefined) {
+      continue;
+    }
+    const hasDate = entry.has(fields.transaction.date);
+    const timestamp = dateOf(entry);
+    const epochDay = hasDate ? Math.floor(timestamp / 86_400) : null;
+    const currency =
+      optionalText(entry, fields.transaction.currency) ?? baseCurrency;
+    const amountMinor = int64At(entry, fields.transaction.amount);
+    result.push({
+      accountId: optionalText(entry, fields.transaction.account),
+      amountMinor,
+      currency,
+      epochDay,
+      fxUnits:
+        epochDay === null
+          ? []
+          : rawFxUnitsOf(messagesAt(entry, fields.transaction.units), currency),
+      index,
+      otherAccountId: optionalText(entry, fields.transaction.otherAccount),
+      securityId: optionalText(entry, fields.transaction.security),
+      sharesScaled: int64At(entry, fields.transaction.shares),
+      timestamp,
+      transferCreditMinor:
+        type === "cash-transfer"
+          ? transferCreditMinorOf(entry, amountMinor)
+          : 0,
+      type,
+    });
+  }
+  return result;
 }
 
 // Counts raw protobuf transaction references for every cash account,
@@ -3257,6 +3347,109 @@ function sharesHeld(
   return held;
 }
 
+// Builds the PortfolioSnapshot from an already-decoded PClient and
+// security map so readPortfolioSnapshot and readPortfolioView share
+// identical snapshot semantics without double-decoding.
+function snapshotFromClient(
+  client: Message,
+  fileName: string,
+  securities: ReadonlyMap<string, Security>,
+): PortfolioSnapshot {
+  const baseCurrency =
+    optionalText(client, fields.client.baseCurrency) ?? "GBP";
+  const held = sharesHeld(client);
+  const pounds = poundsPer(client);
+  const transactions = messagesAt(client, fields.client.transactions);
+  const valuations = portfolioValuationsOf(held, securities, pounds);
+  const cashBalances = cashBalancesOf(transactions);
+  const txCounts = rawTransactionCountsOf(transactions);
+
+  const securitiesAccounts: readonly SecuritiesAccount[] = messagesAt(
+    client,
+    fields.client.portfolios,
+  ).map((portfolio, index) => {
+    const id =
+      optionalText(portfolio, fields.portfolio.id) ??
+      `portfolio-${String(index)}`;
+    const note = optionalText(portfolio, fields.portfolio.note);
+    const referenceAccountId = optionalText(
+      portfolio,
+      fields.portfolio.reference,
+    );
+    const valuation = valuations.get(id);
+    return {
+      holdingsCount: valuation?.holdingsCount ?? 0,
+      id,
+      isRetired: int32At(portfolio, fields.portfolio.isRetired) !== 0,
+      marketValue: valuation?.marketValueGbp ?? 0,
+      name: textOf(portfolio, fields.portfolio.name),
+      ...(note !== undefined && { note }),
+      ...(referenceAccountId !== undefined && { referenceAccountId }),
+      transactionCount: txCounts.securitiesAccounts.get(id) ?? 0,
+    };
+  });
+
+  const cashAccounts: readonly CashAccount[] = rawCashAccountsOf(client, {
+    baseCurrency,
+    cashBalances,
+    pounds,
+  }).map(({ note, ...account }) => ({
+    ...account,
+    ...(note !== undefined && { note }),
+    transactionCount: txCounts.cashAccounts.get(account.id) ?? 0,
+  }));
+
+  const { totalGbp: totalCash } = cashTotalsOf(
+    cashAccounts.filter((account) => !account.isRetired),
+  );
+  const activePortfolioIds = new Set(
+    securitiesAccounts
+      .filter((account) => !account.isRetired)
+      .map((account) => account.id),
+  );
+  const totalInvested = roundPence(
+    sumOf(
+      securitiesAccounts.filter((account) => !account.isRetired),
+      (account) => account.marketValue,
+    ),
+  );
+  const { categories, categoryBySecurity, categoryStatusBySecurity } =
+    taxonomyInfoOf(client, securities);
+  const holdings = holdingsOf(securities, held, {
+    activePortfolioIds,
+    categoryBySecurity,
+    categoryStatusBySecurity,
+    pounds,
+    securityTxCounts: txCounts.securities,
+  });
+  const accountNames = new Map(
+    cashAccounts.map((account) => [account.id, account.name]),
+  );
+  const portfolioNames = new Map(
+    securitiesAccounts.map((account) => [account.id, account.name]),
+  );
+  const decodedTransactions = transactionsOf(transactions, {
+    accountNames,
+    baseCurrency,
+    portfolioNames,
+    securities,
+  });
+
+  return {
+    baseCurrency,
+    cashAccounts,
+    categories,
+    fileName,
+    gbpRates: Object.fromEntries(pounds),
+    holdings,
+    latestQuoteDate: latestQuoteDateOf(securities, held, activePortfolioIds),
+    securitiesAccounts,
+    totalCash,
+    totalInvested,
+    transactions: decodedTransactions,
+  };
+}
+
 // Strips every assignment referencing `vehicleId` from taxonomies
 // (either only the first Asset Allocation taxonomy or every taxonomy),
 // rewriting only affected taxonomies and classes so untouched entries
@@ -3630,19 +3823,25 @@ function transactionUnitsOf({
   return units;
 }
 
-// What a cash transfer credits to its receiving account: the foreign
-// gross-value amount for a cross-currency transfer, or the transaction
-// amount itself when both accounts share a currency.
-function transferCreditOf(transaction: Message, fallback: number): number {
+// Integer minor units credited to the receiving account of a cash
+// transfer: GROSS_VALUE.fxAmount when positive, else fallback.
+function transferCreditMinorOf(transaction: Message, fallback: number): number {
   for (const unit of messagesAt(transaction, fields.transaction.units)) {
     if (int32At(unit, fields.unit.type) === grossValueUnit) {
       const foreign = int64At(unit, fields.unit.fxAmount);
       if (foreign > 0) {
-        return foreign / hundredths;
+        return foreign;
       }
     }
   }
   return fallback;
+}
+
+// What a cash transfer credits to its receiving account: the foreign
+// gross-value amount for a cross-currency transfer, or the transaction
+// amount itself when both accounts share a currency.
+function transferCreditOf(transaction: Message, fallback: number): number {
+  return transferCreditMinorOf(transaction, fallback * hundredths) / hundredths;
 }
 
 // A taxonomy's classes as the tree from its root. A class with no id

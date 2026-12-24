@@ -33,6 +33,7 @@ import {
   readPortfolioFeed,
   readPortfolioSnapshot,
   readPortfolioTargets,
+  readPortfolioView,
   readQuotableSecurities,
   readTargets,
   reweighted,
@@ -8470,5 +8471,499 @@ describe("updateTransaction and deleteTransaction", () => {
     expect(() =>
       deleteTransaction(deleted.content, { id: "missing-tx" }),
     ).toThrow(new Refusal("The selected transaction was not found"));
+  });
+});
+
+describe("readPortfolioView", () => {
+  it("extracts snapshot and performance basis in one pass with date-general latest>=prices, fx units, and unknown/blank fallbacks", () => {
+    // 2026-08-31 = epochDay 20696; 2026-09-01 = 20697; 2026-09-15 = 20711; 2026-09-25 = 20721.
+    const file = portfolioFile([
+      [1, 66],
+      // Security with both prices and latest on the same date (latest wins) + undated & non-positive closes ignored for history.
+      [
+        2,
+        [
+          [1, "sec-gbp"],
+          [3, "Sterling Tracker"],
+          [4, "GBP"],
+          [
+            13,
+            [
+              [1, 20_696],
+              [2, 10_000_000_000],
+            ],
+          ],
+          [
+            13,
+            [
+              [1, 20_697],
+              [2, 10_200_000_000],
+            ],
+          ],
+          // Non-positive close ignored.
+          [
+            13,
+            [
+              [1, 20_700],
+              [2, 0],
+            ],
+          ],
+          // Undated quote contributes to snapshot fallback only, never historical dates.
+          [13, [[2, 9_900_000_000]]],
+          // Same-date latest (20697) overrides 102.00 -> 105.00 on 2026-09-01 and any date after it!
+          [
+            16,
+            [
+              [1, 20_697],
+              [2, 10_500_000_000],
+            ],
+          ],
+        ],
+      ],
+      // Blank-named security with omitted id & omitted currency falls back to synthetic id and empty currency.
+      [2, [[3, "   "]]],
+      // USD security priced via latest only on a historical date (20696).
+      [
+        2,
+        [
+          [1, "sec-usd"],
+          [3, "US Fund"],
+          [4, "USD"],
+          [
+            16,
+            [
+              [1, 20_696],
+              [2, 20_000_000_000],
+            ],
+          ],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-gbp"],
+          [2, "Main Cash"],
+          [3, "GBP"],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-usd"],
+          [2, "USD Cash"],
+          [3, "USD"],
+        ],
+      ],
+      [
+        4,
+        [
+          [1, "port-main"],
+          [2, "Main Portfolio"],
+          [5, "cash-gbp"],
+        ],
+      ],
+      // Aug 15 deposit £2,000 into cash-gbp (2026-08-15 = 1786752000).
+      [
+        5,
+        [
+          [1, "tx-dep"],
+          [2, 6],
+          [3, "cash-gbp"],
+          [9, [[1, 1_786_752_000]]],
+          [10, "GBP"],
+          [11, 200_000],
+        ],
+      ],
+      // Aug 15 purchase 10 sh sec-gbp for £1,000.
+      [
+        5,
+        [
+          [1, "tx-buy-gbp"],
+          [2, 0],
+          [3, "cash-gbp"],
+          [4, "port-main"],
+          [9, [[1, 1_786_752_000]]],
+          [10, "GBP"],
+          [11, 100_000],
+          [12, 1_000_000_000],
+          [14, "sec-gbp"],
+        ],
+      ],
+      // Aug 20 purchase 5 sh sec-usd for £750 with GBP->USD gross unit ($1,000 -> rate 0.75),
+      // plus ignored GBX unit, ignored non-positive unit, and inverse EUR->GBP fee unit.
+      [
+        5,
+        [
+          [1, "tx-buy-usd"],
+          [2, 0],
+          [3, "cash-gbp"],
+          [4, "port-main"],
+          [9, [[1, 1_787_184_000]]],
+          [10, "GBP"],
+          [11, 75_000],
+          [12, 500_000_000],
+          [14, "sec-usd"],
+          [
+            15,
+            [
+              [1, 0],
+              [2, 75_000],
+              [4, 100_000],
+              [5, "USD"],
+            ],
+          ],
+          [
+            15,
+            [
+              [1, 2],
+              [2, 100],
+              [3, "GBP"],
+              [4, 10_000],
+              [5, "GBX"],
+            ],
+          ],
+          [
+            15,
+            [
+              [1, 2],
+              [2, 0],
+              [3, "GBP"],
+              [4, 100],
+              [5, "USD"],
+            ],
+          ],
+          [
+            15,
+            [
+              [1, 2],
+              [2, 1000],
+              [3, "EUR"],
+              [4, 850],
+              [5, "GBP"],
+            ],
+          ],
+        ],
+      ],
+      // Sep 01 cross-currency cash transfer £100 -> $130 into cash-usd (2026-09-01 = 1788220800).
+      [
+        5,
+        [
+          [1, "tx-xfer"],
+          [2, 5],
+          [3, "cash-gbp"],
+          [5, "cash-usd"],
+          [9, [[1, 1_788_220_800]]],
+          [10, "GBP"],
+          [11, 10_000],
+          [
+            15,
+            [
+              [1, 0],
+              [2, 10_000],
+              [3, "GBP"],
+              [4, 13_000],
+              [5, "USD"],
+            ],
+          ],
+        ],
+      ],
+      // Sep 01 inbound delivery of blank-named security-1 (triggers unpriced fallback name "security-1").
+      [
+        5,
+        [
+          [1, "tx-blank"],
+          [2, 2],
+          [4, "port-main"],
+          [9, [[1, 1_788_220_800]]],
+          [11, 0],
+          [12, 100_000_000],
+          [14, "security-1"],
+        ],
+      ],
+      // Undated transaction & unknown enum type (99) skipped cleanly.
+      [
+        5,
+        [
+          [1, "tx-undated"],
+          [2, 8],
+          [3, "cash-gbp"],
+          [10, "GBP"],
+          [11, 500],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "tx-future-enum"],
+          [2, 99],
+          [9, [[1, 1_788_220_800]]],
+          [11, 500],
+        ],
+      ],
+    ]);
+
+    const view = readPortfolioView(file, "view.portfolio");
+
+    expect(view.snapshot).toStrictEqual(
+      readPortfolioSnapshot(file, "view.portfolio"),
+    );
+    expect(view.basis.foreignCurrencies).toStrictEqual(["USD"]);
+    expect(view.basis.unpricedSecurities).toStrictEqual(["security-1"]);
+    // Aug 31: 10 sh sec-gbp @ £100 (£1000) + cash-gbp (£2005 - £1000 - £750 = £255) = £1255;
+    // USD = 5 sh sec-usd @ $200 = $1000.
+    // Sep 01 (same-date latest overrides 102 -> 105!): 10 sh sec-gbp @ £105 (£1050) + cash-gbp (£155) = £1205;
+    // USD = 5 sh sec-usd @ $200 ($1000) + cash-usd ($130) = $1130.
+    expect(view.basis.points).toStrictEqual([
+      {
+        date: "2026-08-31",
+        epochDay: 20_696,
+        foreignValueByCurrency: Object.fromEntries([["USD", 1000]]),
+        gbpTransferals: 2000,
+        gbpValue: 1255,
+        isPartialMonth: false,
+        month: { month: 7, year: 2026 },
+      },
+      {
+        date: "2026-09-01",
+        epochDay: 20_697,
+        foreignValueByCurrency: Object.fromEntries([["USD", 1130]]),
+        gbpTransferals: 2000,
+        gbpValue: 1205,
+        isPartialMonth: true,
+        month: { month: 8, year: 2026 },
+      },
+    ]);
+    expect(view.basis.txFxByCurrency).toStrictEqual(
+      Object.fromEntries([
+        [
+          "USD",
+          [
+            [20_685, 0.75],
+            [20_697, 10_000 / 13_000],
+          ],
+        ],
+      ]),
+    );
+  });
+
+  it("includes retired accounts and securities in performance basis while excluding them from snapshot totals, and handles older/newer latest quotes and undated-only securities", () => {
+    // 2026-07-31 = 20665; 2026-08-31 = 20696; 2026-09-10 = 20706.
+    const file = portfolioFile([
+      [1, 66],
+      // Retired security with older latest (20665 = £11) and newer historical price (20696 = £12):
+      // snapshot keeps £12 (newer historical), while basis uses £11 on 20665 and £12 on 20696.
+      [
+        2,
+        [
+          [1, "sec-retired"],
+          [3, "Retired Fund"],
+          [4, "GBP"],
+          [20, 1],
+          [
+            13,
+            [
+              [1, 20_665],
+              [2, 1_000_000_000],
+            ],
+          ],
+          [
+            13,
+            [
+              [1, 20_696],
+              [2, 1_200_000_000],
+            ],
+          ],
+          [
+            16,
+            [
+              [1, 20_665],
+              [2, 1_100_000_000],
+            ],
+          ],
+        ],
+      ],
+      // Active security whose latest quote (20706 = £25) is strictly newer than prices (20696 = £20), extending asOf to 2026-09-10.
+      [
+        2,
+        [
+          [1, "sec-active"],
+          [3, "Active Fund"],
+          [4, "GBP"],
+          [
+            13,
+            [
+              [1, 20_696],
+              [2, 2_000_000_000],
+            ],
+          ],
+          [
+            16,
+            [
+              [1, 20_706],
+              [2, 2_500_000_000],
+            ],
+          ],
+        ],
+      ],
+      // Security carrying only an undated quote: priced in snapshot, unpriced in historical basis.
+      [
+        2,
+        [
+          [1, "sec-undated"],
+          [3, "Undated Only Fund"],
+          [4, "GBP"],
+          [13, [[2, 500_000_000]]],
+        ],
+      ],
+      // Retired cash account (£300 remaining) and active cash account (£100 remaining).
+      [
+        3,
+        [
+          [1, "cash-retired"],
+          [2, "Old Cash"],
+          [3, "GBP"],
+          [5, 1],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-active"],
+          [2, "Current Cash"],
+          [3, "GBP"],
+        ],
+      ],
+      // Retired securities account and active securities account.
+      [
+        4,
+        [
+          [1, "port-retired"],
+          [2, "Old ISA"],
+          [4, 1],
+          [5, "cash-retired"],
+        ],
+      ],
+      [
+        4,
+        [
+          [1, "port-active"],
+          [2, "Current ISA"],
+          [5, "cash-active"],
+        ],
+      ],
+      // Jul 15 (2026-07-15 = 1784073600): deposit £400 into retired cash, buy 10 sh sec-retired for £100 into retired portfolio.
+      [
+        5,
+        [
+          [1, "tx-ret-dep"],
+          [2, 6],
+          [3, "cash-retired"],
+          [9, [[1, 1_784_073_600]]],
+          [10, "GBP"],
+          [11, 40_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "tx-ret-buy"],
+          [2, 0],
+          [3, "cash-retired"],
+          [4, "port-retired"],
+          [9, [[1, 1_784_073_600]]],
+          [10, "GBP"],
+          [11, 10_000],
+          [12, 1_000_000_000],
+          [14, "sec-retired"],
+        ],
+      ],
+      // Aug 15 (2026-08-15 = 1786752000): deposit £300 into active cash, buy 10 sh sec-active (£200), deliver 1 sh sec-undated.
+      [
+        5,
+        [
+          [1, "tx-act-dep"],
+          [2, 6],
+          [3, "cash-active"],
+          [9, [[1, 1_786_752_000]]],
+          [10, "GBP"],
+          [11, 30_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "tx-act-buy"],
+          [2, 0],
+          [3, "cash-active"],
+          [4, "port-active"],
+          [9, [[1, 1_786_752_000]]],
+          [10, "GBP"],
+          [11, 20_000],
+          [12, 1_000_000_000],
+          [14, "sec-active"],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "tx-undated-in"],
+          [2, 2],
+          [4, "port-active"],
+          [9, [[1, 1_786_752_000]]],
+          [10, "GBP"],
+          [11, 0],
+          [12, 100_000_000],
+          [14, "sec-undated"],
+        ],
+      ],
+      [12, "GBP"],
+    ]);
+
+    const view = readPortfolioView(file, "retired.portfolio");
+
+    // Snapshot totals exclude retired accounts (active cash £100, active holdings = 10*£25 + 1*£5 = £255).
+    expect(view.snapshot.totalCash).toBe(100);
+    expect(view.snapshot.totalInvested).toBe(255);
+    expect(
+      view.snapshot.holdings.find((h) => h.id === "sec-retired")?.latestPrice,
+    ).toBe(12);
+    expect(view.basis.unpricedSecurities).toStrictEqual(["Undated Only Fund"]);
+    // Basis includes retired cash (£300) and retired holdings (10 sh sec-retired: £110 on Jul 31 via older latest, £120 on Aug 31 / Sep 10).
+    expect(view.basis.points).toStrictEqual([
+      {
+        date: "2026-07-31",
+        epochDay: 20_665,
+        foreignValueByCurrency: {},
+        gbpTransferals: 400,
+        gbpValue: 410,
+        isPartialMonth: false,
+        month: { month: 6, year: 2026 },
+      },
+      {
+        date: "2026-08-31",
+        epochDay: 20_696,
+        foreignValueByCurrency: {},
+        gbpTransferals: 700,
+        gbpValue: 720,
+        isPartialMonth: false,
+        month: { month: 7, year: 2026 },
+      },
+      {
+        date: "2026-09-10",
+        epochDay: 20_706,
+        foreignValueByCurrency: {},
+        gbpTransferals: 700,
+        gbpValue: 770,
+        isPartialMonth: true,
+        month: { month: 8, year: 2026 },
+      },
+    ]);
+  });
+
+  it("reads default base currency when client omits field 12", () => {
+    const bare = portfolioFile([[1, 66]]);
+    const view = readPortfolioView(bare, "bare.portfolio");
+    expect(view.snapshot.baseCurrency).toBe("GBP");
+    expect(view.basis.points).toStrictEqual([]);
   });
 });

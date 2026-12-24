@@ -3,6 +3,8 @@ import { strToU8 } from "fflate";
 import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { describe, expect, it, vi } from "vitest";
 
+import type * as PortfolioFx from "@/lib/portfolio-fx";
+
 import { soundKept } from "@/data/household";
 import { kept as reference, today } from "@/data/household.fixture";
 import { maxPortfolioBytes, portfolioTooLarge } from "@/data/portfolio";
@@ -20,6 +22,7 @@ import {
   readPortfolioFeed,
   readPortfolioSnapshot,
   readPortfolioTargets,
+  readPortfolioView,
   updateQuotes,
 } from "@/lib/portfolio-file";
 import {
@@ -27,6 +30,8 @@ import {
   portfolioFile,
   samplePortfolioFile,
 } from "@/lib/portfolio-file.fixture";
+import { fetchEcbFxRates } from "@/lib/portfolio-fx";
+import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
 
@@ -50,6 +55,10 @@ vi.mock("next/cache", () => ({
   updateTag: vi.fn(),
 }));
 vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
+vi.mock("@/lib/portfolio-fx", async (importOriginal) => ({
+  ...(await importOriginal<typeof PortfolioFx>()),
+  fetchEcbFxRates: vi.fn(),
+}));
 vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 
@@ -71,6 +80,7 @@ describe("the portfolio store", () => {
 
     it("returns null before any portfolio file is stored", async () => {
       expect(await getPortfolio()).toBeNull();
+      expect(fetchEcbFxRates).not.toHaveBeenCalled();
       expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
       expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
@@ -89,12 +99,15 @@ describe("the portfolio store", () => {
       ]);
 
       const owned: null | OwnedPortfolio = await getPortfolio();
+      const view = readPortfolioView(bytes, "northstar.portfolio");
       expect(owned).toStrictEqual({
+        performance: evaluatePortfolioPerformance(view.basis, null),
         savedOn: "2026-07-02",
-        snapshot: readPortfolioSnapshot(bytes, "northstar.portfolio"),
+        snapshot: view.snapshot,
         version: 1,
       });
       expect(owned).not.toHaveProperty("content");
+      expect(fetchEcbFxRates).not.toHaveBeenCalled();
       expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
       expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
@@ -118,10 +131,170 @@ describe("the portfolio store", () => {
       ]);
       vi.mocked(openedScenario).mockResolvedValue("Retire early");
 
+      const view = readPortfolioView(secondBytes, "northstar-v2.portfolio");
       expect(await getPortfolio()).toStrictEqual({
+        performance: evaluatePortfolioPerformance(view.basis, null),
         savedOn: "2026-09-25",
-        snapshot: readPortfolioSnapshot(secondBytes, "northstar-v2.portfolio"),
+        snapshot: view.snapshot,
         version: 2,
+      });
+    });
+
+    it("fetches and caches ECB FX rates for foreign holdings and cools down for 60s without throwing when ECB is unavailable", async () => {
+      const foreignBytes = portfolioFile([
+        [1, 66],
+        [
+          2,
+          [
+            [1, "sec-us"],
+            [3, "US Index"],
+            [4, "USD"],
+            [
+              13,
+              [
+                [1, 20_721],
+                [2, 10_000_000_000],
+              ],
+            ],
+          ],
+        ],
+        [
+          2,
+          [
+            [1, "sec-eu"],
+            [3, "Euro Index"],
+            [4, "EUR"],
+            [
+              13,
+              [
+                [1, 20_721],
+                [2, 5_000_000_000],
+              ],
+            ],
+          ],
+        ],
+        [
+          3,
+          [
+            [1, "cash-gbp"],
+            [2, "Cash"],
+            [3, "GBP"],
+          ],
+        ],
+        [
+          4,
+          [
+            [1, "port-1"],
+            [2, "Broker"],
+            [5, "cash-gbp"],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-1"],
+            [2, 6],
+            [3, "cash-gbp"],
+            [9, [[1, 1_790_294_400]]],
+            [10, "GBP"],
+            [11, 100_000],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-2"],
+            [2, 0],
+            [3, "cash-gbp"],
+            [4, "port-1"],
+            [9, [[1, 1_790_294_400]]],
+            [10, "GBP"],
+            [11, 80_000],
+            [12, 1_000_000_000],
+            [14, "sec-us"],
+            [
+              15,
+              [
+                [1, 0],
+                [2, 80_000],
+                [3, "GBP"],
+                [4, 100_000],
+                [5, "USD"],
+              ],
+            ],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-3"],
+            [2, 0],
+            [3, "cash-gbp"],
+            [4, "port-1"],
+            [9, [[1, 1_790_294_400]]],
+            [10, "GBP"],
+            [11, 20_000],
+            [12, 100_000_000],
+            [14, "sec-eu"],
+            [
+              15,
+              [
+                [1, 0],
+                [2, 20_000],
+                [3, "GBP"],
+                [4, 25_000],
+                [5, "EUR"],
+              ],
+            ],
+          ],
+        ],
+        [12, "GBP"],
+      ]);
+      memory.seedPortfolio([
+        {
+          content: foreignBytes,
+          fileName: "foreign.portfolio",
+          savedAt: new Date("2026-09-25T12:00:00Z"),
+          version: 1,
+        },
+      ]);
+
+      vi.mocked(fetchEcbFxRates).mockResolvedValueOnce({
+        byCurrency: Object.fromEntries([
+          ["EUR", [[20_721, 0.84]] as const],
+          ["USD", [[20_721, 0.75]] as const],
+        ]),
+      });
+
+      const withEcb = await getPortfolio();
+      expect(fetchEcbFxRates).toHaveBeenCalledExactlyOnceWith(["EUR", "USD"]);
+      expect(withEcb?.performance.fxStatus).toStrictEqual({
+        ecbAsOf: "2026-09-25",
+        kind: "ecb",
+      });
+      expect(withEcb?.performance.summary?.currentValue).toBe(792);
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.ecbFx);
+      expect(cacheLife).toHaveBeenCalledWith("hours");
+
+      vi.mocked(cacheLife).mockClear();
+      vi.mocked(cacheTag).mockClear();
+      vi.mocked(fetchEcbFxRates).mockResolvedValueOnce(null);
+
+      const offline = await getPortfolio();
+      expect(offline?.performance.fxStatus).toStrictEqual({
+        ecbAsOf: null,
+        fallbackCurrencies: ["EUR", "USD"],
+        isEcbUnavailable: true,
+        kind: "fallback",
+        latestTxFxDate: "2026-09-25",
+        missingCurrencies: [],
+      });
+      expect(offline?.performance.summary?.currentValue).toBe(840);
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.ecbFx);
+      expect(cacheLife).toHaveBeenCalledWith({
+        expire: 120,
+        revalidate: 60,
+        stale: 0,
       });
     });
   });

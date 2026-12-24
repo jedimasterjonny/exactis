@@ -3,10 +3,16 @@ import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
 import { cache } from "react";
 
 import type { Kept } from "@/data/household";
-import type { PortfolioFeed, PortfolioSnapshot } from "@/data/portfolio";
+import type {
+  PortfolioFeed,
+  PortfolioPerformance,
+  PortfolioPerformanceBasis,
+  PortfolioSnapshot,
+} from "@/data/portfolio";
 import type { Portfolio, Target } from "@/data/targets";
 import type { StoredPortfolio } from "@/db/portfolio";
 import type { Answer } from "@/lib/answer";
+import type { EcbFxTable } from "@/lib/portfolio-fx";
 
 import { holdWhileLive, nothingKeptIn, soundKept } from "@/data/household";
 import {
@@ -29,15 +35,20 @@ import {
   readPortfolioFeed,
   readPortfolioSnapshot,
   readPortfolioTargets,
+  readPortfolioView,
 } from "@/lib/portfolio-file";
+import { fetchEcbFxRates } from "@/lib/portfolio-fx";
+import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
 import { cacheTags } from "@/store/cache";
 
 // The household's stored .portfolio file as a page receives it across
-// the RSC boundary: the parsed snapshot (never the raw binary bytes),
-// the UK date it was saved on, and its version for optimistic replace.
+// the RSC boundary: the evaluated monthly performance, parsed snapshot
+// (never the raw binary bytes), the UK date it was saved on, and its
+// version for optimistic replace.
 export interface OwnedPortfolio {
+  readonly performance: PortfolioPerformance;
   readonly savedOn: string;
   readonly snapshot: PortfolioSnapshot;
   readonly version: number;
@@ -62,6 +73,16 @@ export type SavedPortfolioMutation<TResult extends Record<string, unknown>> =
     readonly syncWarning?: string;
     readonly version: number;
   };
+
+// Server-only cached bundle holding both the parsed snapshot and the
+// compact performance basis so ECB FX rates can be layered on outside
+// cachedPortfolio without re-reading GCS or caching transient FX outages.
+interface CachedPortfolioView {
+  readonly basis: PortfolioPerformanceBasis;
+  readonly savedOn: string;
+  readonly snapshot: PortfolioSnapshot;
+  readonly version: number;
+}
 
 // Parsed target categories and securities-account cash/paid history
 // ready to sync onto the household branch.
@@ -96,10 +117,14 @@ interface PortfolioMutation<TResult extends Record<string, unknown>> {
 // in arrow functions because Next.js compiles `"use cache"` function
 // declarations into in-place `var` bindings (not hoisted), so passing
 // the bare identifiers here hands `undefined` to `React.cache()`.
+const readEcbFx = cache(
+  async (currenciesKey: string): Promise<EcbFxTable | null> =>
+    cachedEcbFx(currenciesKey),
+);
 const readLatestFeed = cache(async (): Promise<null | OwnedPortfolioFeed> =>
   cachedPortfolioFeed(),
 );
-const readPortfolio = cache(async (): Promise<null | OwnedPortfolio> =>
+const readPortfolio = cache(async (): Promise<CachedPortfolioView | null> =>
   cachedPortfolio(),
 );
 
@@ -168,7 +193,20 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
 // because portfolio_files belongs to the household alone.
 export async function getPortfolio(): Promise<null | OwnedPortfolio> {
   await requireSession();
-  return readPortfolio();
+  const owned = await readPortfolio();
+  if (owned === null) {
+    return null;
+  }
+  const ecbFx =
+    owned.basis.foreignCurrencies.length === 0
+      ? null
+      : await readEcbFx(owned.basis.foreignCurrencies.join(","));
+  return {
+    performance: evaluatePortfolioPerformance(owned.basis, ecbFx),
+    savedOn: owned.savedOn,
+    snapshot: owned.snapshot,
+    version: owned.version,
+  };
 }
 
 // Lightweight portfolio feed parsed on the server for Accounts,
@@ -238,9 +276,26 @@ export async function storePortfolio(
   }
 }
 
-// Cross-request cached parsed snapshot of the latest stored .portfolio
-// file (without raw binary bytes), invalidated via `updateTag`.
-async function cachedPortfolio(): Promise<null | OwnedPortfolio> {
+// Cross-request cached ECB historical FX rates keyed by sorted foreign
+// currency codes. Never throws on transient ECB outages (avoiding
+// Next.js production stderr logs), instead cooling down for 60s before
+// retrying so repeated page loads do not stall during an outage.
+async function cachedEcbFx(currenciesKey: string): Promise<EcbFxTable | null> {
+  "use cache: remote";
+  cacheTag(cacheTags.ecbFx);
+  const fetched = await fetchEcbFxRates(currenciesKey.split(","));
+  if (fetched === null) {
+    cacheLife({ expire: 120, revalidate: 60, stale: 0 });
+    return null;
+  }
+  cacheLife("hours");
+  return fetched;
+}
+
+// Cross-request cached parsed view (snapshot + performance basis, no
+// raw binary bytes) of the latest stored .portfolio file, invalidated
+// via `updateTag`.
+async function cachedPortfolio(): Promise<CachedPortfolioView | null> {
   "use cache: remote";
   cacheLife("hours");
   cacheTag(cacheTags.portfolio);
@@ -248,11 +303,8 @@ async function cachedPortfolio(): Promise<null | OwnedPortfolio> {
   if (row === null) {
     return null;
   }
-  return {
-    savedOn: dayOf(row.savedAt),
-    snapshot: readPortfolioSnapshot(row.content, row.fileName),
-    version: row.version,
-  };
+  const { basis, snapshot } = readPortfolioView(row.content, row.fileName);
+  return { basis, savedOn: dayOf(row.savedAt), snapshot, version: row.version };
 }
 
 // Cross-request cached lightweight feed of the latest stored .portfolio

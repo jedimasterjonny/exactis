@@ -8,7 +8,11 @@ import {
 import { useRouter } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Holding, PortfolioSnapshot } from "@/data/portfolio";
+import type {
+  Holding,
+  PortfolioPerformance,
+  PortfolioSnapshot,
+} from "@/data/portfolio";
 import type { OwnedPortfolio } from "@/store/portfolio";
 
 import {
@@ -26,11 +30,12 @@ import {
 } from "@/actions/portfolio";
 import { Toaster } from "@/components/kit/toast";
 import { saved } from "@/lib/answer";
-import { readPortfolioSnapshot } from "@/lib/portfolio-file";
+import { readPortfolioView } from "@/lib/portfolio-file";
 import {
   portfolioFile,
   samplePortfolioFile,
 } from "@/lib/portfolio-file.fixture";
+import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { commit } from "@/test/dom";
 
 import { PortfolioScreen } from "./portfolio-screen";
@@ -232,13 +237,23 @@ const multiAccountSnapshot: PortfolioSnapshot = {
   transactions: [],
 };
 
+const emptyPerformance: PortfolioPerformance = {
+  fxStatus: { kind: "none" },
+  isTruncatedHistory: false,
+  points: [],
+  summary: null,
+  unpricedSecurities: [],
+};
+
 const ownedMulti: OwnedPortfolio = {
+  performance: emptyPerformance,
   savedOn: "2026-09-24",
   snapshot: multiAccountSnapshot,
   version: 1,
 };
 
 const ownedSingleAccountWithCategories: OwnedPortfolio = {
+  performance: emptyPerformance,
   savedOn: "2026-09-24",
   snapshot: {
     ...multiAccountSnapshot,
@@ -257,7 +272,13 @@ function ownedOf(
     version = 1,
   }: { readonly savedOn?: string; readonly version?: number } = {},
 ): OwnedPortfolio {
-  return { savedOn, snapshot: readPortfolioSnapshot(bytes, name), version };
+  const view = readPortfolioView(bytes, name);
+  return {
+    performance: evaluatePortfolioPerformance(view.basis, null),
+    savedOn,
+    snapshot: view.snapshot,
+    version,
+  };
 }
 
 describe("PortfolioScreen", () => {
@@ -1893,6 +1914,7 @@ describe("PortfolioScreen", () => {
       );
 
     const editableOwned: OwnedPortfolio = {
+      performance: emptyPerformance,
       savedOn: "2026-09-24",
       snapshot: {
         ...multiAccountSnapshot,
@@ -2347,6 +2369,7 @@ describe("PortfolioScreen", () => {
       );
 
     const txOwned: OwnedPortfolio = {
+      performance: emptyPerformance,
       savedOn: "2026-09-24",
       snapshot: {
         ...multiAccountSnapshot,

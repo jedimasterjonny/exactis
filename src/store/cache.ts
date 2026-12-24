@@ -6,6 +6,7 @@ import "server-only";
 // headers, and cross-branch reads (such as readAsOf falling back to the
 // household or Compare laying a scenario over it) cannot drift out of sync.
 export const cacheTags = {
+  ecbFx: "ecb-fx",
   household: "household",
   portfolio: "portfolio",
   scenarios: "scenarios",
