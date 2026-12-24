@@ -1,5 +1,6 @@
 import * as z from "zod";
 
+import type { Month } from "@/data/schedule";
 import type { Portfolio, Target } from "@/data/targets";
 import type { Answer } from "@/lib/answer";
 import type { OptionGroup } from "@/lib/options";
@@ -194,6 +195,16 @@ export interface PortfolioFeed {
   }>;
 }
 
+// A single ascending GBP-per-currency FX observation keyed by UTC epoch day.
+export type PortfolioFxPoint = readonly [epochDay: number, rate: number];
+
+// Non-empty ascending FX observation series shared between cached
+// transaction-implied FX and ECB reference-rate tables.
+export type PortfolioFxSeries = readonly [
+  PortfolioFxPoint,
+  ...PortfolioFxPoint[],
+];
+
 // Cross-currency gross value unit on a Portfolio Performance
 // transaction: settlement gross amount and currency, foreign gross
 // amount and currency, and optional decoded exchange rate (settlement
@@ -218,6 +229,31 @@ export interface PortfolioHandoff {
   readonly securitiesByCategory: Readonly<
     Record<string, readonly PortfolioSecurityHandoff[]>
   >;
+}
+
+// Evaluated client-wide monthly portfolio performance (all accounts,
+// including retired) sent across the RSC boundary for the Performance
+// tab: monthly invested vs value points, latest summary totals, FX
+// source diagnostics, and any held securities lacking historical quotes.
+export interface PortfolioPerformance {
+  readonly fxStatus: PortfolioPerformanceFxStatus;
+  readonly isTruncatedHistory: boolean;
+  readonly points: readonly PortfolioPerformancePoint[];
+  readonly summary: null | PortfolioPerformanceSummary;
+  readonly unpricedSecurities: readonly string[];
+}
+
+// Compact server-only intermediate representation of monthly client-wide
+// performance extracted once from a .portfolio file (zero network calls)
+// and cached beside PortfolioSnapshot so ECB FX rates can be applied
+// independently without re-downloading or re-parsing GCS bytes.
+export interface PortfolioPerformanceBasis {
+  readonly foreignCurrencies: readonly string[];
+  readonly foreignTransferals: readonly PortfolioForeignTransferal[];
+  readonly isTruncatedHistory: boolean;
+  readonly points: readonly PortfolioPerformanceBasisPoint[];
+  readonly txFxByCurrency: Readonly<Record<string, PortfolioFxSeries>>;
+  readonly unpricedSecurities: readonly string[];
 }
 
 // Input for recording a batch of historical quotes dated to one ISO
@@ -397,6 +433,51 @@ interface PortfolioFeedSecuritiesAccount {
   readonly oldestQuoteDate: null | string;
   readonly referenceCash: null | PortfolioFeedReferenceCash;
   readonly unpricedCount: number;
+}
+
+interface PortfolioForeignTransferal {
+  readonly currency: string;
+  readonly epochDay: number;
+  readonly signedMinor: number;
+}
+
+interface PortfolioPerformanceBasisPoint {
+  readonly date: string;
+  readonly epochDay: number;
+  readonly foreignValueByCurrency: Readonly<Record<string, number>>;
+  readonly gbpTransferals: number;
+  readonly gbpValue: number;
+  readonly isPartialMonth: boolean;
+  readonly month: Month;
+}
+
+type PortfolioPerformanceFxStatus =
+  | {
+      readonly ecbAsOf: null | string;
+      readonly fallbackCurrencies: readonly string[];
+      readonly isEcbUnavailable: boolean;
+      readonly kind: "fallback";
+      readonly latestTxFxDate: null | string;
+      readonly missingCurrencies: readonly string[];
+    }
+  | { readonly ecbAsOf: string; readonly kind: "ecb" }
+  | { readonly kind: "none" };
+
+interface PortfolioPerformancePoint {
+  readonly date: string;
+  readonly gain: number;
+  readonly invested: number;
+  readonly isPartialMonth: boolean;
+  readonly month: Month;
+  readonly value: number;
+}
+
+interface PortfolioPerformanceSummary {
+  readonly asOf: string;
+  readonly currentValue: number;
+  readonly returnRate: null | number;
+  readonly totalGrowth: number;
+  readonly totalInvested: number;
 }
 
 interface PortfolioSecurityHandoff {

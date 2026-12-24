@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnedPortfolio } from "@/store/portfolio";
 
 import { Toaster } from "@/components/kit/toast";
-import { readPortfolioSnapshot } from "@/lib/portfolio-file";
+import { readPortfolioView } from "@/lib/portfolio-file";
 import { samplePortfolioFile } from "@/lib/portfolio-file.fixture";
+import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { getOpened } from "@/store/household";
 import { getPortfolio } from "@/store/portfolio";
 
@@ -28,9 +29,15 @@ vi.mock("next/navigation", () => ({ useRouter: vi.fn() }));
 
 const routerReplace = vi.fn<ReturnType<typeof useRouter>["replace"]>();
 
+const sampleView = readPortfolioView(
+  samplePortfolioFile(),
+  "northstar.portfolio",
+);
+
 const ownedSample: OwnedPortfolio = {
+  performance: evaluatePortfolioPerformance(sampleView.basis, null),
   savedOn: "2026-09-24",
-  snapshot: readPortfolioSnapshot(samplePortfolioFile(), "northstar.portfolio"),
+  snapshot: sampleView.snapshot,
   version: 1,
 };
 
