@@ -167,8 +167,22 @@ const wholePercent = new Intl.NumberFormat("en-GB", {
   style: "percent",
 });
 
+// A signed percentage to two places, carrying an explicit "+" for
+// positive values, real minus U+2212 for negative values, and unsigned
+// "0.00%" when rounding to zero.
+const signedPercent = new Intl.NumberFormat("en-GB", {
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+  signDisplay: "exceptZero",
+  style: "percent",
+});
+
 export function formatPercent(value: number): string {
   return percent.format(value).replace(/^-/, "−");
+}
+
+export function formatSignedPercent(value: number): string {
+  return signedPercent.format(value).replace(/^-/, "−");
 }
 
 export function formatWholePercent(value: number): string {

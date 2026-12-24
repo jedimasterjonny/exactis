@@ -3098,4 +3098,107 @@ describe("PortfolioScreen", () => {
       }),
     ).toHaveAccessibleDescription("");
   });
+
+  it("places Performance second with sequential section labels, switches to it, respects initialTab, and lets trade handoffs take precedence", () => {
+    const ownedWithPerf: OwnedPortfolio = {
+      ...ownedOf(gbpFile, "northstar.portfolio"),
+      performance: {
+        fxStatus: { kind: "none" },
+        isTruncatedHistory: false,
+        points: [
+          {
+            date: "2026-08-31",
+            gain: 500,
+            invested: 2000,
+            isPartialMonth: false,
+            month: { month: 7, year: 2026 },
+            value: 2500,
+          },
+          {
+            date: "2026-09-25",
+            gain: 1000,
+            invested: 2500,
+            isPartialMonth: true,
+            month: { month: 8, year: 2026 },
+            value: 3500,
+          },
+        ],
+        summary: {
+          asOf: "2026-09-25",
+          currentValue: 3500,
+          returnRate: 0.4,
+          totalGrowth: 1000,
+          totalInvested: 2500,
+        },
+        unpricedSecurities: [],
+      },
+    };
+
+    const { unmount } = render(
+      <PortfolioScreen
+        initialTab="holdings"
+        isInScenario={false}
+        owned={ownedWithPerf}
+        today="2026-09-25"
+      />,
+      { wrapper: Toaster },
+    );
+
+    expect(
+      screen.getAllByRole("tab").map(({ textContent }) => textContent),
+    ).toStrictEqual(["Holdings", "Performance", "Accounts", "Transactions"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Performance" }));
+    expect(screen.getByRole("tab", { name: "Performance" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      within(
+        screen.getByRole("region", { name: "Invested vs value" }),
+      ).getByText("Sect. IX.ii"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("+£1,000")).toBeInTheDocument();
+    expect(screen.getByText("+40.00% on net invested")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Accounts" }));
+    expect(screen.getByText("Sect. IX.iii")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Transactions" }));
+    expect(screen.getByText("Sect. IX.iv")).toBeInTheDocument();
+
+    unmount();
+
+    const { unmount: unmountInitial } = render(
+      <PortfolioScreen
+        initialTab="performance"
+        isInScenario={false}
+        owned={ownedWithPerf}
+        today="2026-09-25"
+      />,
+      { wrapper: Toaster },
+    );
+    expect(screen.getByRole("tab", { name: "Performance" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    unmountInitial();
+
+    render(
+      <PortfolioScreen
+        initialTab="performance"
+        initialTrade={{ amount: 500, type: "purchase" }}
+        isInScenario={false}
+        owned={ownedWithPerf}
+        today="2026-09-25"
+      />,
+      { wrapper: Toaster },
+    );
+    expect(
+      screen.getByRole("tab", { hidden: true, name: "Transactions" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByRole("dialog", { name: "Purchase · Global Equity Index" }),
+    ).toBeInTheDocument();
+  });
 });

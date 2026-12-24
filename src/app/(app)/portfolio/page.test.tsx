@@ -82,7 +82,7 @@ describe("Portfolio", () => {
     ).toBeEnabled();
   });
 
-  it("renders the server-loaded owned portfolio unlocked on Holdings by default and respects ?tab=accounts", async () => {
+  it("renders the server-loaded owned portfolio unlocked on Holdings by default and respects ?tab=", async () => {
     vi.setSystemTime(new Date("2026-09-25T12:00:00Z"));
     vi.mocked(getOpened).mockResolvedValue(null);
     vi.mocked(getPortfolio).mockResolvedValue(ownedSample);
@@ -102,12 +102,35 @@ describe("Portfolio", () => {
 
     unmount();
 
-    render(await portfolioPage({ tab: "accounts" }), { wrapper: Toaster });
+    const { unmount: unmountAccounts } = render(
+      await portfolioPage({ tab: "accounts" }),
+      { wrapper: Toaster },
+    );
 
     expect(screen.getByRole("tab", { name: "Accounts" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
+
+    unmountAccounts();
+
+    const { container } = render(await portfolioPage({ tab: "performance" }), {
+      wrapper: Toaster,
+    });
+
+    expect(screen.getByRole("tab", { name: "Performance" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("Total invested")).toBeInTheDocument();
+    expect(screen.getByText("Total growth")).toBeInTheDocument();
+    expect(screen.getByText("Current value")).toBeInTheDocument();
+    expect(within(container).getAllByText("£2,500")).toHaveLength(2);
+    expect(within(container).getByText("£0")).toBeInTheDocument();
+    expect(screen.getByText("0.00% on net invested")).toBeInTheDocument();
+    expect(
+      screen.getByText("As of 22 Sep 2026 · all accounts"),
+    ).toBeInTheDocument();
   });
 
   it("locks replacement and write-back actions when a scenario is open", async () => {
@@ -181,10 +204,11 @@ describe("Portfolio", () => {
 
     unmount();
 
-    render(
+    const { unmount: unmountSale } = render(
       await portfolioPage({
         amount: "1250.50",
         category: "aa-equity",
+        tab: "performance",
         trade: "sale",
       }),
       { wrapper: Toaster },
@@ -202,6 +226,7 @@ describe("Portfolio", () => {
     expect(
       within(saleDialog).getByRole("textbox", { name: "Net proceeds" }),
     ).toHaveValue("£1,250.50");
+    unmountSale();
   });
 
   it("ignores unknown or array trade params and defensively omits invalid optional handoff params", async () => {
