@@ -99,13 +99,21 @@ describe("the portfolio store", () => {
       ]);
 
       const owned: null | OwnedPortfolio = await getPortfolio();
-      const view = readPortfolioView(bytes, "northstar.portfolio");
-      expect(owned).toStrictEqual({
+      const view = readPortfolioView(
+        bytes,
+        "northstar.portfolio",
+        dayOf(today),
+      );
+      expect(owned).toMatchObject({
+        irr: { currency: "GBP", kind: "ready", since: "2026-09-10" },
         performance: evaluatePortfolioPerformance(view.basis, null),
         savedOn: "2026-07-02",
         snapshot: view.snapshot,
         version: 1,
       });
+      expect(
+        owned?.irr.kind === "ready" ? owned.irr.rate : Number.NaN,
+      ).toBeCloseTo(0, 6);
       expect(owned).not.toHaveProperty("content");
       expect(fetchEcbFxRates).not.toHaveBeenCalled();
       expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
@@ -131,13 +139,127 @@ describe("the portfolio store", () => {
       ]);
       vi.mocked(openedScenario).mockResolvedValue("Retire early");
 
-      const view = readPortfolioView(secondBytes, "northstar-v2.portfolio");
+      const view = readPortfolioView(
+        secondBytes,
+        "northstar-v2.portfolio",
+        dayOf(today),
+      );
       expect(await getPortfolio()).toStrictEqual({
+        irr: { kind: "unavailable", reason: "missing-fx" },
         performance: evaluatePortfolioPerformance(view.basis, null),
         savedOn: "2026-09-25",
         snapshot: view.snapshot,
         version: 2,
       });
+    });
+
+    it("evaluates IRR against the current UK calendar day across BST midnight and winter GMT", async () => {
+      // Epoch day 20_635 is 2026-07-01; 1_767_225_600 is 2026-01-01T00:00:00Z.
+      const bytes = portfolioFile([
+        [1, 66],
+        [
+          2,
+          [
+            [1, "sec-grow"],
+            [3, "Growth Index"],
+            [4, "GBP"],
+            [
+              13,
+              [
+                [1, 20_635],
+                [2, 11_000_000_000],
+              ],
+            ],
+          ],
+        ],
+        [
+          3,
+          [
+            [1, "cash-1"],
+            [2, "Cash"],
+            [3, "GBP"],
+          ],
+        ],
+        [
+          4,
+          [
+            [1, "port-1"],
+            [2, "ISA"],
+            [5, "cash-1"],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-dep"],
+            [2, 6],
+            [3, "cash-1"],
+            [9, [[1, 1_767_225_600]]],
+            [10, "GBP"],
+            [11, 100_000],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-buy"],
+            [2, 0],
+            [3, "cash-1"],
+            [4, "port-1"],
+            [9, [[1, 1_767_225_600]]],
+            [10, "GBP"],
+            [11, 100_000],
+            [12, 1_000_000_000],
+            [14, "sec-grow"],
+          ],
+        ],
+        [12, "GBP"],
+      ]);
+      memory.seedPortfolio([
+        {
+          content: bytes,
+          fileName: "growth.portfolio",
+          savedAt: new Date("2026-07-01T12:00:00Z"),
+          version: 1,
+        },
+      ]);
+
+      // 22:30 UTC in BST is 23:30 on 1 July in the UK (181 days from 2026-01-01).
+      vi.setSystemTime(new Date("2026-07-01T22:30:00Z"));
+      const beforeMidnight = await getPortfolio();
+      expect(beforeMidnight?.irr).toMatchObject({
+        currency: "GBP",
+        kind: "ready",
+        since: "2026-01-01",
+      });
+      expect(
+        beforeMidnight?.irr.kind === "ready"
+          ? beforeMidnight.irr.rate
+          : Number.NaN,
+      ).toBeCloseTo(1.1 ** (365 / 181) - 1, 6);
+
+      // 23:30 UTC in BST is 00:30 on 2 July in the UK (182 days from 2026-01-01).
+      vi.setSystemTime(new Date("2026-07-01T23:30:00Z"));
+      const afterMidnight = await getPortfolio();
+      expect(afterMidnight?.irr).toMatchObject({
+        currency: "GBP",
+        kind: "ready",
+        since: "2026-01-01",
+      });
+      expect(
+        afterMidnight?.irr.kind === "ready"
+          ? afterMidnight.irr.rate
+          : Number.NaN,
+      ).toBeCloseTo(1.1 ** (365 / 182) - 1, 6);
+
+      // 23:30 UTC in winter GMT stays on 15 Jan in the UK (14 days from 2026-01-01).
+      vi.setSystemTime(new Date("2026-01-15T23:30:00Z"));
+      const winterLate = await getPortfolio();
+      expect(
+        winterLate?.irr.kind === "ready" ? winterLate.irr.rate : Number.NaN,
+      ).toBeCloseTo(1.1 ** (365 / 14) - 1, 5);
+      expect(cacheLife).toHaveBeenCalledWith("hours");
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.portfolio);
     });
 
     it("fetches and caches ECB FX rates for foreign holdings and cools down for 60s without throwing when ECB is unavailable", async () => {
@@ -501,6 +623,26 @@ describe("the portfolio store", () => {
           "The file is not a zip, as a Portfolio Performance file saved in binary is",
         ),
       );
+      // Malformed targetCurrency (field 5 as varint) must also be refused on upload so getPortfolio() never throws later.
+      const malformedTargetCurrency = portfolioFile([
+        [1, 66],
+        [
+          2,
+          [
+            [1, "sec-1"],
+            [3, "Malformed FX"],
+            [4, "GBP"],
+            [5, 123],
+          ],
+        ],
+        [12, "GBP"],
+      ]);
+      expect(
+        await storePortfolio(0, {
+          content: malformedTargetCurrency,
+          fileName: "malformed-fx.portfolio",
+        }),
+      ).toMatchObject({ kind: "refused" });
       expect(await readLatestPortfolio(db)).toBeNull();
       expect(refresh).not.toHaveBeenCalled();
       expect(updateTag).not.toHaveBeenCalled();

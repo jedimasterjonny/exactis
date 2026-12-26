@@ -32,9 +32,11 @@ const routerReplace = vi.fn<ReturnType<typeof useRouter>["replace"]>();
 const sampleView = readPortfolioView(
   samplePortfolioFile(),
   "northstar.portfolio",
+  "2026-09-25",
 );
 
 const ownedSample: OwnedPortfolio = {
+  irr: { currency: "GBP", kind: "ready", rate: 0.0842, since: "2024-04-06" },
   performance: evaluatePortfolioPerformance(sampleView.basis, null),
   savedOn: "2026-09-24",
   snapshot: sampleView.snapshot,
@@ -125,6 +127,9 @@ describe("Portfolio", () => {
     expect(screen.getByText("Total invested")).toBeInTheDocument();
     expect(screen.getByText("Total growth")).toBeInTheDocument();
     expect(screen.getByText("Current value")).toBeInTheDocument();
+    expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
+    expect(screen.getByText("8.42%")).toBeInTheDocument();
+    expect(screen.getByText("Annualised since 6 Apr 2024")).toBeInTheDocument();
     expect(within(container).getAllByText("£2,500")).toHaveLength(2);
     expect(within(container).getByText("£0")).toBeInTheDocument();
     expect(screen.getByText("0.00% on net invested")).toBeInTheDocument();

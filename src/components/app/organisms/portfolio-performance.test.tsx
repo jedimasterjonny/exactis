@@ -1,9 +1,20 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { PortfolioPerformance as PortfolioPerformanceData } from "@/data/portfolio";
+import type {
+  PortfolioIrr,
+  PortfolioIrrUnavailableReason,
+  PortfolioPerformance as PortfolioPerformanceData,
+} from "@/data/portfolio";
 
 import { PortfolioPerformance } from "./portfolio-performance";
+
+const readyGbpIrr: PortfolioIrr = {
+  currency: "GBP",
+  kind: "ready",
+  rate: 0.0842,
+  since: "2022-04-06",
+};
 
 const twoMonthPerformance: PortfolioPerformanceData = {
   fxStatus: { kind: "none" },
@@ -40,6 +51,7 @@ describe("PortfolioPerformance", () => {
   it("renders the empty state without KPI tiles or provenance footer when no points exist", () => {
     render(
       <PortfolioPerformance
+        irr={{ kind: "unavailable", reason: "no-transactions" }}
         label="Sect. IX.ii"
         performance={{
           fxStatus: { kind: "none" },
@@ -57,6 +69,7 @@ describe("PortfolioPerformance", () => {
       within(card).getByText("No performance history yet"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Total invested")).not.toBeInTheDocument();
+    expect(screen.queryByText("Return (IRR)")).not.toBeInTheDocument();
     expect(
       screen.queryByText(/Counts every securities and cash account/u),
     ).not.toBeInTheDocument();
@@ -75,7 +88,11 @@ describe("PortfolioPerformance", () => {
       },
     };
     const { container } = render(
-      <PortfolioPerformance label="Sect. IX.ii" performance={oneMonth} />,
+      <PortfolioPerformance
+        irr={{ kind: "unavailable", reason: "needs-more-than-one-day" }}
+        label="Sect. IX.ii"
+        performance={oneMonth}
+      />,
     );
 
     expect(screen.getByText("Total invested")).toBeInTheDocument();
@@ -88,6 +105,9 @@ describe("PortfolioPerformance", () => {
     expect(
       screen.getByText("As of 31 Aug 2026 · all accounts"),
     ).toBeInTheDocument();
+    expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByText("Needs more than one day")).toBeInTheDocument();
     expect(
       screen.getByText("Not enough history to plot yet"),
     ).toBeInTheDocument();
@@ -102,6 +122,7 @@ describe("PortfolioPerformance", () => {
   it("renders KPI tiles (including negative growth and return), linked monthly chart, ECB provenance, and truncation note with zero cautions when healthy", () => {
     const { rerender } = render(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -119,6 +140,9 @@ describe("PortfolioPerformance", () => {
     expect(
       screen.getByText("As of 25 Sep 2026 · all accounts"),
     ).toBeInTheDocument();
+    expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
+    expect(screen.getByText("8.42%")).toBeInTheDocument();
+    expect(screen.getByText("Annualised since 6 Apr 2022")).toBeInTheDocument();
 
     const chart = screen.getByRole("application", {
       name: "Monthly amount invested against total portfolio value",
@@ -139,6 +163,12 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={{
+          currency: "USD",
+          kind: "ready",
+          rate: -0.024,
+          since: "2024-01-15",
+        }}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -156,11 +186,66 @@ describe("PortfolioPerformance", () => {
     expect(screen.getByText("−£3,000")).toBeInTheDocument();
     expect(screen.getByText("−6.00% on net invested")).toBeInTheDocument();
     expect(screen.getByText("£47,000")).toBeInTheDocument();
+    expect(screen.getByText("−2.40%")).toBeInTheDocument();
+    expect(
+      screen.getByText("Annualised since 15 Jan 2024 · in USD"),
+    ).toBeInTheDocument();
+  });
+
+  it("formats extreme, boundary, and every unavailable IRR state in the Return (IRR) tile", () => {
+    const rateCases: readonly (readonly [number, string])[] = [
+      [0, "0.00%"],
+      [-0.000_04, "0.00%"],
+      [-1, "−100.00%"],
+      [15.4089, "1,540.89%"],
+      [99.9999, "9,999.99%"],
+      [150, ">9,999.99%"],
+    ];
+
+    for (const [rate, expected] of rateCases) {
+      const { unmount } = render(
+        <PortfolioPerformance
+          irr={{ currency: "GBP", kind: "ready", rate, since: "2026-09-10" }}
+          label="Sect. IX.ii"
+          performance={twoMonthPerformance}
+        />,
+      );
+      expect(screen.getByText(expected)).toBeInTheDocument();
+      expect(
+        screen.getByText("Annualised since 10 Sep 2026"),
+      ).toBeInTheDocument();
+      unmount();
+    }
+
+    const unavailableCases: readonly (readonly [
+      PortfolioIrrUnavailableReason,
+      string,
+    ])[] = [
+      ["no-transactions", "No transactions yet"],
+      ["no-cash-flows", "No cash flows yet"],
+      ["needs-more-than-one-day", "Needs more than one day"],
+      ["missing-fx", "Missing FX rate"],
+      ["no-rate-fits", "No rate fits"],
+    ];
+
+    for (const [reason, expectedCaption] of unavailableCases) {
+      const { unmount } = render(
+        <PortfolioPerformance
+          irr={{ kind: "unavailable", reason }}
+          label="Sect. IX.ii"
+          performance={twoMonthPerformance}
+        />,
+      );
+      expect(screen.getByText("—")).toBeInTheDocument();
+      expect(screen.getByText(expectedCaption)).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("surfaces unpriced security cautions with singular/plural grammar for 1, 2, 3, and >3 names", () => {
     const { rerender } = render(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -178,6 +263,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -194,6 +280,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -210,6 +297,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -233,6 +321,7 @@ describe("PortfolioPerformance", () => {
   it("surfaces every FX fallback caution variant and partial/absent ECB provenance accurately", () => {
     const { rerender } = render(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -264,6 +353,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -287,6 +377,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -310,6 +401,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -339,6 +431,7 @@ describe("PortfolioPerformance", () => {
 
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,
@@ -363,6 +456,7 @@ describe("PortfolioPerformance", () => {
     // Non-ECB-only portfolio: ecbAsOf is null, so footer omits the ECB reference line.
     rerender(
       <PortfolioPerformance
+        irr={readyGbpIrr}
         label="Sect. IX.ii"
         performance={{
           ...twoMonthPerformance,

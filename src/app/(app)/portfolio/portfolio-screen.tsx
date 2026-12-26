@@ -19,6 +19,7 @@ import type {
   CashAccount,
   Holding,
   NewPortfolioTransaction,
+  PortfolioIrr,
   PortfolioPerformance as PortfolioPerformanceData,
   PortfolioSnapshot,
   PortfolioTransaction,
@@ -83,6 +84,7 @@ interface OpeningSecurityHandoff {
 interface OwnedPortfolioTabsProps {
   readonly activeTab: PortfolioTab;
   readonly initialTrade?: PortfolioTradeHandoff;
+  readonly irr: PortfolioIrr;
   readonly isInScenario: boolean;
   readonly onActiveTabChange: (tab: PortfolioTab) => void;
   readonly onInitialTradeClosed: () => void;
@@ -189,7 +191,7 @@ export function PortfolioScreen({
     );
   }
 
-  const { performance, savedOn, snapshot, version } = owned;
+  const { irr, performance, savedOn, snapshot, version } = owned;
   const snapshotActiveSecurities = snapshot.securitiesAccounts.filter(
     (account) => !account.isRetired,
   );
@@ -259,6 +261,7 @@ export function PortfolioScreen({
       />
       <OwnedPortfolioTabs
         activeTab={activeTab}
+        irr={irr}
         isInScenario={isInScenario}
         key={`${String(replaceCount)}:${snapshot.fileName}`}
         onActiveTabChange={setActiveTab}
@@ -406,6 +409,7 @@ function openingTradeDraftOf(
 function OwnedPortfolioTabs({
   activeTab,
   initialTrade,
+  irr,
   isInScenario,
   onActiveTabChange,
   onInitialTradeClosed,
@@ -777,6 +781,7 @@ function OwnedPortfolioTabs({
           {
             children: (
               <PortfolioPerformance
+                irr={irr}
                 label={subsectionLabel(portfolio, 2)}
                 performance={performance}
               />

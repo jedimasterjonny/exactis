@@ -5,6 +5,7 @@ import { cache } from "react";
 import type { Kept } from "@/data/household";
 import type {
   PortfolioFeed,
+  PortfolioIrr,
   PortfolioPerformance,
   PortfolioPerformanceBasis,
   PortfolioSnapshot,
@@ -30,10 +31,9 @@ import {
   readLatestPortfolioVersion,
 } from "@/db/portfolio";
 import { Refusal, refused, saved, Stale } from "@/lib/answer";
-import { dayOf, monthBefore, thisMonth } from "@/lib/months";
+import { dayOf, monthBefore, thisMonth, today } from "@/lib/months";
 import {
   readPortfolioFeed,
-  readPortfolioSnapshot,
   readPortfolioTargets,
   readPortfolioView,
 } from "@/lib/portfolio-file";
@@ -44,10 +44,11 @@ import { requireSession } from "@/lib/session";
 import { cacheTags } from "@/store/cache";
 
 // The household's stored .portfolio file as a page receives it across
-// the RSC boundary: the evaluated monthly performance, parsed snapshot
-// (never the raw binary bytes), the UK date it was saved on, and its
-// version for optimistic replace.
+// the RSC boundary: the overall IRR, evaluated monthly performance,
+// parsed snapshot (never the raw binary bytes), the UK date it was
+// saved on, and its version for optimistic replace.
 export interface OwnedPortfolio {
+  readonly irr: PortfolioIrr;
   readonly performance: PortfolioPerformance;
   readonly savedOn: string;
   readonly snapshot: PortfolioSnapshot;
@@ -74,11 +75,13 @@ export type SavedPortfolioMutation<TResult extends Record<string, unknown>> =
     readonly version: number;
   };
 
-// Server-only cached bundle holding both the parsed snapshot and the
-// compact performance basis so ECB FX rates can be layered on outside
-// cachedPortfolio without re-reading GCS or caching transient FX outages.
+// Server-only cached bundle holding the parsed snapshot, overall IRR,
+// and compact performance basis so ECB FX rates can be layered on
+// outside cachedPortfolio without re-reading GCS or caching transient
+// FX outages.
 interface CachedPortfolioView {
   readonly basis: PortfolioPerformanceBasis;
+  readonly irr: PortfolioIrr;
   readonly savedOn: string;
   readonly snapshot: PortfolioSnapshot;
   readonly version: number;
@@ -124,8 +127,9 @@ const readEcbFx = cache(
 const readLatestFeed = cache(async (): Promise<null | OwnedPortfolioFeed> =>
   cachedPortfolioFeed(),
 );
-const readPortfolio = cache(async (): Promise<CachedPortfolioView | null> =>
-  cachedPortfolio(),
+const readPortfolio = cache(
+  async (asOf: string): Promise<CachedPortfolioView | null> =>
+    cachedPortfolio(asOf),
 );
 
 // Applies a byte-preserving mutation to the household's latest stored
@@ -158,7 +162,7 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
     if (content.byteLength > maxPortfolioBytes) {
       throw new Refusal(portfolioTooLarge);
     }
-    readPortfolioSnapshot(content, stored.fileName);
+    readPortfolioView(content, stored.fileName, today());
     const kept = await keepPortfolioAfter(getDb(), afterVersion, {
       content,
       fileName: stored.fileName,
@@ -193,7 +197,7 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
 // because portfolio_files belongs to the household alone.
 export async function getPortfolio(): Promise<null | OwnedPortfolio> {
   await requireSession();
-  const owned = await readPortfolio();
+  const owned = await readPortfolio(today());
   if (owned === null) {
     return null;
   }
@@ -202,6 +206,7 @@ export async function getPortfolio(): Promise<null | OwnedPortfolio> {
       ? null
       : await readEcbFx(owned.basis.foreignCurrencies.join(","));
   return {
+    irr: owned.irr,
     performance: evaluatePortfolioPerformance(owned.basis, ecbFx),
     savedOn: owned.savedOn,
     snapshot: owned.snapshot,
@@ -249,7 +254,7 @@ export async function storePortfolio(
     return refused(portfolioTooLarge);
   }
   try {
-    readPortfolioSnapshot(file.content, file.fileName);
+    readPortfolioView(file.content, file.fileName, today());
     const kept = await keepPortfolioAfter(getDb(), afterVersion, file);
     refresh();
     updateTag(cacheTags.portfolio);
@@ -292,10 +297,13 @@ async function cachedEcbFx(currenciesKey: string): Promise<EcbFxTable | null> {
   return fetched;
 }
 
-// Cross-request cached parsed view (snapshot + performance basis, no
-// raw binary bytes) of the latest stored .portfolio file, invalidated
-// via `updateTag`.
-async function cachedPortfolio(): Promise<CachedPortfolioView | null> {
+// Cross-request cached parsed view (snapshot, overall IRR, and
+// performance basis, no raw binary bytes) of the latest stored
+// .portfolio file, keyed by UK day so IRR rolls over cleanly at UK
+// midnight and invalidated via `updateTag`.
+async function cachedPortfolio(
+  asOf: string,
+): Promise<CachedPortfolioView | null> {
   "use cache: remote";
   cacheLife("hours");
   cacheTag(cacheTags.portfolio);
@@ -303,8 +311,18 @@ async function cachedPortfolio(): Promise<CachedPortfolioView | null> {
   if (row === null) {
     return null;
   }
-  const { basis, snapshot } = readPortfolioView(row.content, row.fileName);
-  return { basis, savedOn: dayOf(row.savedAt), snapshot, version: row.version };
+  const { basis, irr, snapshot } = readPortfolioView(
+    row.content,
+    row.fileName,
+    asOf,
+  );
+  return {
+    basis,
+    irr,
+    savedOn: dayOf(row.savedAt),
+    snapshot,
+    version: row.version,
+  };
 }
 
 // Cross-request cached lightweight feed of the latest stored .portfolio

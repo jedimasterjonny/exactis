@@ -246,6 +246,7 @@ const emptyPerformance: PortfolioPerformance = {
 };
 
 const ownedMulti: OwnedPortfolio = {
+  irr: { kind: "unavailable", reason: "no-transactions" },
   performance: emptyPerformance,
   savedOn: "2026-09-24",
   snapshot: multiAccountSnapshot,
@@ -253,6 +254,7 @@ const ownedMulti: OwnedPortfolio = {
 };
 
 const ownedSingleAccountWithCategories: OwnedPortfolio = {
+  irr: { kind: "unavailable", reason: "no-transactions" },
   performance: emptyPerformance,
   savedOn: "2026-09-24",
   snapshot: {
@@ -268,12 +270,18 @@ function ownedOf(
   bytes: Uint8Array<ArrayBuffer>,
   name: string,
   {
+    asOf = "2026-09-25",
     savedOn = "2026-09-24",
     version = 1,
-  }: { readonly savedOn?: string; readonly version?: number } = {},
+  }: {
+    readonly asOf?: string;
+    readonly savedOn?: string;
+    readonly version?: number;
+  } = {},
 ): OwnedPortfolio {
-  const view = readPortfolioView(bytes, name);
+  const view = readPortfolioView(bytes, name, asOf);
   return {
+    irr: view.irr,
     performance: evaluatePortfolioPerformance(view.basis, null),
     savedOn,
     snapshot: view.snapshot,
@@ -1914,6 +1922,7 @@ describe("PortfolioScreen", () => {
       );
 
     const editableOwned: OwnedPortfolio = {
+      irr: ownedMulti.irr,
       performance: emptyPerformance,
       savedOn: "2026-09-24",
       snapshot: {
@@ -2369,6 +2378,7 @@ describe("PortfolioScreen", () => {
       );
 
     const txOwned: OwnedPortfolio = {
+      irr: ownedMulti.irr,
       performance: emptyPerformance,
       savedOn: "2026-09-24",
       snapshot: {
@@ -3102,6 +3112,12 @@ describe("PortfolioScreen", () => {
   it("places Performance second with sequential section labels, switches to it, respects initialTab, and lets trade handoffs take precedence", () => {
     const ownedWithPerf: OwnedPortfolio = {
       ...ownedOf(gbpFile, "northstar.portfolio"),
+      irr: {
+        currency: "GBP",
+        kind: "ready",
+        rate: 0.0725,
+        since: "2024-04-06",
+      },
       performance: {
         fxStatus: { kind: "none" },
         isTruncatedHistory: false,
@@ -3160,6 +3176,9 @@ describe("PortfolioScreen", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("+£1,000")).toBeInTheDocument();
     expect(screen.getByText("+40.00% on net invested")).toBeInTheDocument();
+    expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
+    expect(screen.getByText("7.25%")).toBeInTheDocument();
+    expect(screen.getByText("Annualised since 6 Apr 2024")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Accounts" }));
     expect(screen.getByText("Sect. IX.iii")).toBeInTheDocument();

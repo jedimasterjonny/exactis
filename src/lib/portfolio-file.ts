@@ -933,15 +933,17 @@ export function readPortfolioTargets(file: Uint8Array): {
   };
 }
 
-// Opens a binary Portfolio Performance file once and extracts both the
-// PortfolioSnapshot for the Holdings/Accounts/Transactions tabs and the
-// compact server-only PortfolioPerformanceBasis (decoding each
-// security's price series once).
+// Opens a binary Portfolio Performance file once and extracts the
+// PortfolioSnapshot for Holdings/Accounts/Transactions, the compact
+// server-only PortfolioPerformanceBasis (decoding each security's price
+// series once), and overall client-level IRR as of asOf.
 export function readPortfolioView(
   file: Uint8Array,
   fileName: string,
+  asOf: string,
 ): {
   readonly basis: PortfolioPerformanceBasis;
+  readonly irr: PortfolioIrr;
   readonly snapshot: PortfolioSnapshot;
 } {
   const client = messageOf(opened(file).client);
@@ -962,7 +964,8 @@ export function readPortfolioView(
       baseCurrency,
     ),
   });
-  return { basis, snapshot };
+  const irr = overallClientIrr(irrClientOf(client), asOf);
+  return { basis, irr, snapshot };
 }
 
 // Extracts stored quote-lookup metadata (currency, resolved feed,
