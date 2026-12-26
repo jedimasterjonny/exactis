@@ -231,6 +231,29 @@ export interface PortfolioHandoff {
   >;
 }
 
+// Overall annualised internal rate of return (XIRR) computed using
+// upstream Portfolio Performance's client-level methodology, or an
+// explicit reason why no rate can be reported yet.
+export type PortfolioIrr =
+  | {
+      readonly currency: string;
+      readonly kind: "ready";
+      readonly rate: number;
+      readonly since: string;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly reason: PortfolioIrrUnavailableReason;
+    };
+
+// Why overall client-level IRR cannot be computed for a portfolio file.
+export type PortfolioIrrUnavailableReason =
+  | "missing-fx"
+  | "needs-more-than-one-day"
+  | "no-cash-flows"
+  | "no-rate-fits"
+  | "no-transactions";
+
 // Evaluated client-wide monthly portfolio performance (all accounts,
 // including retired) sent across the RSC boundary for the Performance
 // tab: monthly invested vs value points, latest summary totals, FX

@@ -17,6 +17,7 @@ import type {
   PortfolioCategory,
   PortfolioFeed,
   PortfolioGrossValue,
+  PortfolioIrr,
   PortfolioPerformanceBasis,
   PortfolioQuoteBatch,
   PortfolioQuoteUpdate,
@@ -26,6 +27,13 @@ import type {
   TransactionType,
 } from "@/data/portfolio";
 import type { Portfolio, Target } from "@/data/targets";
+import type {
+  IrrClient,
+  IrrFxUnit,
+  IrrPrice,
+  IrrSecurity,
+  IrrTransaction,
+} from "@/lib/portfolio-irr";
 import type {
   RawPerformanceInput,
   RawPerformanceSecurity,
@@ -45,6 +53,7 @@ import { answerOf, Refusal } from "@/lib/answer";
 import { counted } from "@/lib/count";
 import { sumOf } from "@/lib/ledger";
 import { formatPercent } from "@/lib/money";
+import { overallClientIrr } from "@/lib/portfolio-irr";
 import { buildPerformanceBasis } from "@/lib/portfolio-performance";
 import { yahooFeeds } from "@/lib/portfolio-quotes";
 import {
@@ -420,6 +429,7 @@ const fields = {
     name: 3,
     note: 6,
     prices: 13,
+    targetCurrency: 5,
     ticker: 8,
     updatedAt: 21,
   },
@@ -862,6 +872,15 @@ export function readPortfolioFeed(file: Uint8Array): PortfolioFeed {
     latestTransactionDate,
     targets,
   };
+}
+
+// Overall annualised client-level internal rate of return (XIRR) for a
+// binary Portfolio Performance file as of an ISO calendar date,
+// following upstream Portfolio Performance's ClientIRRYield and
+// ClientSnapshot rules across all cash and securities accounts (active
+// and retired).
+export function readPortfolioIrr(file: Uint8Array, asOf: string): PortfolioIrr {
+  return overallClientIrr(irrClientOf(messageOf(opened(file).client)), asOf);
 }
 
 // What a binary Portfolio Performance file holds for the Portfolio
@@ -2140,6 +2159,185 @@ function initialPriceFieldOf(
   );
 }
 
+// Decodes the full client representation needed by overallClientIrr:
+// every cash account, securities account, security (including
+// historical and latest quotes and optional FX targetCurrencyCode), and
+// every known transaction in exact minor currency and 1e8 share units.
+function irrClientOf(client: Message): IrrClient {
+  const baseCurrency =
+    optionalText(client, fields.client.baseCurrency) ?? "GBP";
+  const accounts = messagesAt(client, fields.client.accounts).map(
+    (account, index) => ({
+      currency: optionalText(account, fields.account.currency) ?? baseCurrency,
+      id:
+        optionalText(account, fields.account.id) ?? `account-${String(index)}`,
+    }),
+  );
+  const portfolios = messagesAt(client, fields.client.portfolios).map(
+    (portfolio, index) => ({
+      id:
+        optionalText(portfolio, fields.portfolio.id) ??
+        `portfolio-${String(index)}`,
+    }),
+  );
+  const securities: readonly IrrSecurity[] = messagesAt(
+    client,
+    fields.client.securities,
+  ).map((security, index) => {
+    const targetCurrency = optionalText(
+      security,
+      fields.security.targetCurrency,
+    );
+    const latestEntry = messagesAt(security, fields.security.latest).at(-1);
+    const latestPrice =
+      latestEntry === undefined ? null : irrPriceOf(latestEntry);
+    const latest: IrrPrice | undefined =
+      latestPrice === null
+        ? undefined
+        : {
+            closeScaled: latestPrice.closeScaled,
+            date: isoEpochDay(latestPrice.epochDay),
+          };
+    return {
+      currency: optionalText(security, fields.security.currency) ?? "",
+      id:
+        optionalText(security, fields.security.id) ??
+        `security-${String(index)}`,
+      ...(latest !== undefined && { latest }),
+      prices: irrSecurityPricesOf(security),
+      ...(targetCurrency !== undefined && { targetCurrency }),
+    };
+  });
+  const transactions = messagesAt(client, fields.client.transactions)
+    .map((entry, index) => irrTransactionOf(entry, index, baseCurrency))
+    .filter((entry) => entry !== null);
+
+  return { accounts, baseCurrency, portfolios, securities, transactions };
+}
+
+function irrPriceOf(
+  entry: Message,
+): null | { readonly closeScaled: number; readonly epochDay: number } {
+  const closeScaled = int64At(entry, fields.price.close);
+  if (closeScaled <= 0) {
+    return null;
+  }
+  const epochDay = int64At(entry, fields.price.date);
+  if (epochDay < minEpochDay || epochDay > maxEpochDay) {
+    return null;
+  }
+  return { closeScaled, epochDay };
+}
+
+function irrSecurityPricesOf(security: Message): readonly IrrPrice[] {
+  const byEpochDay = new Map<number, number>();
+  for (const entry of messagesAt(security, fields.security.prices)) {
+    const price = irrPriceOf(entry);
+    if (price !== null) {
+      byEpochDay.set(price.epochDay, price.closeScaled);
+    }
+  }
+  return [...byEpochDay]
+    .toSorted(([one], [other]) => one - other)
+    .map(([epochDay, closeScaled]) => ({
+      closeScaled,
+      date: isoEpochDay(epochDay),
+    }));
+}
+
+function irrTransactionOf(
+  entry: Message,
+  index: number,
+  baseCurrency: string,
+): IrrTransaction | null {
+  const type = transactionTypes.get(int32At(entry, fields.transaction.type));
+  if (type === undefined) {
+    return null;
+  }
+  const timestamp = dateOf(entry);
+  if (timestamp < minTimestamp || timestamp > maxTimestamp) {
+    throw new Refusal("A transaction carries an unreadable date");
+  }
+  const currency =
+    optionalText(entry, fields.transaction.currency) ?? baseCurrency;
+  const accountId = optionalText(entry, fields.transaction.account);
+  const otherAccountId = optionalText(entry, fields.transaction.otherAccount);
+  const portfolioId = optionalText(entry, fields.transaction.portfolio);
+  const otherPortfolioId = optionalText(
+    entry,
+    fields.transaction.otherPortfolio,
+  );
+  const securityId = optionalText(entry, fields.transaction.security);
+  const { feesMinor, fxUnits, grossValueFx, taxesMinor } =
+    irrTransactionUnitsOf(entry, currency);
+
+  return {
+    ...(accountId !== undefined && { accountId }),
+    amountMinor: int64At(entry, fields.transaction.amount),
+    currency,
+    date: isoDateOf(timestamp),
+    feesMinor,
+    fxUnits,
+    ...(grossValueFx !== undefined && { grossValueFx }),
+    index,
+    ...(otherAccountId !== undefined && { otherAccountId }),
+    ...(otherPortfolioId !== undefined && { otherPortfolioId }),
+    ...(portfolioId !== undefined && { portfolioId }),
+    ...(securityId !== undefined && { securityId }),
+    sharesScaled: int64At(entry, fields.transaction.shares),
+    taxesMinor,
+    timestamp,
+    type,
+  };
+}
+
+function irrTransactionUnitsOf(
+  entry: Message,
+  txCurrency: string,
+): {
+  readonly feesMinor: number;
+  readonly fxUnits: readonly IrrFxUnit[];
+  readonly grossValueFx: IrrTransaction["grossValueFx"];
+  readonly taxesMinor: number;
+} {
+  let feesMinor = 0;
+  let taxesMinor = 0;
+  let grossValueFx: IrrTransaction["grossValueFx"];
+  const fxUnits: IrrFxUnit[] = [];
+
+  for (const unit of messagesAt(entry, fields.transaction.units)) {
+    const unitType = int32At(unit, fields.unit.type);
+    const amountMinor = int64At(unit, fields.unit.amount);
+    if (unitType === feeUnit) {
+      feesMinor += amountMinor;
+    } else if (unitType === taxUnit) {
+      taxesMinor += amountMinor;
+    }
+    const fxAmountMinor = int64At(unit, fields.unit.fxAmount);
+    const fxCurrency = optionalText(unit, fields.unit.fxCurrency);
+    if (amountMinor > 0 && fxAmountMinor > 0 && fxCurrency !== undefined) {
+      const currency = optionalText(unit, fields.unit.currency) ?? txCurrency;
+      const isGross = unitType === grossValueUnit;
+      const rawRate = messagesAt(unit, fields.unit.fxRateToBase).at(-1);
+      const fxRateToBase =
+        rawRate === undefined ? undefined : decodeDecimalValue(rawRate);
+      fxUnits.push({
+        amountMinor,
+        currency,
+        fxAmountMinor,
+        fxCurrency,
+        ...(fxRateToBase !== undefined && { fxRateToBase }),
+        isGross,
+      });
+      if (isGross && grossValueFx === undefined) {
+        grossValueFx = { amountMinor, currency, fxAmountMinor, fxCurrency };
+      }
+    }
+  }
+
+  return { feesMinor, fxUnits, grossValueFx, taxesMinor };
+}
+
 // Whether an existing list of GROSS_VALUE units holds a single unit
 // matching the target (grossPence, currency, fxAmountMinor, fxCurrency).
 function isMatchingGrossUnit(
@@ -2182,6 +2380,10 @@ function isoDateToTimestampBytes(date: string): Uint8Array {
   return seconds === 0
     ? new Uint8Array()
     : wholeField(fields.timestamp.seconds, seconds);
+}
+
+function isoEpochDay(epochDay: number): string {
+  return new Date(epochDay * 86_400_000).toISOString().slice(0, 10);
 }
 
 // Whether an existing PSecurity.latest entry carries a positive price

@@ -31,6 +31,7 @@ import {
   deleteSecurity,
   deleteTransaction,
   readPortfolioFeed,
+  readPortfolioIrr,
   readPortfolioSnapshot,
   readPortfolioTargets,
   readPortfolioView,
@@ -8965,5 +8966,367 @@ describe("readPortfolioView", () => {
     const view = readPortfolioView(bare, "bare.portfolio");
     expect(view.snapshot.baseCurrency).toBe("GBP");
     expect(view.basis.points).toStrictEqual([]);
+  });
+});
+
+describe("readPortfolioIrr", () => {
+  it("computes overall client IRR from binary .portfolio bytes including retired accounts/portfolios, quote sorting, zero-close filtering, FX securities, and unit fxRateToBase", () => {
+    // 2025-01-01 = epoch day 20_089; 2025-06-01 = 20_240; 2026-01-01 = epoch day 20_454.
+    const file = portfolioFile([
+      [1, 66],
+      // Active GBP security with unsorted historical quotes, a valid epoch-day 0 (1970-01-01) quote,
+      // a zero-close stub with bad date wire type (must be ignored before reading date), an out-of-range date,
+      // and a zero-close latest stub (must not shadow the positive historical quote!).
+      [
+        2,
+        [
+          [1, "sec-core"],
+          [3, "Core Fund"],
+          [4, "GBP"],
+          [
+            13,
+            [
+              [1, 20_240],
+              [2, 11_000_000_000],
+            ],
+          ],
+          [
+            13,
+            [
+              [1, 20_089],
+              [2, 10_000_000_000],
+            ],
+          ],
+          // Proto3 omits field 1 for epochDay 0 (1970-01-01); positive close keeps it sorted before 2025-01-01.
+          [13, [[2, 5_000_000_000]]],
+          // Zero-close quote with non-varint field 1 is ignored cleanly (matching quoteOf).
+          [
+            13,
+            [
+              [1, "bad-date"],
+              [2, 0],
+            ],
+          ],
+          [
+            13,
+            [
+              [1, 9_999_999],
+              [2, 9_999_999_999],
+            ],
+          ],
+          [
+            16,
+            [
+              [1, 20_454],
+              [2, 0],
+            ],
+          ],
+        ],
+      ],
+      // Retired security with a newer latest quote held in a retired securities account.
+      [
+        2,
+        [
+          [1, "sec-retired"],
+          [3, "Retired Fund"],
+          [4, "GBP"],
+          [
+            16,
+            [
+              [1, 20_454],
+              [2, 12_000_000_000],
+            ],
+          ],
+          [20, 1],
+        ],
+      ],
+      // Security-based FX pair (USD -> GBP at 0.80) using field 5 targetCurrencyCode.
+      [
+        2,
+        [
+          [1, "fx-usd-gbp"],
+          [3, "USD/GBP"],
+          [4, "USD"],
+          [5, "GBP"],
+          [
+            13,
+            [
+              [1, 20_089],
+              [2, 80_000_000],
+            ],
+          ],
+        ],
+      ],
+      // Unquoted CHF security valued via transaction unit fxRateToBase (no FX security for CHF).
+      [
+        2,
+        [
+          [1, "sec-chf"],
+          [3, "Swiss Fund"],
+          [4, "CHF"],
+        ],
+      ],
+      // Nameless / id-less uncurrencied security covering synthetic fallbacks.
+      [2, [[3, "Synthetic Sec"]]],
+      // Active cash account + retired USD cash account + id-less cash account.
+      [
+        3,
+        [
+          [1, "cash-isa"],
+          [2, "ISA Cash"],
+          [3, "GBP"],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-retired"],
+          [2, "Closed Cash"],
+          [3, "USD"],
+          [5, 1],
+        ],
+      ],
+      [3, [[2, "Synthetic Cash"]]],
+      // Active securities account + retired securities account + id-less portfolio.
+      [
+        4,
+        [
+          [1, "port-isa"],
+          [2, "ISA"],
+          [5, "cash-isa"],
+        ],
+      ],
+      [
+        4,
+        [
+          [1, "port-retired"],
+          [2, "Closed GIA"],
+          [4, 1],
+        ],
+      ],
+      [4, [[2, "Synthetic Port"]]],
+      // Deposit £1,000 into cash-isa on 2025-01-01 + internal cash transfer + internal security transfer.
+      [
+        5,
+        [
+          [1, "tx-dep"],
+          [2, 6],
+          [3, "cash-isa"],
+          [9, [[1, Date.parse("2025-01-01T00:00:00Z") / 1000]]],
+          [11, 100_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "tx-cash-xfer"],
+          [2, 5],
+          [3, "cash-isa"],
+          [5, "cash-isa"],
+          [9, [[1, Date.parse("2025-01-01T00:00:00Z") / 1000]]],
+          [10, "GBP"],
+          [11, 100],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "tx-sec-xfer"],
+          [2, 4],
+          [4, "port-isa"],
+          [6, "port-retired"],
+          [9, [[1, Date.parse("2025-06-01T00:00:00Z") / 1000]]],
+          [10, "GBP"],
+          [11, 0],
+          [12, 100_000_000],
+          [14, "sec-core"],
+        ],
+      ],
+      // Purchase 10 shares of sec-core for £1,000 (fees + taxes + two gross units to prove first-gross capture).
+      [
+        5,
+        [
+          [1, "tx-buy"],
+          [2, 0],
+          [3, "cash-isa"],
+          [4, "port-isa"],
+          [9, [[1, Date.parse("2025-01-01T00:00:00Z") / 1000]]],
+          [10, "GBP"],
+          [11, 100_000],
+          [12, 1_000_000_000],
+          [14, "sec-core"],
+          [
+            15,
+            [
+              [1, 2],
+              [2, 1000],
+              [3, "GBP"],
+            ],
+          ],
+          [
+            15,
+            [
+              [1, 1],
+              [2, 500],
+              [3, "GBP"],
+            ],
+          ],
+          [
+            15,
+            [
+              [2, 98_500],
+              [4, 123_125],
+              [5, "USD"],
+            ],
+          ],
+          [
+            15,
+            [
+              [2, 98_500],
+              [3, "GBP"],
+              [4, 123_125],
+              [5, "USD"],
+            ],
+          ],
+        ],
+      ],
+      // Inbound delivery of 1 share of retired security into retired portfolio (£100 -> £120 via latest quote).
+      [
+        5,
+        [
+          [1, "tx-ret-del"],
+          [2, 2],
+          [4, "port-retired"],
+          [9, [[1, Date.parse("2025-01-01T00:00:00Z") / 1000]]],
+          [10, "GBP"],
+          [11, 10_000],
+          [12, 100_000_000],
+          [14, "sec-retired"],
+        ],
+      ],
+      // Inbound delivery of 10 shares of unquoted sec-chf (£100, gross CHF 100, exact fxRateToBase = 0.90 = 90/100).
+      // Value at end = CHF 100 * 0.90 = £90 (distinct from 100 / 100 = 1.00 -> £100 if fxRateToBase were ignored!).
+      [
+        5,
+        [
+          [1, "tx-chf-del"],
+          [2, 2],
+          [4, "port-isa"],
+          [9, [[1, Date.parse("2025-01-01T00:00:00Z") / 1000]]],
+          [10, "GBP"],
+          [11, 10_000],
+          [12, 1_000_000_000],
+          [14, "sec-chf"],
+          [
+            15,
+            [
+              [2, 10_000],
+              [3, "GBP"],
+              [4, 10_000],
+              [5, "CHF"],
+              // PDecimalValue: scale = 2, value = 90 (0x5a) -> 0.90.
+              [
+                6,
+                [
+                  [1, 2],
+                  [2, 2],
+                  [3, new Uint8Array([0x5a])],
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+      // Retired USD account deposit $125 (= £100 at 0.80) on 2025-01-01, stays in USD cash (still £100 on 2026-01-01).
+      [
+        5,
+        [
+          [1, "tx-ret-dep"],
+          [2, 6],
+          [3, "cash-retired"],
+          [9, [[1, Date.parse("2025-01-01T00:00:00Z") / 1000]]],
+          [10, "USD"],
+          [11, 12_500],
+        ],
+      ],
+      // Unknown enum type is silently skipped.
+      [
+        5,
+        [
+          [1, "tx-future-enum"],
+          [2, 99],
+        ],
+      ],
+    ]);
+
+    // Total inflow on 2025-01-01: £1,000 + £100 (retired sec) + £100 (CHF) + £100 (retired USD) = £1,300.
+    // End value on 2026-01-01:
+    //   sec-core: 10 * £110 (sorted historic 2025-06-01; zero-close latest ignored!) = £1,100
+    //   sec-retired: 1 * £120 (latest) = £120
+    //   sec-chf: CHF 100 * 0.90 (exact fxRateToBase) = £90
+    //   cash-retired: $125 * 0.80 = £100
+    // Total = £1,410 -> exact 365-day return = 1410 / 1300 - 1.
+    const result = readPortfolioIrr(file, "2026-01-01");
+    expect(result).toMatchObject({
+      currency: "GBP",
+      kind: "ready",
+      since: "2025-01-01",
+    });
+    expect(result.kind === "ready" ? result.rate : Number.NaN).toBeCloseTo(
+      1410 / 1300 - 1,
+      6,
+    );
+
+    // Sample portfolio file evaluates cleanly too (0% return when bought at quote price with cash unchanged).
+    const sampleIrr = readPortfolioIrr(samplePortfolioFile(), "2026-09-25");
+    expect(sampleIrr).toMatchObject({
+      currency: "GBP",
+      kind: "ready",
+      since: "2026-09-10",
+    });
+    expect(
+      sampleIrr.kind === "ready" ? sampleIrr.rate : Number.NaN,
+    ).toBeCloseTo(0, 5);
+  });
+
+  it("refuses transactions with out-of-range dates, rejects malformed targetCurrency wire types, and handles empty portfolios", () => {
+    const empty = portfolioFile([[12, "GBP"]]);
+    expect(readPortfolioIrr(empty, "2026-09-25")).toStrictEqual({
+      kind: "unavailable",
+      reason: "no-transactions",
+    });
+
+    const badDate = portfolioFile([
+      [
+        5,
+        [
+          [1, "tx-bad"],
+          [2, 6],
+          [9, [[1, 300_000_000_000]]],
+          [11, 1000],
+        ],
+      ],
+    ]);
+    expect(() => readPortfolioIrr(badDate, "2026-09-25")).toThrow(
+      new Refusal("A transaction carries an unreadable date"),
+    );
+
+    // Non-string wire type on PSecurity.targetCurrency (field 5) is refused cleanly.
+    const badTargetCurrency = portfolioFile([
+      [1, 66],
+      [
+        2,
+        [
+          [1, "sec-1"],
+          [3, "Malformed FX"],
+          [4, "GBP"],
+          [5, 123],
+        ],
+      ],
+      [12, "GBP"],
+    ]);
+    expect(() => readPortfolioIrr(badTargetCurrency, "2026-09-25")).toThrow(
+      Refusal,
+    );
   });
 });
