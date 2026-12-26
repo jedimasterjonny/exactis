@@ -5,7 +5,11 @@ import type { JSX } from "react";
 import { TrendingUp } from "lucide-react";
 import { useId } from "react";
 
-import type { PortfolioPerformance } from "@/data/portfolio";
+import type {
+  PortfolioIrr,
+  PortfolioIrrUnavailableReason,
+  PortfolioPerformance,
+} from "@/data/portfolio";
 
 import { TileGrid } from "@/components/app/atoms/tile-grid";
 import { Caution } from "@/components/app/molecules/caution";
@@ -15,23 +19,35 @@ import { PerformanceChart } from "@/components/app/organisms/performance-chart";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { CardContent, CardFooter } from "@/components/kit/card";
 import { listed } from "@/lib/feeders";
-import { formatGbp, formatSignedGbp, formatSignedPercent } from "@/lib/money";
+import {
+  formatGbp,
+  formatPercent,
+  formatSignedGbp,
+  formatSignedPercent,
+} from "@/lib/money";
 import { formatDay } from "@/lib/months";
 
 type FxStatus = PortfolioPerformance["fxStatus"];
 
 interface PortfolioPerformanceProps {
+  readonly irr: PortfolioIrr;
   readonly label: string;
   readonly performance: PortfolioPerformance;
 }
 
+// Cap displayed annualised IRR above 9,999.99% (10 characters) so
+// extreme short-horizon annualisations fit StatTile's 320px container
+// scale without clipping while keeping exact upstream math in the lib.
+const maxDisplayIrr = 99.9999;
+
 // The Portfolio screen's Performance tab: optional completeness and FX
-// caveats above a three-tile KPI strip (Total invested, Total growth,
-// and full-width-on-phone Current value), followed by a SectionCard
-// holding the monthly Invested vs value chart (or contextual empty
-// states for zero- and single-month histories) and a calm provenance
-// footer reconciling client-wide scope and ECB FX rates.
+// caveats above a four-tile KPI strip (Total invested, Total growth,
+// Current value, and Return (IRR)), followed by a SectionCard holding
+// the monthly Invested vs value chart (or contextual empty states for
+// zero- and single-month histories) and a calm provenance footer
+// reconciling client-wide scope and ECB FX rates.
 export function PortfolioPerformance({
+  irr,
   label,
   performance,
 }: PortfolioPerformanceProps): JSX.Element {
@@ -40,6 +56,7 @@ export function PortfolioPerformance({
     performance;
   const fxCaution = fxCautionOf(fxStatus);
   const hasChart = points.length >= 2;
+  const irrTile = irrTileOf(irr);
 
   return (
     <>
@@ -67,13 +84,16 @@ export function PortfolioPerformance({
             label="Total growth"
             value={formatSignedGbp(summary.totalGrowth)}
           />
-          <div className="grid max-sm:col-span-2">
-            <StatTile
-              caption={`As of ${formatDay(summary.asOf)} · all accounts`}
-              label="Current value"
-              value={formatGbp(summary.currentValue)}
-            />
-          </div>
+          <StatTile
+            caption={`As of ${formatDay(summary.asOf)} · all accounts`}
+            label="Current value"
+            value={formatGbp(summary.currentValue)}
+          />
+          <StatTile
+            caption={irrTile.caption}
+            label="Return (IRR)"
+            value={irrTile.value}
+          />
         </TileGrid>
       )}
       <SectionCard
@@ -127,6 +147,12 @@ function dateClauseOf(latestTxFxDate: null | string): string {
     : ` (latest ${formatDay(latestTxFxDate)})`;
 }
 
+function formatIrrRate(rate: number): string {
+  return rate > maxDisplayIrr
+    ? `>${formatPercent(maxDisplayIrr)}`
+    : formatPercent(rate);
+}
+
 // Caveat copy when ECB FX rates are unavailable, incomplete, or miss a
 // foreign currency; null when no foreign exposure exists or ECB covers
 // every foreign currency cleanly.
@@ -176,6 +202,38 @@ function fxCautionOf(
     description: `Transaction exchange rates${dateClause} are used for ${listed.format(fallbackCurrencies)}, which the ECB does not publish.`,
     title: "Using transaction exchange rates",
   };
+}
+
+function irrTileOf(irr: PortfolioIrr): {
+  readonly caption: string;
+  readonly value: string;
+} {
+  if (irr.kind === "unavailable") {
+    return { caption: irrUnavailableTextOf(irr.reason), value: "—" };
+  }
+  const since = formatDay(irr.since);
+  return {
+    caption:
+      irr.currency === "GBP"
+        ? `Annualised since ${since}`
+        : `Annualised since ${since} · in ${irr.currency}`,
+    value: formatIrrRate(irr.rate),
+  };
+}
+
+function irrUnavailableTextOf(reason: PortfolioIrrUnavailableReason): string {
+  switch (reason) {
+    case "missing-fx":
+      return "Missing FX rate";
+    case "needs-more-than-one-day":
+      return "Needs more than one day";
+    case "no-cash-flows":
+      return "No cash flows yet";
+    case "no-rate-fits":
+      return "No rate fits";
+    case "no-transactions":
+      return "No transactions yet";
+  }
 }
 
 function provenanceLineOf(fxStatus: FxStatus): string {

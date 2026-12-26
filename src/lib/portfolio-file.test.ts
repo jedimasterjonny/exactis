@@ -8703,11 +8703,12 @@ describe("readPortfolioView", () => {
       ],
     ]);
 
-    const view = readPortfolioView(file, "view.portfolio");
+    const view = readPortfolioView(file, "view.portfolio", "2026-09-01");
 
     expect(view.snapshot).toStrictEqual(
       readPortfolioSnapshot(file, "view.portfolio"),
     );
+    expect(view.irr).toStrictEqual(readPortfolioIrr(file, "2026-09-01"));
     expect(view.basis.foreignCurrencies).toStrictEqual(["USD"]);
     expect(view.basis.unpricedSecurities).toStrictEqual(["security-1"]);
     // Aug 31: 10 sh sec-gbp @ £100 (£1000) + cash-gbp (£2005 - £1000 - £750 = £255) = £1255;
@@ -8920,7 +8921,9 @@ describe("readPortfolioView", () => {
       [12, "GBP"],
     ]);
 
-    const view = readPortfolioView(file, "retired.portfolio");
+    const view = readPortfolioView(file, "retired.portfolio", "2026-09-10");
+
+    expect(view.irr).toStrictEqual(readPortfolioIrr(file, "2026-09-10"));
 
     // Snapshot totals exclude retired accounts (active cash £100, active holdings = 10*£25 + 1*£5 = £255).
     expect(view.snapshot.totalCash).toBe(100);
@@ -8963,9 +8966,13 @@ describe("readPortfolioView", () => {
 
   it("reads default base currency when client omits field 12", () => {
     const bare = portfolioFile([[1, 66]]);
-    const view = readPortfolioView(bare, "bare.portfolio");
+    const view = readPortfolioView(bare, "bare.portfolio", "2026-09-25");
     expect(view.snapshot.baseCurrency).toBe("GBP");
     expect(view.basis.points).toStrictEqual([]);
+    expect(view.irr).toStrictEqual({
+      kind: "unavailable",
+      reason: "no-transactions",
+    });
   });
 });
 

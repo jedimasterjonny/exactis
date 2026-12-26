@@ -24,9 +24,10 @@ import {
 } from "@/db/household";
 import { keepPortfolioAfter, readLatestPortfolio } from "@/db/portfolio";
 import { answerOf, Refusal, refused, saved, Stale } from "@/lib/answer";
+import { today } from "@/lib/months";
 import { forkOf, planOver } from "@/lib/plan-over";
 import {
-  readPortfolioSnapshot,
+  readPortfolioView,
   readTargets,
   reweighted,
 } from "@/lib/portfolio-file";
@@ -525,7 +526,7 @@ function preparePortfolioReweight(
     if (content.byteLength > maxPortfolioBytes) {
       throw new Refusal(portfolioTooLarge);
     }
-    readPortfolioSnapshot(content, stored.fileName);
+    readPortfolioView(content, stored.fileName, today());
     return { content, targets: readTargets(content) };
   });
   if (rewritten.kind === "refused") {
