@@ -106,29 +106,39 @@ describe("age recipient validation and CLI subprocess runner", () => {
     const recipient = makeSyntheticClassicRecipient(2);
     const dummyKeyPath = path.join(tmpDir, "key.txt");
 
-    const catScript = path.join(tmpDir, "cat.sh");
-    await writeFile(catScript, "#!/bin/sh\ncat\n");
-    await chmod(catScript, 0o755);
+    const writeExecutable = async (
+      name: string,
+      content: string,
+    ): Promise<string> => {
+      const scriptPath = path.join(tmpDir, name);
+      await writeFile(scriptPath, content);
+      await chmod(scriptPath, 0o755);
+      return scriptPath;
+    };
+
+    const [
+      catScript,
+      failWithStderr,
+      failQuiet,
+      signalScript,
+      slowScript,
+      burstScript,
+    ] = await Promise.all([
+      writeExecutable("cat.sh", "#!/bin/sh\ncat\n"),
+      writeExecutable(
+        "fail-stderr.sh",
+        "#!/bin/sh\nprintf 'partial'\nprintf 'bad key\\n' >&2\nexit 2\n",
+      ),
+      writeExecutable("fail-quiet.sh", "#!/bin/sh\nexit 3\n"),
+      writeExecutable("signal.sh", "#!/bin/sh\nkill -TERM $$\n"),
+      writeExecutable("slow.sh", "#!/bin/sh\ncat\nsleep 5\n"),
+      writeExecutable(
+        "burst.sh",
+        "#!/bin/sh\ndd if=/dev/zero bs=1024 count=128 2>/dev/null\n",
+      ),
+    ]);
 
     const runner = createCliAgeRunner(catScript);
-    const enc = runner.encryptStream(
-      Readable.from([Buffer.from("hello-age")]),
-      recipient,
-    );
-    expect(await readReadableToBuffer(enc.output)).toStrictEqual(
-      Buffer.from("hello-age"),
-    );
-    await enc.done;
-
-    const dec = runner.decryptStream(
-      Readable.from([Buffer.from("hello-dec")]),
-      dummyKeyPath,
-    );
-    expect(await readReadableToBuffer(dec.output)).toStrictEqual(
-      Buffer.from("hello-dec"),
-    );
-    await dec.done;
-
     expect(() =>
       runner.decryptStream(Readable.from([Buffer.from("x")]), "   "),
     ).toThrow(/valid file path/u);
@@ -142,61 +152,29 @@ describe("age recipient validation and CLI subprocess runner", () => {
       ),
     ).toThrow(/valid file path/u);
 
-    // Non-zero exit with stderr detail
-    const failWithStderr = path.join(tmpDir, "fail-stderr.sh");
-    await writeFile(
-      failWithStderr,
-      "#!/bin/sh\nprintf 'partial'\nprintf 'bad key\\n' >&2\nexit 2\n",
+    const enc = runner.encryptStream(
+      Readable.from([Buffer.from("hello-age")]),
+      recipient,
     );
-    await chmod(failWithStderr, 0o755);
-    const failRunner = createCliAgeRunner(failWithStderr);
-    const badEnc = failRunner.encryptStream(
+    const dec = runner.decryptStream(
+      Readable.from([Buffer.from("hello-dec")]),
+      dummyKeyPath,
+    );
+    const badEnc = createCliAgeRunner(failWithStderr).encryptStream(
       Readable.from([Buffer.from("data")]),
       recipient,
     );
-    await expect(readReadableToBuffer(badEnc.output)).rejects.toThrow(
-      /age encrypt exited with code 2: bad key/u,
-    );
-    await expect(badEnc.done).rejects.toThrow(
-      /age encrypt exited with code 2/u,
-    );
-
-    // Non-zero exit without stderr detail
-    const failQuiet = path.join(tmpDir, "fail-quiet.sh");
-    await writeFile(failQuiet, "#!/bin/sh\nexit 3\n");
-    await chmod(failQuiet, 0o755);
     const quietEnc = createCliAgeRunner(failQuiet).encryptStream(
       Readable.from([Buffer.from("data")]),
       recipient,
     );
-    await expect(readReadableToBuffer(quietEnc.output)).rejects.toThrow(
-      /age encrypt exited with code 3$/u,
-    );
-
-    // Signal termination
-    const signalScript = path.join(tmpDir, "signal.sh");
-    await writeFile(signalScript, "#!/bin/sh\nkill -TERM $$\n");
-    await chmod(signalScript, 0o755);
     const sigDec = createCliAgeRunner(signalScript).decryptStream(
       Readable.from([Buffer.from("data")]),
       dummyKeyPath,
     );
-    await expect(readReadableToBuffer(sigDec.output)).rejects.toThrow(
-      /signal SIGTERM/u,
-    );
-
-    // Missing binary -> spawn error
     const missingEnc = createCliAgeRunner(
       path.join(tmpDir, "does-not-exist"),
     ).encryptStream(Readable.from([Buffer.from("data")]), recipient);
-    await expect(readReadableToBuffer(missingEnc.output)).rejects.toThrow(
-      /Failed to execute age binary/u,
-    );
-
-    // Upstream stream error -> kills child and rejects
-    const slowScript = path.join(tmpDir, "slow.sh");
-    await writeFile(slowScript, "#!/bin/sh\ncat\nsleep 5\n");
-    await chmod(slowScript, 0o755);
     const failingInput = new Readable({
       read(): void {
         this.destroy(new Error("upstream failure"));
@@ -206,11 +184,6 @@ describe("age recipient validation and CLI subprocess runner", () => {
       failingInput,
       recipient,
     );
-    await expect(readReadableToBuffer(upEnc.output)).rejects.toThrow(
-      /upstream failure/u,
-    );
-
-    // Downstream destroys output early -> terminates child and settles `done` cleanly
     const hangingInput = new Readable({
       read(): void {
         // intentionally stays open until destroyed
@@ -221,28 +194,57 @@ describe("age recipient validation and CLI subprocess runner", () => {
       recipient,
     );
     earlyEnc.output.destroy();
-    await expect(earlyEnc.done).rejects.toThrow(
-      /output stream closed before completion/u,
-    );
-
-    // Child emits >64 KiB and exits 0 while downstream destroys output early -> `done` still settles
-    const burstScript = path.join(tmpDir, "burst.sh");
-    await writeFile(
-      burstScript,
-      "#!/bin/sh\ndd if=/dev/zero bs=1024 count=128 2>/dev/null\n",
-    );
-    await chmod(burstScript, 0o755);
     const burstEnc = createCliAgeRunner(burstScript).encryptStream(
       Readable.from([Buffer.from("x")]),
       recipient,
     );
-    await new Promise<void>((resolve) => {
-      burstEnc.output.once("readable", resolve);
-    });
-    burstEnc.output.destroy();
-    await expect(burstEnc.done).rejects.toThrow(
-      /output stream closed before completion/u,
-    );
+
+    await Promise.all([
+      (async (): Promise<void> => {
+        expect(await readReadableToBuffer(enc.output)).toStrictEqual(
+          Buffer.from("hello-age"),
+        );
+        await enc.done;
+      })(),
+      (async (): Promise<void> => {
+        expect(await readReadableToBuffer(dec.output)).toStrictEqual(
+          Buffer.from("hello-dec"),
+        );
+        await dec.done;
+      })(),
+      (async (): Promise<void> => {
+        await expect(readReadableToBuffer(badEnc.output)).rejects.toThrow(
+          /age encrypt exited with code 2: bad key/u,
+        );
+        await expect(badEnc.done).rejects.toThrow(
+          /age encrypt exited with code 2/u,
+        );
+      })(),
+      expect(readReadableToBuffer(quietEnc.output)).rejects.toThrow(
+        /age encrypt exited with code 3$/u,
+      ),
+      expect(readReadableToBuffer(sigDec.output)).rejects.toThrow(
+        /signal SIGTERM/u,
+      ),
+      expect(readReadableToBuffer(missingEnc.output)).rejects.toThrow(
+        /Failed to execute age binary/u,
+      ),
+      expect(readReadableToBuffer(upEnc.output)).rejects.toThrow(
+        /upstream failure/u,
+      ),
+      expect(earlyEnc.done).rejects.toThrow(
+        /output stream closed before completion/u,
+      ),
+      (async (): Promise<void> => {
+        await new Promise<void>((resolve) => {
+          burstEnc.output.once("readable", resolve);
+        });
+        burstEnc.output.destroy();
+        await expect(burstEnc.done).rejects.toThrow(
+          /output stream closed before completion/u,
+        );
+      })(),
+    ]);
   });
 
   it("ignores stdin EPIPE when the subprocess closes stdin before exiting", async () => {
@@ -250,7 +252,7 @@ describe("age recipient validation and CLI subprocess runner", () => {
     const closeStdinScript = path.join(tmpDir, "close-stdin.sh");
     await writeFile(
       closeStdinScript,
-      "#!/bin/sh\nexec <&-\nprintf 'r'\nsleep 0.2\nexit 4\n",
+      "#!/bin/sh\nexec <&-\nprintf 'r'\nsleep 0.02\nexit 4\n",
     );
     await chmod(closeStdinScript, 0o755);
 

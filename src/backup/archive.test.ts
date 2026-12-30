@@ -176,8 +176,11 @@ describe("deterministic tar.gz backup archive builder and strict verifier", () =
       ifGenerationMatch: 0,
       validation: "crc32c",
     });
-    // Two incompressible random blobs fill gzip's 16 KiB output buffer so PassThrough triggers backpressure & `drain`
-    const largeBlob = randomBytes(120_000);
+    // Two incompressible blobs (each repeating a 48 KiB > 32 KiB deflate window
+    // random block) exceed zlib's internal block buffer so PassThrough triggers
+    // backpressure & `drain`.
+    const randomBlock = randomBytes(48_000);
+    const largeBlob = Buffer.concat([randomBlock, randomBlock, randomBlock]);
     await gcp.portfolioBucket.saveObject(
       "portfolio/large.portfolio",
       largeBlob,
@@ -189,7 +192,7 @@ describe("deterministic tar.gz backup archive builder and strict verifier", () =
     );
     await gcp.portfolioBucket.saveObject(
       "portfolio/large-2.portfolio",
-      randomBytes(120_000),
+      largeBlob,
       {
         contentType: "application/octet-stream",
         ifGenerationMatch: 0,
@@ -233,7 +236,7 @@ describe("deterministic tar.gz backup archive builder and strict verifier", () =
       new Uint8Array(exactBlockBlob),
     );
     expect(verified.gcsBlobs.get("portfolio/large.portfolio")?.byteLength).toBe(
-      120_000,
+      largeBlob.byteLength,
     );
     expect(verified.scenarioStreamVersions).toHaveLength(2);
 
@@ -412,13 +415,16 @@ describe("deterministic tar.gz backup archive builder and strict verifier", () =
     );
 
     const bigGcp = createMemoryGcp();
-    const chunkA = randomBytes(200_000);
-    const chunkB = randomBytes(200_000);
+    // 48 KiB exceeds deflate's 32 KiB LZ77 window, so repeating the buffer
+    // stays incompressible and exceeds zlib's internal block buffer to trigger
+    // `readable` while `writeChunk` is suspended awaiting `drain`.
+    const incompressible = randomBytes(48_000);
+    const chunks = Array.from({ length: 8 }, () => incompressible);
     const backpressureEnv = {
       ...bigGcp.env,
       portfolioBucket: {
         ...bigGcp.env.portfolioBucket,
-        createReadStream: (): Readable => Readable.from([chunkA, chunkB]),
+        createReadStream: (): Readable => Readable.from(chunks),
         listObjects: async (): Promise<readonly GcsObjectMetadata[]> => {
           await Promise.resolve();
           return [
@@ -426,7 +432,7 @@ describe("deterministic tar.gz backup archive builder and strict verifier", () =
               contentType: "application/octet-stream",
               generation: "1",
               name: "portfolio/big.bin",
-              size: chunkA.byteLength + chunkB.byteLength,
+              size: incompressible.byteLength * chunks.length,
             },
           ];
         },
