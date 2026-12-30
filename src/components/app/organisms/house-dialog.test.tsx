@@ -1,13 +1,7 @@
 import type { RenderResult } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
@@ -46,6 +40,17 @@ const further: Account = {
 };
 
 const workedHint = "Worked out";
+const defaultMilestones = moveChoices(
+  markersOf(milestones, retiring),
+  retiring,
+  [],
+);
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 // The dialog as the ledger mounts it, on a new house or one to edit,
 // with spies where the ledger listens. Save reports through the toast
@@ -56,7 +61,7 @@ function renderDialog(
   return render(
     <HouseDialog
       house={null}
-      milestones={moveChoices(markersOf(milestones, retiring), retiring, [])}
+      milestones={defaultMilestones}
       onDismiss={vi.fn<() => void>()}
       onSaved={vi.fn<() => void>()}
       plan={plan}
@@ -152,10 +157,9 @@ describe("HouseDialog", () => {
     expect(onSaved).not.toHaveBeenCalled();
 
     answer(accepted(home));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("dialog", { name: "House added" }),
     ).toHaveAccessibleDescription("Home · with its mortgage and payments");
@@ -204,10 +208,9 @@ describe("HouseDialog", () => {
     commit(field("Value", dialog), "420,000");
     commit(field("Ceiling", dialog), "600,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       home.id,
       {
@@ -283,10 +286,9 @@ describe("HouseDialog", () => {
     expect(field("Monthly payment", dialog)).toHaveValue("£2,180");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       home.id,
       {
@@ -387,10 +389,9 @@ describe("HouseDialog", () => {
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       null,
       {
@@ -475,10 +476,9 @@ describe("HouseDialog", () => {
 
     commit(field("Monthly payment", second), "500");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       home.id,
       {
@@ -511,10 +511,9 @@ describe("HouseDialog", () => {
       within(dialog).getByRole("button", { name: "Remove sub-account 1" }),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       home.id,
       expect.objectContaining({
@@ -565,10 +564,9 @@ describe("HouseDialog", () => {
     expect(field("Loan balance", dialog)).toHaveValue("£60,000");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       home.id,
       expect.objectContaining({
@@ -609,10 +607,9 @@ describe("HouseDialog", () => {
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       null,
       {
@@ -692,10 +689,9 @@ describe("HouseDialog", () => {
 
     commit(field("Next house costs", dialog), "700,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveHouse).toHaveBeenCalledExactlyOnceWith(
       home.id,
       {
@@ -736,24 +732,14 @@ describe("HouseDialog", () => {
       target: { value: "outright" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "House not saved" }),
-      ).toHaveAccessibleDescription("A pension a salary feeds stays a pension");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "House not saved" }),
+    ).toHaveAccessibleDescription("A pension a salary feeds stays a pension");
     expect(onSaved).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Flat" })).toBeVisible();
-    // The toast lands before the transition ends, so the save frees a
-    // beat after it.
-    await waitFor(() => {
-      expect(
-        within(screen.getByRole("dialog", { name: "Flat" })).getByRole(
-          "button",
-          { name: "Save" },
-        ),
-      ).toBeEnabled();
-    });
+    expect(dialog).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("tells the caller when it is dismissed, and saves nothing", () => {

@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
@@ -24,6 +18,12 @@ import { OwnerList } from "./owner-list";
 
 const [me] = owners;
 
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 // Save and delete report through the toast manager, which needs its
 // Toaster mounted.
 function renderList(
@@ -38,6 +38,12 @@ function renderList(
       lines={earned}
       owners={listed}
     />,
+  );
+}
+
+function renderToastedList(listed: readonly Owner[]): void {
+  render(
+    <OwnerList accounts={[]} label="Sect. II.v" lines={[]} owners={listed} />,
     { wrapper: Toaster },
   );
 }
@@ -74,61 +80,56 @@ describe("OwnerList", () => {
   // A new owner opens on the years the household's first owner opens
   // with, and each is typed over.
   it("adds a named owner, born in a year and retiring at an age, and reports it", async () => {
-    renderList([]);
+    renderToastedList([]);
     vi.mocked(saveOwner).mockResolvedValue(saved(me));
 
     fireEvent.click(screen.getByRole("button", { name: "Add owner" }));
 
     const dialog = screen.getByRole("dialog", { name: "Unnamed owner" });
+    const born = field("Born", dialog);
+    const retiresAt = field("Retires at", dialog);
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     expect(within(dialog).getByText("New owner")).toHaveClass("text-brand");
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(field("Born", dialog)).toHaveValue("1992");
-    expect(field("Retires at", dialog)).toHaveValue("61");
+    expect(save).toBeDisabled();
+    expect(born).toHaveValue("1992");
+    expect(retiresAt).toHaveValue("61");
     expect(
       within(dialog).queryByRole("combobox", { name: "Retires" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
-      target: { value: " Me " },
-    });
-    commit(field("Born", dialog), "1988");
-    commit(field("Retires at", dialog), "62");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.change(field("Name", dialog), { target: { value: " Me " } });
+    commit(born, "1988");
+    commit(retiresAt, "62");
+    fireEvent.click(save);
 
     expect(saveOwner).toHaveBeenCalledExactlyOnceWith(
       null,
       { born: 1988, name: "Me", retirement: atAge(62) },
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Me" }),
-      ).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Owner added" }),
     ).toHaveAccessibleDescription("Me");
   });
 
   it("opens an owner as it is and writes a new name back over it", async () => {
-    renderList([me, sam]);
+    renderToastedList([me, sam]);
     vi.mocked(saveOwner).mockResolvedValue(saved({ ...sam, name: "Samira" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Sam" }));
 
     const dialog = screen.getByRole("dialog", { name: "Sam" });
+    const name = field("Name", dialog);
 
     expect(within(dialog).getByText("Edit owner")).toHaveClass("text-brand");
-    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
-      "Sam",
-    );
+    expect(name).toHaveValue("Sam");
     expect(field("Born", dialog)).toHaveValue("1995");
     expect(field("Retires at", dialog)).toHaveValue("61");
 
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
-      target: { value: "Samira" },
-    });
+    fireEvent.change(name, { target: { value: "Samira" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     expect(saveOwner).toHaveBeenCalledExactlyOnceWith(
@@ -136,11 +137,10 @@ describe("OwnerList", () => {
       { born: sam.born, name: "Samira", retirement: sam.retirement },
       sam,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Owner updated" }),
-      ).toHaveAccessibleDescription("Samira");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Owner updated" }),
+    ).toHaveAccessibleDescription("Samira");
   });
 
   // A year typed a digit short or long is held to those the store takes.
@@ -150,14 +150,15 @@ describe("OwnerList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Me" }));
 
     const dialog = screen.getByRole("dialog", { name: "Me" });
+    const born = field("Born", dialog);
 
-    commit(field("Born", dialog), "199");
+    commit(born, "199");
 
-    expect(field("Born", dialog)).toHaveValue("1900");
+    expect(born).toHaveValue("1900");
 
-    commit(field("Born", dialog), "19920");
+    commit(born, "19920");
 
-    expect(field("Born", dialog)).toHaveValue("2100");
+    expect(born).toHaveValue("2100");
   });
 
   // Retiring on twenty-five years of expenses, in liquid net worth.
@@ -165,7 +166,7 @@ describe("OwnerList", () => {
     const retirement = [
       { measure: "liquid", of: "expenses", times: 25 },
     ] as const;
-    renderList([{ ...me, retirement }]);
+    renderToastedList([{ ...me, retirement }]);
     vi.mocked(saveOwner).mockResolvedValue(saved({ ...me, retirement }));
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Me" }));
@@ -186,11 +187,10 @@ describe("OwnerList", () => {
       { born: me.born, name: me.name, retirement },
       { ...me, retirement },
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Owner updated" }),
-      ).toBeInTheDocument();
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Owner updated" }),
+    ).toBeInTheDocument();
   });
 
   // Retiring on twenty-five years of expenses, or by 60.
@@ -217,21 +217,19 @@ describe("OwnerList", () => {
   // Sam is not the plan's owner, so may retire with them; Me is, and is
   // offered no such choice.
   it("lets anyone but the plan's owner retire with them, offering no age, and saves the tie", async () => {
-    renderList([me, sam]);
+    renderToastedList([me, sam]);
     vi.mocked(saveOwner).mockResolvedValue(
       saved({ ...sam, retirement: "retirement" }),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Me" }));
 
+    const meDialog = screen.getByRole("dialog", { name: "Me" });
     expect(
-      within(screen.getByRole("dialog", { name: "Me" })).queryByRole(
-        "combobox",
-        { name: "Retires" },
-      ),
+      within(meDialog).queryByRole("combobox", { name: "Retires" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(meDialog).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit Sam" }));
 
     const dialog = screen.getByRole("dialog", { name: "Sam" });
@@ -263,11 +261,10 @@ describe("OwnerList", () => {
       { born: sam.born, name: sam.name, retirement: "retirement" },
       sam,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Owner updated" }),
-      ).toBeInTheDocument();
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Owner updated" }),
+    ).toBeInTheDocument();
   });
 
   it("offers a new owner the choice once the household has an owner", () => {
@@ -298,14 +295,12 @@ describe("OwnerList", () => {
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Kid" }));
+    const kidDialog = screen.getByRole("dialog", { name: "Kid" });
     fireEvent.change(
-      within(screen.getByRole("dialog", { name: "Kid" })).getByRole(
-        "combobox",
-        { name: "Retires" },
-      ),
+      within(kidDialog).getByRole("combobox", { name: "Retires" }),
       { target: { value: "with" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(kidDialog).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit Sam" }));
 
     const dialog = screen.getByRole("dialog", { name: "Sam" });
@@ -351,14 +346,15 @@ describe("OwnerList", () => {
     renderList([me]);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Me" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const dialog = screen.getByRole("dialog", { name: "Me" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
     expect(saveOwner).not.toHaveBeenCalled();
   });
 
   it("asks before deleting an owner, and deletes it on confirm", async () => {
-    renderList([me, sam]);
+    renderToastedList([me, sam]);
     vi.mocked(removeOwner).mockResolvedValue(saved(undefined));
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Sam" }));
@@ -370,9 +366,8 @@ describe("OwnerList", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
 
     expect(removeOwner).toHaveBeenCalledExactlyOnceWith(sam.id);
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Owner deleted" }),
     ).toHaveAccessibleDescription("Sam");
@@ -382,9 +377,10 @@ describe("OwnerList", () => {
     renderList([me, sam]);
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Sam" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Delete Sam?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
     expect(removeOwner).not.toHaveBeenCalled();
   });
 

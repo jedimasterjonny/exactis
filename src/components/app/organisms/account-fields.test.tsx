@@ -69,45 +69,32 @@ function renderFields(
 describe("AccountFields", () => {
   it("mounts every field on the account it opened with and reports each change", () => {
     const { onAmend, onFundingChange, onKindChange } = renderFields(isa);
+    const name = screen.getByRole("textbox", { name: "Name" });
+    const type = screen.getByRole("combobox", { name: "Type" });
+    const balance = screen.getByRole("textbox", { name: "Balance" });
+    const contribution = screen.getByRole("combobox", { name: "Contribution" });
+    const amount = screen.getByRole("textbox", { name: "Amount" });
+    const cadence = screen.getByRole("combobox", { name: "Cadence" });
+    const growth = screen.getByRole("combobox", { name: "Growth" });
 
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("ISA");
-    expect(screen.getByRole("combobox", { name: "Type" })).toHaveValue(
-      "tax-free",
-    );
-    expect(screen.getByRole("textbox", { name: "Balance" })).toHaveValue(
-      "£12,000",
-    );
-    expect(screen.getByRole("combobox", { name: "Contribution" })).toHaveValue(
-      "fixed",
-    );
-    expect(screen.getByRole("textbox", { name: "Amount" })).toHaveValue("£500");
-    expect(screen.getByRole("combobox", { name: "Cadence" })).toHaveValue(
-      "month",
-    );
-    expect(screen.getByRole("combobox", { name: "Growth" })).toHaveValue(
-      "plan",
-    );
+    expect(name).toHaveValue("ISA");
+    expect(type).toHaveValue("tax-free");
+    expect(balance).toHaveValue("£12,000");
+    expect(contribution).toHaveValue("fixed");
+    expect(amount).toHaveValue("£500");
+    expect(cadence).toHaveValue("month");
+    expect(growth).toHaveValue("plan");
     expect(
       screen.queryByRole("textbox", { name: "Rate" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-      target: { value: "Lifetime ISA" },
-    });
-    commit(screen.getByRole("textbox", { name: "Balance" }), "13,000");
-    commit(screen.getByRole("textbox", { name: "Amount" }), "600");
-    fireEvent.change(screen.getByRole("combobox", { name: "Cadence" }), {
-      target: { value: "year" },
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "Growth" }), {
-      target: { value: "fixed" },
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
-      target: { value: "cash" },
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "Contribution" }), {
-      target: { value: "spare" },
-    });
+    fireEvent.change(name, { target: { value: "Lifetime ISA" } });
+    commit(balance, "13,000");
+    commit(amount, "600");
+    fireEvent.change(cadence, { target: { value: "year" } });
+    fireEvent.change(growth, { target: { value: "fixed" } });
+    fireEvent.change(type, { target: { value: "cash" } });
+    fireEvent.change(contribution, { target: { value: "spare" } });
 
     expect(onAmend.mock.calls.map(([patch]) => patch)).toStrictEqual([
       { name: "Lifetime ISA" },
@@ -125,15 +112,12 @@ describe("AccountFields", () => {
   // nothing.
   it("asks a wrapper's owner and reports the choice, and asks cash nothing", () => {
     const { onAmend } = renderFields(isa);
+    const owner = screen.getByRole("combobox", { name: "Owner" });
 
-    expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("1");
-    expect(
-      screen.getByRole("combobox", { name: "Owner" }),
-    ).not.toHaveAccessibleDescription();
+    expect(owner).toHaveValue("1");
+    expect(owner).not.toHaveAccessibleDescription();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Owner" }), {
-      target: { value: "2" },
-    });
+    fireEvent.change(owner, { target: { value: "2" } });
 
     expect(onAmend).toHaveBeenCalledExactlyOnceWith({ owner: 2 });
   });
@@ -394,13 +378,15 @@ describe("AccountFields", () => {
     };
 
     const onAmend = vi.fn<(patch: Partial<AccountValues>) => void>();
-    const { unmount: unmountInitial } = render(
+    const onFundingChange = vi.fn<(funding: Funding) => void>();
+    const onKindChange = vi.fn<(kind: AccountKind) => void>();
+    const { rerender } = render(
       <AccountFields
         draft={isa}
         initial={isa}
         onAmend={onAmend}
-        onFundingChange={vi.fn<(funding: Funding) => void>()}
-        onKindChange={vi.fn<(kind: AccountKind) => void>()}
+        onFundingChange={onFundingChange}
+        onKindChange={onKindChange}
         owners={owners}
         portfolio={portfolio}
       />,
@@ -415,7 +401,6 @@ describe("AccountFields", () => {
       { portfolio: "Balanced ISA" },
       { portfolio: null },
     ]);
-    unmountInitial();
 
     const cases: readonly [AccountValues, PortfolioOptions, string][] = [
       [
@@ -557,21 +542,18 @@ describe("AccountFields", () => {
     ];
 
     for (const [draft, options, expectedHint] of cases) {
-      const { unmount } = render(
+      rerender(
         <AccountFields
           draft={draft}
           initial={draft}
-          onAmend={vi.fn<(patch: Partial<AccountValues>) => void>()}
-          onFundingChange={vi.fn<(funding: Funding) => void>()}
-          onKindChange={vi.fn<(kind: AccountKind) => void>()}
+          onAmend={onAmend}
+          onFundingChange={onFundingChange}
+          onKindChange={onKindChange}
           owners={owners}
           portfolio={options}
         />,
       );
-      expect(
-        screen.getByRole("combobox", { name: "Portfolio account" }),
-      ).toHaveAccessibleDescription(expectedHint);
-      unmount();
+      expect(select).toHaveAccessibleDescription(expectedHint);
     }
 
     // Stale link stays selectable even when portfolio.accounts is empty,
@@ -627,13 +609,14 @@ describe("AccountFields", () => {
       ],
     ];
     for (const [linkName, options, expectedLabel] of staleSuffixCases) {
-      const { unmount } = render(
+      rerender(
         <AccountFields
           draft={{ ...isa, portfolio: linkName }}
           initial={{ ...isa, portfolio: linkName }}
-          onAmend={vi.fn<(patch: Partial<AccountValues>) => void>()}
-          onFundingChange={vi.fn<(funding: Funding) => void>()}
-          onKindChange={vi.fn<(kind: AccountKind) => void>()}
+          key={linkName}
+          onAmend={onAmend}
+          onFundingChange={onFundingChange}
+          onKindChange={onKindChange}
           owners={owners}
           portfolio={options}
         />,
@@ -647,18 +630,18 @@ describe("AccountFields", () => {
           .getAllByRole("option")
           .map((option) => option.textContent),
       ).toStrictEqual(["Not linked", expectedLabel]);
-      unmount();
     }
 
     // Optgroups render only when both securities and cash accounts exist;
     // a cash-only list renders flat without optgroups.
-    const { unmount: unmountGrouped } = render(
+    rerender(
       <AccountFields
         draft={{ ...isa, portfolio: "Old ISA" }}
         initial={{ ...isa, portfolio: "Old ISA" }}
-        onAmend={vi.fn<(patch: Partial<AccountValues>) => void>()}
-        onFundingChange={vi.fn<(funding: Funding) => void>()}
-        onKindChange={vi.fn<(kind: AccountKind) => void>()}
+        key="grouped"
+        onAmend={onAmend}
+        onFundingChange={onFundingChange}
+        onKindChange={onKindChange}
         owners={owners}
         portfolio={{
           ...portfolio,
@@ -685,15 +668,15 @@ describe("AccountFields", () => {
       "Balanced ISA",
       "Cash Reserve",
     ]);
-    unmountGrouped();
 
-    const { unmount: unmountCashOnly } = render(
+    rerender(
       <AccountFields
         draft={{ ...isa, kind: "cash", owner: null, portfolio: null }}
         initial={{ ...isa, kind: "cash", owner: null, portfolio: null }}
-        onAmend={vi.fn<(patch: Partial<AccountValues>) => void>()}
-        onFundingChange={vi.fn<(funding: Funding) => void>()}
-        onKindChange={vi.fn<(kind: AccountKind) => void>()}
+        key="grouped"
+        onAmend={onAmend}
+        onFundingChange={onFundingChange}
+        onKindChange={onKindChange}
         owners={owners}
         portfolio={{
           ...portfolio,
@@ -702,16 +685,12 @@ describe("AccountFields", () => {
         }}
       />,
     );
-    const cashOnlySelect = screen.getByRole("combobox", {
-      name: "Portfolio account",
-    });
-    expect(within(cashOnlySelect).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(groupedSelect).queryByRole("group")).not.toBeInTheDocument();
     expect(
-      within(cashOnlySelect)
+      within(groupedSelect)
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toStrictEqual(["Not linked", "Cash Reserve"]);
-    unmountCashOnly();
 
     // Hides when no live accounts exist on an unlinked saving, and hides
     // on non-savings even when live accounts exist.
@@ -721,21 +700,19 @@ describe("AccountFields", () => {
       [{ ...isa, kind: "real-asset", owner: null }, portfolio],
     ];
     for (const [draft, options] of hiddenCases) {
-      const { unmount } = render(
+      rerender(
         <AccountFields
           draft={draft}
           initial={draft}
-          onAmend={vi.fn<(patch: Partial<AccountValues>) => void>()}
-          onFundingChange={vi.fn<(funding: Funding) => void>()}
-          onKindChange={vi.fn<(kind: AccountKind) => void>()}
+          key="grouped"
+          onAmend={onAmend}
+          onFundingChange={onFundingChange}
+          onKindChange={onKindChange}
           owners={owners}
           portfolio={options}
         />,
       );
-      expect(
-        screen.queryByRole("combobox", { name: "Portfolio account" }),
-      ).not.toBeInTheDocument();
-      unmount();
+      expect(groupedSelect).not.toBeInTheDocument();
     }
   });
 });

@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Condition, Milestone } from "@/data/milestones";
@@ -24,9 +18,16 @@ import { bySlot, commit, field, openEntry, openRow, styled } from "@/test/dom";
 
 import { MilestoneList } from "./milestone-list";
 
-const [kidsLeave, downsize, , independence] = milestones;
+const [kidsLeave, downsize, firstMillion, independence] = milestones;
 const [salary, stepUp] = incomeLines;
 const [household, childcare, mortgage] = expenseLines;
+const emptySchedule: Schedule = { expenses: [], income: [] };
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 // The reference schedule with the salary and its step-up tied to end at
 // retirement, the household spending to end at it, the childcare at the
@@ -52,10 +53,12 @@ function renderList(
   listed: readonly Milestone[] = milestones,
   schedule: Schedule = tied,
   {
+    hasToaster = false,
     onConditions,
     plan = retiring,
     sales = [],
   }: {
+    readonly hasToaster?: boolean;
     readonly onConditions?: readonly Condition[];
     readonly plan?: Plan;
     readonly sales?: readonly Sale[];
@@ -69,7 +72,7 @@ function renderList(
       sales={sales}
       schedule={schedule}
     />,
-    { wrapper: Toaster },
+    hasToaster ? { wrapper: Toaster } : undefined,
   );
 }
 
@@ -186,7 +189,7 @@ describe("MilestoneList", () => {
   // Retiring at 61, retirement opens on its age, and is saved onto the
   // owner rather than among the records.
   it("opens retirement in the milestone dialog, on its age", () => {
-    renderList();
+    renderList([], emptySchedule);
 
     openRow("Retirement");
 
@@ -201,7 +204,7 @@ describe("MilestoneList", () => {
   // on the conditions. Where the plan never reaches them, laid past its
   // end, the row draws no pin and no year.
   it("lists retirement on conditions where the plan reaches them, saying what they are, and opens on them", () => {
-    renderList(milestones, tied, {
+    renderList([], tied, {
       onConditions: independence.conditions,
       plan: retiringAt(retiring, 52),
     });
@@ -213,10 +216,10 @@ describe("MilestoneList", () => {
     ).toHaveLength(2);
     expect(screen.getAllByText("2044")).toHaveLength(2);
 
-    openRow("Retirement");
+    const dialog = openRow("Retirement");
 
     expect(
-      screen.getByRole("radio", { name: "When conditions hold" }),
+      within(dialog).getByRole("radio", { name: "When conditions hold" }),
     ).toBeChecked();
   });
 
@@ -238,10 +241,12 @@ describe("MilestoneList", () => {
       ),
     ).toHaveLength(2);
 
-    openRow("Retirement");
+    const dialog = openRow("Retirement");
 
     expect(
-      screen.getByRole("radio", { name: "When conditions hold, or by an age" }),
+      within(dialog).getByRole("radio", {
+        name: "When conditions hold, or by an age",
+      }),
     ).toBeChecked();
   });
 
@@ -317,10 +322,7 @@ describe("MilestoneList", () => {
   // retirement whatever its end says, so retirement names it as ending
   // there, though it is tied to nothing.
   it("names a salary its pay stops at retirement as ending there", () => {
-    renderList(milestones, {
-      expenses: [],
-      income: [{ ...salary, lastYear: null }],
-    });
+    renderList([], { expenses: [], income: [{ ...salary, lastYear: null }] });
 
     expect(screen.getAllByText("Ends Salary")).toHaveLength(2);
   });
@@ -337,7 +339,7 @@ describe("MilestoneList", () => {
   // The dialog opens on a milestone reached at an age, and closes once
   // the store has it.
   it("adds a milestone from the dialog, and closes it once saved", async () => {
-    renderList();
+    renderList([], emptySchedule, { hasToaster: true });
     vi.mocked(saveMilestone).mockResolvedValue(
       saved({ conditions: atAge(52), id: 5, name: "Sabbatical" }),
     );
@@ -345,7 +347,9 @@ describe("MilestoneList", () => {
     const dialog = openEntry("Add milestone");
 
     expect(within(dialog).getByText("New milestone")).toHaveClass("text-brand");
-    expect(screen.getByRole("radio", { name: "At an age" })).toBeChecked();
+    expect(
+      within(dialog).getByRole("radio", { name: "At an age" }),
+    ).toBeChecked();
 
     fireEvent.change(field("Name", dialog), {
       target: { value: "Sabbatical" },
@@ -358,30 +362,28 @@ describe("MilestoneList", () => {
       { conditions: atAge(52), name: "Sabbatical" },
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Sabbatical" }),
-      ).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Milestone added" }),
     ).toHaveAccessibleDescription("Sabbatical · 2044");
   });
 
   it("opens a milestone in its dialog from its row, on the age it is reached at", async () => {
-    renderList();
+    renderList([downsize], emptySchedule, { hasToaster: true });
     vi.mocked(saveMilestone).mockResolvedValue(
       saved({ ...downsize, conditions: atAge(69) }),
     );
 
     const dialog = openRow("Downsize");
+    const age = field("Age", dialog);
 
     expect(within(dialog).getByText("Edit milestone")).toHaveClass(
       "text-brand",
     );
-    expect(field("Age", dialog)).toHaveValue("67");
+    expect(age).toHaveValue("67");
 
-    commit(field("Age", dialog), "69");
+    commit(age, "69");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     expect(saveMilestone).toHaveBeenCalledExactlyOnceWith(
@@ -389,33 +391,30 @@ describe("MilestoneList", () => {
       { conditions: atAge(69), name: "Downsize" },
       downsize,
     );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Downsize" }),
-      ).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it("opens a milestone reached when conditions hold on its conditions", () => {
-    renderList();
+    renderList([firstMillion], emptySchedule);
 
     const dialog = openRow("First million");
 
     expect(
-      screen.getByRole("radio", { name: "When conditions hold" }),
+      within(dialog).getByRole("radio", { name: "When conditions hold" }),
     ).toBeChecked();
     expect(field("At least", dialog)).toHaveValue("£1,000,000");
   });
 
   it("drops a cancelled draft", () => {
-    renderList();
+    renderList([downsize], emptySchedule);
 
     let dialog = openRow("Downsize");
 
     fireEvent.change(field("Name", dialog), { target: { value: "Move" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
     expect(saveMilestone).not.toHaveBeenCalled();
 
     dialog = openRow("Downsize");
@@ -424,16 +423,13 @@ describe("MilestoneList", () => {
   });
 
   it("asks before deleting a milestone from its dialog, the dialog closing first, and deletes it on confirm", async () => {
-    renderList();
+    renderList([kidsLeave], tied, { hasToaster: true });
     vi.mocked(removeMilestone).mockResolvedValue(saved(undefined));
 
-    fireEvent.click(
-      within(openRow("Kids leave home")).getByRole("button", {
-        name: "Delete",
-      }),
-    );
+    const editDialog = openRow("Kids leave home");
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Delete" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(editDialog).not.toBeInTheDocument();
 
     const question = screen.getByRole("alertdialog", {
       name: "Delete Kids leave home?",
@@ -446,33 +442,33 @@ describe("MilestoneList", () => {
     fireEvent.click(within(question).getByRole("button", { name: "Delete" }));
 
     expect(removeMilestone).toHaveBeenCalledExactlyOnceWith(kidsLeave.id);
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(question).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Milestone deleted" }),
     ).toHaveAccessibleDescription("Kids leave home");
   });
 
   it("asks about a milestone nothing is tied to, and deletes nothing on Cancel", () => {
-    renderList();
+    renderList([downsize], emptySchedule);
 
     fireEvent.click(
       within(openRow("Downsize")).getByRole("button", { name: "Delete" }),
     );
 
-    expect(
-      screen.getByRole("alertdialog", { name: "Delete Downsize?" }),
-    ).toHaveAccessibleDescription("It cannot be brought back.");
+    const question = screen.getByRole("alertdialog", {
+      name: "Delete Downsize?",
+    });
+    expect(question).toHaveAccessibleDescription("It cannot be brought back.");
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(question).not.toBeInTheDocument();
     expect(removeMilestone).not.toHaveBeenCalled();
   });
 
   it("says the one line tied to a milestone stays where it is", () => {
-    renderList(milestones, {
+    renderList([kidsLeave], {
       expenses: [{ ...childcare, endsAt: 7 }],
       income: [],
     });
