@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Holding } from "@/data/portfolio";
@@ -143,6 +137,12 @@ const retiredHolding: Holding = {
   ticker: "RGLT",
   transactionCount: 1,
 };
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 function itemAt(items: readonly HTMLElement[], index: number): HTMLElement {
   const item = items[index];
@@ -285,25 +285,20 @@ describe("PortfolioQuotesDialog", () => {
       target: { value: "2026-09-24" },
     });
     fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
-        date: "2026-09-24",
-        quotes: [
-          { price: 98.75, securityId: "sec-unpriced-a" },
-          { price: 425, securityId: "sec-gbx" },
-          { price: 210, securityId: "sec-gbp-b" },
-        ],
-      });
+    expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
+      date: "2026-09-24",
+      quotes: [
+        { price: 98.75, securityId: "sec-unpriced-a" },
+        { price: 425, securityId: "sec-gbx" },
+        { price: 210, securityId: "sec-gbp-b" },
+      ],
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Quotes updated" }),
-      ).toHaveAccessibleDescription("3 prices saved for 24 Sep 2026");
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("dialog", { name: "Quotes updated" }),
+    ).toHaveAccessibleDescription("3 prices saved for 24 Sep 2026");
   });
 
   it("blocks Save on zero or invalid-date inputs, including mixed valid and zero rows, and formats currency-less index rows cleanly", () => {
@@ -444,15 +439,12 @@ describe("PortfolioQuotesDialog", () => {
     ).toHaveValue("");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
-        date: "2026-09-25",
-        quotes: [{ price: 212, securityId: "sec-gbp-b" }],
-      });
+    await flush();
+    expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
+      date: "2026-09-25",
+      quotes: [{ price: 212, securityId: "sec-gbp-b" }],
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("opens showing inactive securities when no active held security exists and omits the switch", () => {
@@ -506,13 +498,12 @@ describe("PortfolioQuotesDialog", () => {
     );
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Quotes not saved" }),
-      ).toHaveAccessibleDescription(
-        "The portfolio file changed while this was being saved",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Quotes not saved" }),
+    ).toHaveAccessibleDescription(
+      "The portfolio file changed while this was being saved",
+    );
     expect(onSaved).not.toHaveBeenCalled();
 
     // Simulate a Stale refresh where version advanced to 4 and Bond Index Fund vanished.
@@ -528,20 +519,15 @@ describe("PortfolioQuotesDialog", () => {
 
     expect(within(dialog).getByText("1 price entered")).toBeInTheDocument();
     const save = within(dialog).getByRole("button", { name: "Save" });
-    await waitFor(() => {
-      expect(save).toBeEnabled();
-    });
+    expect(save).toBeEnabled();
     fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(updatePortfolioQuotes).toHaveBeenLastCalledWith(4, {
-        date: "2026-09-25",
-        quotes: [{ price: 220, securityId: "sec-gbp-b" }],
-      });
+    expect(updatePortfolioQuotes).toHaveBeenLastCalledWith(4, {
+      date: "2026-09-25",
+      quotes: [{ price: 220, securityId: "sec-gbp-b" }],
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
 
     // If a refreshed file has no securities left, show the empty note and disable Save.
     rerender(
@@ -591,14 +577,13 @@ describe("PortfolioQuotesDialog", () => {
       "215",
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Quotes updated" }),
-      ).toHaveAccessibleDescription(
-        "1 price saved for 25 Sep 2026. Targets not synced: The portfolio file has no Asset Allocation taxonomy",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Quotes updated" }),
+    ).toHaveAccessibleDescription(
+      "1 price saved for 25 Sep 2026. Targets not synced: The portfolio file has no Asset Allocation taxonomy",
+    );
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
@@ -689,20 +674,22 @@ describe("PortfolioQuotesDialog", () => {
     });
     commit(gbpBInput, "211");
 
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Fetch latest quotes" }),
+    const fetchButton = within(dialog).getByRole("button", {
+      name: "Fetch latest quotes",
+    });
+    const status = within(dialog).getByRole("status");
+    fireEvent.click(fetchButton);
+    await flush();
+
+    expect(status).toHaveTextContent(
+      "2 quotes fetched · 1 skipped · 2 need review",
     );
 
-    await waitFor(() => {
-      expect(within(dialog).getByRole("status")).toHaveTextContent(
-        "2 quotes fetched · 1 skipped · 2 need review",
-      );
-    });
-
     // Fetched rows populate preview inputs; manual row keeps 211 with no fetched status; outlier & mismatch stay blank.
-    expect(
-      within(dialog).getByRole("textbox", { name: "Bond Index Fund (GBP)" }),
-    ).toHaveValue("£120.00");
+    const bondInput = within(dialog).getByRole("textbox", {
+      name: "Bond Index Fund (GBP)",
+    });
+    expect(bondInput).toHaveValue("£120.00");
     expect(gbpBInput).toHaveValue("£211.00");
     expect(
       within(dialog).getByRole("textbox", { name: "UK Equity Income (pence)" }),
@@ -742,50 +729,40 @@ describe("PortfolioQuotesDialog", () => {
     ).toBeInTheDocument();
 
     // Re-fetching refreshes previously fetched Bond Index Fund without clobbering manual 211.
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Fetch latest quotes" }),
-    );
-    await waitFor(() => {
-      expect(
-        within(dialog).getByRole("textbox", { name: "Bond Index Fund (GBP)" }),
-      ).toHaveValue("£122.00");
-    });
+    fireEvent.click(fetchButton);
+    await flush();
+    expect(bondInput).toHaveValue("£122.00");
     expect(gbpBInput).toHaveValue("£211.00");
 
     // Clear Bond Index Fund via RowAction and verify it leaves the batch and drops its fetched status.
     fireEvent.click(
-      within(dialog).getByRole("button", {
+      within(itemAt(items, 4)).getByRole("button", {
         name: "Clear quote for Bond Index Fund",
       }),
     );
-    expect(
-      within(dialog).getByRole("textbox", { name: "Bond Index Fund (GBP)" }),
-    ).toHaveValue("");
+    expect(bondInput).toHaveValue("");
     expect(
       within(dialog).getByText("2 prices ready (1 fetched)"),
     ).toBeInTheDocument();
 
     // Save submits per-quote market date for fetched row and omits date for manual row.
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
-        date: "2026-09-25",
-        quotes: [
-          { date: "2026-09-24", price: 105, securityId: "sec-unpriced-a" },
-          { price: 211, securityId: "sec-gbp-b" },
-        ],
-      });
+    await flush();
+    expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
+      date: "2026-09-25",
+      quotes: [
+        { date: "2026-09-24", price: 105, securityId: "sec-unpriced-a" },
+        { price: 211, securityId: "sec-gbp-b" },
+      ],
     });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Quotes updated" }),
-      ).toHaveAccessibleDescription("2 prices saved");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Quotes updated" }),
+    ).toHaveAccessibleDescription("2 prices saved");
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("chunks >50 holdings, clears fetched date on manual edit, handles fetch refusals, and prunes hidden statuses", async () => {
-    const manyHoldings: Holding[] = Array.from({ length: 52 }, (_, index) => ({
+    const manyHoldings: Holding[] = Array.from({ length: 51 }, (_, index) => ({
       currency: "GBP",
       gbpRate: 1,
       id: `sec-bulk-${String(index)}`,
@@ -853,13 +830,19 @@ describe("PortfolioQuotesDialog", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "Update quotes" });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Fetch latest quotes" }),
-    );
-
-    await waitFor(() => {
-      expect(fetchPortfolioQuotes).toHaveBeenCalledTimes(2);
+    const fetchButton = within(dialog).getByRole("button", {
+      name: "Fetch latest quotes",
     });
+    const saveButton = within(dialog).getByRole("button", { name: "Save" });
+    const status = within(dialog).getByRole("status");
+    const listItems = within(dialog).getAllByRole("listitem");
+    const firstRow = itemAt(listItems, 0);
+    const fund0Input = within(firstRow).getByRole("textbox");
+
+    fireEvent.click(fetchButton);
+    await flush();
+
+    expect(fetchPortfolioQuotes).toHaveBeenCalledTimes(2);
     expect(fetchPortfolioQuotes).toHaveBeenNthCalledWith(1, {
       securityIds: manyHoldings.slice(0, 50).map((h) => h.id),
     });
@@ -868,13 +851,9 @@ describe("PortfolioQuotesDialog", () => {
     });
 
     // Positive fetched delta formats with leading plus; tiny positive delta rounds to unsigned 0.00%.
-    await waitFor(() => {
-      expect(within(dialog).getByRole("status")).toHaveTextContent(
-        "2 quotes fetched · 2 skipped · 1 need review",
-      );
-    });
-    const listItems = within(dialog).getAllByRole("listitem");
-    const firstRow = itemAt(listItems, 0);
+    expect(status).toHaveTextContent(
+      "2 quotes fetched · 2 skipped · 1 need review",
+    );
     expect(firstRow).toHaveTextContent("Fetched 24 Sep 2026 · +5.00%");
     expect(itemAt(listItems, 50)).toHaveTextContent(
       "Fetched 24 Sep 2026 · 0.00%",
@@ -882,38 +861,28 @@ describe("PortfolioQuotesDialog", () => {
     expect(itemAt(listItems, 50)).not.toHaveTextContent("+0.00%");
 
     // Manually typing over a fetched row clears its per-row market date and fetched status.
-    const fund0Input = within(dialog).getByRole("textbox", {
-      name: "Fund 00 (GBP)",
-    });
     commit(fund0Input, "108");
     expect(firstRow).not.toHaveTextContent("Fetched 24 Sep 2026");
 
     // Saving submits manual override without per-row date (follows Quote date) while fetched Fund 50 keeps its market date.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
-        date: "2026-09-25",
-        quotes: [
-          { price: 108, securityId: "sec-bulk-0" },
-          { date: "2026-09-24", price: 100.001, securityId: "sec-bulk-50" },
-        ],
-      });
+    fireEvent.click(saveButton);
+    await flush();
+    expect(updatePortfolioQuotes).toHaveBeenCalledExactlyOnceWith(3, {
+      date: "2026-09-25",
+      quotes: [
+        { price: 108, securityId: "sec-bulk-0" },
+        { date: "2026-09-24", price: 100.001, securityId: "sec-bulk-50" },
+      ],
     });
     expect(onSaved).toHaveBeenCalledOnce();
-    const fetchButton = within(dialog).getByRole("button", {
-      name: "Fetch latest quotes",
-    });
-    await waitFor(() => {
-      expect(fetchButton).toBeEnabled();
-    });
+    expect(fetchButton).toBeEnabled();
 
     // Refused fetch raises error toast without wiping preview inputs.
     fireEvent.click(fetchButton);
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Quotes not fetched" }),
-      ).toHaveAccessibleDescription("Leave the scenario to fetch quotes");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Quotes not fetched" }),
+    ).toHaveAccessibleDescription("Leave the scenario to fetch quotes");
     expect(fund0Input).toHaveValue("£108.00");
 
     // Vanished security after rerender is ignored by fetch summary.
@@ -926,11 +895,11 @@ describe("PortfolioQuotesDialog", () => {
         version={4}
       />,
     );
-    expect(within(dialog).getByRole("status")).toHaveTextContent("");
+    expect(status).toHaveTextContent("");
   });
 
   it("disables Save and inactive toggle during fetch, disables Fetch during save, prunes hidden statuses, and cancels chunked fetch on unmount", async () => {
-    const manyHoldings: Holding[] = Array.from({ length: 52 }, (_, index) => ({
+    const manyHoldings: Holding[] = Array.from({ length: 51 }, (_, index) => ({
       currency: "GBP",
       gbpRate: 1,
       id: `sec-cancel-${String(index)}`,
@@ -963,29 +932,26 @@ describe("PortfolioQuotesDialog", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "Update quotes" });
-    commit(
-      within(dialog).getByRole("textbox", { name: "Fund 00 (GBP)" }),
-      "105",
-    );
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
-
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Fetch latest quotes" }),
-    );
-    await waitFor(() => {
-      expect(
-        within(dialog).getByRole("button", { name: "Save" }),
-      ).toBeDisabled();
+    const firstRow = itemAt(within(dialog).getAllByRole("listitem"), 0);
+    const saveButton = within(dialog).getByRole("button", { name: "Save" });
+    const fetchButton = within(dialog).getByRole("button", {
+      name: "Fetch latest quotes",
     });
-    expect(
-      within(dialog).getByRole("switch", {
-        name: "Show retired & zero-share securities",
-      }),
-    ).toHaveAttribute("aria-disabled", "true");
+    const inactiveToggle = within(dialog).getByRole("switch", {
+      name: "Show retired & zero-share securities",
+    });
+
+    commit(within(firstRow).getByRole("textbox"), "105");
+    expect(saveButton).toBeEnabled();
+
+    fireEvent.click(fetchButton);
+    await flush();
+    expect(saveButton).toBeDisabled();
+    expect(inactiveToggle).toHaveAttribute("aria-disabled", "true");
 
     unmount();
     chunk1.resolve(refused("Stale refusal after unmount"));
-    await Promise.resolve();
+    await flush();
     expect(fetchPortfolioQuotes).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByRole("dialog", { name: "Quotes not fetched" }),
@@ -1029,20 +995,19 @@ describe("PortfolioQuotesDialog", () => {
     const inactiveSwitch = within(dialog2).getByRole("switch", {
       name: "Show retired & zero-share securities",
     });
-    fireEvent.click(inactiveSwitch);
-    fireEvent.click(
-      within(dialog2).getByRole("button", { name: "Fetch latest quotes" }),
-    );
-    await waitFor(() => {
-      expect(within(dialog2).getByRole("status")).toHaveTextContent(
-        "1 quote fetched",
-      );
+    const fetchButton2 = within(dialog2).getByRole("button", {
+      name: "Fetch latest quotes",
     });
+    const status2 = within(dialog2).getByRole("status");
+    fireEvent.click(inactiveSwitch);
+    fireEvent.click(fetchButton2);
+    await flush();
+    expect(status2).toHaveTextContent("1 quote fetched");
     // Hide inactive -> prunes fetched status; show again -> status stays pruned.
     fireEvent.click(inactiveSwitch);
-    expect(within(dialog2).getByRole("status")).toHaveTextContent("");
+    expect(status2).toHaveTextContent("");
     fireEvent.click(inactiveSwitch);
-    expect(within(dialog2).getByRole("status")).toHaveTextContent("");
+    expect(status2).toHaveTextContent("");
 
     // In-flight Save disables Fetch button.
     commit(
@@ -1050,13 +1015,11 @@ describe("PortfolioQuotesDialog", () => {
       "121",
     );
     fireEvent.click(within(dialog2).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        within(dialog2).getByRole("button", { name: "Fetch latest quotes" }),
-      ).toBeDisabled();
-    });
+    await flush();
+    expect(fetchButton2).toBeDisabled();
     pendingSave.resolve(
       saved({ savedOn: "2026-09-25", updatedCount: 1, version: 4 }),
     );
+    await flush();
   });
 });

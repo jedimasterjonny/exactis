@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { CashAccount, SecuritiesAccount } from "@/data/portfolio";
@@ -8,6 +8,7 @@ import type { SavedPortfolioMutation } from "@/store/portfolio";
 import { addPortfolioAccount, editPortfolioAccount } from "@/actions/portfolio";
 import { Toaster } from "@/components/kit/toast";
 import { refused, saved } from "@/lib/answer";
+import { field, openDialog } from "@/test/dom";
 
 import { PortfolioAccountDialog } from "./portfolio-account-dialog";
 
@@ -15,6 +16,12 @@ vi.mock("@/actions/portfolio", () => ({
   addPortfolioAccount: vi.fn(),
   editPortfolioAccount: vi.fn(),
 }));
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 const isaCash: CashAccount = {
   balance: 1250,
@@ -68,23 +75,25 @@ describe("PortfolioAccountDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     expect(
-      screen.getByRole("heading", { name: "Untitled account" }),
+      within(dialog).getByRole("heading", { name: "Untitled account" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
     expect(
-      screen.queryByRole("combobox", { name: "Currency" }),
+      within(dialog).queryByRole("combobox", { name: "Currency" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+    fireEvent.change(field("Name", dialog), {
       target: { value: "  Northstar GIA  " },
     });
     expect(
-      screen.getByRole("heading", { name: "Northstar GIA" }),
+      within(dialog).getByRole("heading", { name: "Northstar GIA" }),
     ).toBeInTheDocument();
 
-    const refSelect = screen.getByRole("combobox", {
+    const refSelect = within(dialog).getByRole("combobox", {
       name: "Reference cash account",
     });
     expect(refSelect).not.toHaveAccessibleDescription();
@@ -92,27 +101,19 @@ describe("PortfolioAccountDialog", () => {
     fireEvent.change(refSelect, { target: { value: "cash-usd" } });
     expect(refSelect).toHaveAccessibleDescription("Trades settle in USD");
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), {
+    fireEvent.change(field("Note", dialog), {
       target: { value: "  Taxable dealing  " },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
-        "aria-busy",
-        "true",
-      );
-    });
+    expect(save).toHaveAttribute("aria-busy", "true");
 
     resolveSave(saved({ id: "port-new", savedOn: "2026-09-25", version: 4 }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account saved" }),
-      ).toHaveAccessibleDescription(
-        "Northstar GIA added to the portfolio file",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account saved" }),
+    ).toHaveAccessibleDescription("Northstar GIA added to the portfolio file");
     expect(addPortfolioAccount).toHaveBeenCalledExactlyOnceWith(3, {
       kind: "securities",
       name: "Northstar GIA",
@@ -154,23 +155,24 @@ describe("PortfolioAccountDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+    fireEvent.change(field("Name", dialog), {
       target: { value: "Direct Shares" },
     });
-    const refSelect = screen.getByRole("combobox", {
+    const refSelect = within(dialog).getByRole("combobox", {
       name: "Reference cash account",
     });
     fireEvent.change(refSelect, { target: { value: "cash-usd" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account not saved" }),
-      ).toHaveAccessibleDescription(
-        "The portfolio file changed while this was being saved, so nothing was",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account not saved" }),
+    ).toHaveAccessibleDescription(
+      "The portfolio file changed while this was being saved, so nothing was",
+    );
     expect(onSaved).not.toHaveBeenCalled();
 
     // Refresh removes cash-usd and advances version to 4; reference resets cleanly to "".
@@ -186,17 +188,13 @@ describe("PortfolioAccountDialog", () => {
     );
     expect(refSelect).toHaveValue("");
     expect(refSelect).not.toHaveAccessibleDescription();
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith({
-        isRetired: false,
-        version: 5,
-      });
+    await flush();
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith({
+      isRetired: false,
+      version: 5,
     });
     expect(addPortfolioAccount).toHaveBeenLastCalledWith(4, {
       kind: "securities",
@@ -226,26 +224,29 @@ describe("PortfolioAccountDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Account type" }), {
-      target: { value: "cash" },
+    fireEvent.change(
+      within(dialog).getByRole("combobox", { name: "Account type" }),
+      { target: { value: "cash" } },
+    );
+    const currencySelect = within(dialog).getByRole("combobox", {
+      name: "Currency",
     });
-    const currencySelect = screen.getByRole("combobox", { name: "Currency" });
     expect(currencySelect).toHaveValue("EUR");
 
     fireEvent.change(currencySelect, { target: { value: "USD" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+    fireEvent.change(field("Name", dialog), {
       target: { value: "US Settlement" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account saved" }),
-      ).toHaveAccessibleDescription(
-        "US Settlement (USD) added to the portfolio file",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account saved" }),
+    ).toHaveAccessibleDescription(
+      "US Settlement (USD) added to the portfolio file",
+    );
     expect(onSaved).toHaveBeenCalledExactlyOnceWith({
       isRetired: false,
       version: 2,
@@ -265,12 +266,13 @@ describe("PortfolioAccountDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const cashDialog = openDialog();
 
-    expect(screen.getByRole("combobox", { name: "Currency" })).toHaveValue(
-      "GBP",
-    );
+    expect(
+      within(cashDialog).getByRole("combobox", { name: "Currency" }),
+    ).toHaveValue("GBP");
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(cashDialog).getByRole("button", { name: "Cancel" }));
     expect(onDismiss).toHaveBeenCalledOnce();
   });
 
@@ -301,19 +303,19 @@ describe("PortfolioAccountDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+    fireEvent.change(field("Name", dialog), {
       target: { value: "Harbour SIPP" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account saved" }),
-      ).toHaveAccessibleDescription(
-        "Harbour SIPP added to the portfolio file. Targets not synced: The household target allocation could not be synced yet",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account saved" }),
+    ).toHaveAccessibleDescription(
+      "Harbour SIPP added to the portfolio file. Targets not synced: The household target allocation could not be synced yet",
+    );
     expect(onSaved).toHaveBeenCalledExactlyOnceWith({
       isRetired: false,
       version: 4,
@@ -394,19 +396,21 @@ describe("PortfolioAccountDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const chfDialog = openDialog();
+    const currency = within(chfDialog).getByRole("combobox", {
+      name: "Currency",
+    });
 
     expect(
-      screen.getByRole("combobox", { name: "Account type" }),
+      within(chfDialog).getByRole("combobox", { name: "Account type" }),
     ).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Currency" })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Currency" })).toHaveValue(
-      "CHF",
-    );
+    expect(currency).toBeDisabled();
+    expect(currency).toHaveValue("CHF");
     expect(
-      screen.queryByRole("button", { name: "Delete" }),
+      within(chfDialog).queryByRole("button", { name: "Delete" }),
     ).not.toBeInTheDocument();
     expect(
-      screen
+      within(chfDialog)
         .getAllByRole("paragraph")
         .map((paragraph) => paragraph.textContent),
     ).toContain(
@@ -414,13 +418,12 @@ describe("PortfolioAccountDialog", () => {
     );
 
     // Retire cash account -> "Account retired" toast.
-    fireEvent.click(screen.getByRole("switch", { name: "Retired" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account retired" }),
-      ).toHaveAccessibleDescription("Swiss Cash marked as retired");
-    });
+    fireEvent.click(within(chfDialog).getByRole("switch", { name: "Retired" }));
+    fireEvent.click(within(chfDialog).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account retired" }),
+    ).toHaveAccessibleDescription("Swiss Cash marked as retired");
     expect(editPortfolioAccount).toHaveBeenCalledWith(1, {
       id: "cash-chf",
       isRetired: true,
@@ -444,15 +447,21 @@ describe("PortfolioAccountDialog", () => {
         version={2}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const unlinkedDialog = screen.getByRole("dialog", { name: "Swiss Cash" });
+    fireEvent.click(
+      within(unlinkedDialog).getByRole("button", { name: "Delete" }),
+    );
     expect(onDelete).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("switch", { name: "Retired" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account restored" }),
-      ).toHaveAccessibleDescription("Swiss Cash restored to active accounts");
-    });
+    fireEvent.click(
+      within(unlinkedDialog).getByRole("switch", { name: "Retired" }),
+    );
+    fireEvent.click(
+      within(unlinkedDialog).getByRole("button", { name: "Save" }),
+    );
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account restored" }),
+    ).toHaveAccessibleDescription("Swiss Cash restored to active accounts");
 
     // 3. Cash account locked by both transactions and referencing securities account names both.
     rerender(
@@ -470,7 +479,7 @@ describe("PortfolioAccountDialog", () => {
       />,
     );
     expect(
-      screen
+      within(screen.getByRole("dialog", { name: "Old Cash" }))
         .getAllByRole("paragraph")
         .map((paragraph) => paragraph.textContent),
     ).toContain(
@@ -492,16 +501,22 @@ describe("PortfolioAccountDialog", () => {
         version={3}
       />,
     );
+    const editSecDialog = screen.getByRole("dialog", { name: "Northstar ISA" });
     expect(
-      screen.getByRole("option", { name: "Old Cash (GBP, retired)" }),
+      within(editSecDialog).getByRole("option", {
+        name: "Old Cash (GBP, retired)",
+      }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account saved" }),
-      ).toHaveAccessibleDescription("Northstar ISA updated");
-    });
+    expect(
+      within(editSecDialog).getByRole("button", { name: "Delete" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(editSecDialog).getByRole("button", { name: "Save" }),
+    );
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Account saved" }),
+    ).toHaveAccessibleDescription("Northstar ISA updated");
     expect(editPortfolioAccount).toHaveBeenLastCalledWith(3, {
       id: "port-1",
       isRetired: false,
@@ -533,7 +548,7 @@ describe("PortfolioAccountDialog", () => {
       />,
     );
     expect(
-      screen
+      within(screen.getByRole("dialog", { name: "Closed ISA" }))
         .getAllByRole("paragraph")
         .map((paragraph) => paragraph.textContent),
     ).toContain("Used by 3 transactions — retire it instead");

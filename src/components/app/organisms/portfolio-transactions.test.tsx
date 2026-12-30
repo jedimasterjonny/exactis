@@ -179,6 +179,14 @@ function renderTransactions(
   return render(transactionsElement(props));
 }
 
+function rowAt(rows: readonly HTMLElement[], index: number): HTMLElement {
+  const row = rows[index];
+  if (row === undefined) {
+    throw new Error(`Missing row at index ${String(index)}`);
+  }
+  return row;
+}
+
 function transactionsElement(
   props: Partial<ComponentProps<typeof PortfolioTransactions>> = {},
 ): JSX.Element {
@@ -539,22 +547,23 @@ describe("PortfolioTransactions", () => {
   });
 
   it("paginates 50 rows at a time and resets paging when filters change or toggling off clears a hidden filter", () => {
-    const transactions = manyTransactions(65);
+    const transactions = manyTransactions(52);
     const { rerender } = renderTransactions({ transactions });
+    const table = screen.getByRole("table");
 
-    expect(screen.getByText("Showing 1–50 of 65")).toBeInTheDocument();
-    expect(screen.getAllByRole("row")).toHaveLength(51);
+    expect(screen.getByText("Showing 1–50 of 52")).toBeInTheDocument();
+    expect(within(table).getAllByRole("row")).toHaveLength(51);
 
     fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
-    expect(screen.getByText("65 transactions")).toBeInTheDocument();
-    expect(screen.getAllByRole("row")).toHaveLength(66);
+    expect(screen.getByText("52 transactions")).toBeInTheDocument();
+    expect(within(table).getAllByRole("row")).toHaveLength(53);
 
     rerender(transactionsElement({ accountId: "cash-isa", transactions }));
-    expect(screen.getByText("Showing 1–50 of 64")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–50 of 51")).toBeInTheDocument();
 
     // Expand filtered results, then simulate toggling off clearing a hidden retired selection.
     fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
-    expect(screen.getByText("64 transactions")).toBeInTheDocument();
+    expect(screen.getByText("51 transactions")).toBeInTheDocument();
 
     rerender(
       transactionsElement({
@@ -563,7 +572,7 @@ describe("PortfolioTransactions", () => {
         transactions,
       }),
     );
-    expect(screen.getByText("Showing 1–50 of 65")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–50 of 52")).toBeInTheDocument();
   });
 
   it("renders contextual empty states for empty files and unmatched filters, and handles stale filter ids or read-only mode", () => {
@@ -642,7 +651,7 @@ describe("PortfolioTransactions", () => {
           fallbackFocusIds: readonly string[],
         ) => void
       >();
-    const transactions = manyTransactions(55).map((entry, index) =>
+    const transactions = manyTransactions(51).map((entry, index) =>
       index === 49 ? { ...entry, date: "2026-09-19" } : entry,
     );
 
@@ -651,10 +660,11 @@ describe("PortfolioTransactions", () => {
       onEditTransaction,
       transactions,
     });
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
 
     // Click Edit on the first visible row -> next is tx-1.
     fireEvent.click(
-      screen.getByRole("button", {
+      within(rowAt(rows, 1)).getByRole("button", {
         name: "Edit Deposit · Closed Cash · 20 Sep 2026",
       }),
     );
@@ -664,7 +674,7 @@ describe("PortfolioTransactions", () => {
 
     // Click Delete on the 50th visible row (index 49, page boundary) -> next MUST include tx-50 from page 2!
     fireEvent.click(
-      screen.getByRole("button", {
+      within(rowAt(rows, 50)).getByRole("button", {
         name: "Delete Deposit · Northstar ISA Cash · 19 Sep 2026",
       }),
     );

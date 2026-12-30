@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Answer } from "@/lib/answer";
@@ -24,16 +24,21 @@ function choose(files: null | readonly File[]): HTMLInputElement {
   return picker;
 }
 
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 function replaceDialog(): HTMLElement {
   return screen.getByRole("alertdialog", { name: "Replace portfolio file?" });
 }
 
 async function toasted(title: string, description: string): Promise<void> {
-  await waitFor(() => {
-    expect(
-      screen.getByRole("dialog", { name: title }),
-    ).toHaveAccessibleDescription(description);
-  });
+  await flush();
+  expect(
+    screen.getByRole("dialog", { name: title }),
+  ).toHaveAccessibleDescription(description);
 }
 
 describe("PortfolioUpload", () => {
@@ -78,11 +83,9 @@ describe("PortfolioUpload", () => {
     const picker = choose([file]);
 
     expect(picker).toHaveValue("");
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Upload .portfolio file" }),
-      ).toHaveAttribute("aria-busy", "true");
-    });
+    expect(
+      screen.getByRole("button", { name: "Upload .portfolio file" }),
+    ).toHaveAttribute("aria-busy", "true");
     expect(picker).toBeDisabled();
 
     resolveUpload(
@@ -113,10 +116,8 @@ describe("PortfolioUpload", () => {
   });
 
   it("refuses oversized files immediately on selection in both initial and replace modes without opening ConfirmDialog", async () => {
-    const oversized = new File(
-      [new Uint8Array(maxPortfolioBytes + 1)],
-      "huge.portfolio",
-    );
+    const oversized = new File(["x"], "huge.portfolio");
+    Object.defineProperty(oversized, "size", { value: maxPortfolioBytes + 1 });
 
     const { rerender } = render(<PortfolioUpload version={0} />, {
       wrapper: Toaster,
@@ -158,13 +159,16 @@ describe("PortfolioUpload", () => {
     // Different filename.
     const different = new File([sampleBytes], "updated.portfolio");
     choose([different]);
-    expect(replaceDialog()).toHaveAccessibleDescription(
+    const firstDialog = replaceDialog();
+    expect(firstDialog).toHaveAccessibleDescription(
       "updated.portfolio replaces northstar.portfolio for the household, kept as the next version. Download .portfolio first to keep a copy of the current file.",
     );
 
     // Cancel closes the dialog and sends nothing.
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    fireEvent.click(
+      within(firstDialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(firstDialog).not.toBeInTheDocument();
     expect(uploadPortfolio).not.toHaveBeenCalled();
 
     // Same filename.
@@ -177,11 +181,14 @@ describe("PortfolioUpload", () => {
     );
     const same = new File([sampleBytes], "northstar.portfolio");
     choose([same]);
-    expect(replaceDialog()).toHaveAccessibleDescription(
+    const secondDialog = replaceDialog();
+    expect(secondDialog).toHaveAccessibleDescription(
       "This replaces northstar.portfolio for the household, kept as the next version. Download .portfolio first to keep a copy of the current file.",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    fireEvent.click(
+      within(secondDialog).getByRole("button", { name: "Replace" }),
+    );
 
     await toasted(
       "Portfolio file replaced",
@@ -191,9 +198,7 @@ describe("PortfolioUpload", () => {
     expect(formData?.get("afterVersion")).toBe("1");
     expect(formData?.get("file")).toBe(same);
     expect(onReplaced).toHaveBeenCalledOnce();
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(secondDialog).not.toBeInTheDocument();
   });
 
   it("closes ConfirmDialog on a server refusal during replace", async () => {
@@ -207,12 +212,11 @@ describe("PortfolioUpload", () => {
     );
 
     choose([new File([sampleBytes], "locked.portfolio")]);
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    const dialog = replaceDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
 
     await toasted("Portfolio file not replaced", "The file is encrypted");
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it("keeps ConfirmDialog open on a thrown network error and succeeds on retry", async () => {
@@ -233,23 +237,23 @@ describe("PortfolioUpload", () => {
 
     const file = new File([sampleBytes], "retry.portfolio");
     choose([file]);
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    const dialog = replaceDialog();
+    const replaceButton = within(dialog).getByRole("button", {
+      name: "Replace",
+    });
+    fireEvent.click(replaceButton);
 
     await toasted("Portfolio file not replaced", "Network offline");
-    expect(replaceDialog()).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Replace" })).toBeEnabled();
-    });
+    expect(dialog).toBeInTheDocument();
+    expect(replaceButton).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    fireEvent.click(replaceButton);
 
     await toasted(
       "Portfolio file replaced",
       "Kept as the next version for the household",
     );
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(uploadPortfolio).toHaveBeenCalledTimes(2);
   });
 
@@ -270,17 +274,16 @@ describe("PortfolioUpload", () => {
     );
 
     const picker = choose([new File([sampleBytes], "slow.portfolio")]);
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Replace" })).toHaveAttribute(
-        "aria-busy",
-        "true",
-      );
+    const dialog = replaceDialog();
+    const replaceButton = within(dialog).getByRole("button", {
+      name: "Replace",
     });
+    fireEvent.click(replaceButton);
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(replaceButton).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Replace file…" }),
     ).toHaveAttribute("aria-busy", "true");
@@ -294,9 +297,7 @@ describe("PortfolioUpload", () => {
       "Portfolio file replaced",
       "Kept as the next version for the household",
     );
-    await waitFor(() => {
-      expect(picker).toBeEnabled();
-    });
+    expect(picker).toBeEnabled();
   });
 
   it("auto-unmounts ConfirmDialog when the stored version advances or isDisabled turns true", () => {
@@ -306,15 +307,17 @@ describe("PortfolioUpload", () => {
     );
 
     choose([new File([sampleBytes], "next.portfolio")]);
-    expect(replaceDialog()).toBeInTheDocument();
+    const firstDialog = replaceDialog();
+    expect(firstDialog).toBeInTheDocument();
 
     rerender(
       <PortfolioUpload currentFileName="other-tab.portfolio" version={2} />,
     );
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(firstDialog).not.toBeInTheDocument();
 
     choose([new File([sampleBytes], "next.portfolio")]);
-    expect(replaceDialog()).toBeInTheDocument();
+    const secondDialog = replaceDialog();
+    expect(secondDialog).toBeInTheDocument();
 
     rerender(
       <PortfolioUpload
@@ -323,7 +326,7 @@ describe("PortfolioUpload", () => {
         version={2}
       />,
     );
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(secondDialog).not.toBeInTheDocument();
   });
 
   it("disables trigger and hidden input and wires aria-describedby when disabled in a scenario", () => {
@@ -387,15 +390,14 @@ describe("PortfolioUpload", () => {
       />,
     );
     choose([new File([sampleBytes], "updated.portfolio")]);
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    const dialog = replaceDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
 
     await toasted(
       "Portfolio file replaced",
       "Kept as the next version for the household. Targets not synced: The file has no Asset Allocation taxonomy",
     );
     expect(onReplaced).toHaveBeenCalledOnce();
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
   });
 });

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OwnedPortfolio } from "@/store/portfolio";
 
-import { Toaster } from "@/components/kit/toast";
+import { PerformanceChart } from "@/components/app/organisms/performance-chart";
 import { readPortfolioView } from "@/lib/portfolio-file";
 import { samplePortfolioFile } from "@/lib/portfolio-file.fixture";
 import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
@@ -23,6 +23,7 @@ vi.mock("@/actions/portfolio", () => ({
   updatePortfolioQuotes: vi.fn(),
   uploadPortfolio: vi.fn(),
 }));
+vi.mock("@/components/app/organisms/performance-chart", { spy: true });
 vi.mock("@/store/household", () => ({ getOpened: vi.fn() }));
 vi.mock("@/store/portfolio", () => ({ getPortfolio: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: vi.fn() }));
@@ -52,6 +53,7 @@ async function portfolioPage(
 describe("Portfolio", () => {
   beforeEach(() => {
     routerReplace.mockClear();
+    vi.mocked(PerformanceChart).mockReturnValue(<></>);
     vi.mocked(useRouter).mockReturnValue({
       back: vi.fn<() => void>(),
       bfcacheId: "",
@@ -71,7 +73,7 @@ describe("Portfolio", () => {
     vi.mocked(getOpened).mockResolvedValue(null);
     vi.mocked(getPortfolio).mockResolvedValue(null);
 
-    render(await portfolioPage(), { wrapper: Toaster });
+    render(await portfolioPage());
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "Portfolio",
@@ -89,41 +91,50 @@ describe("Portfolio", () => {
     vi.mocked(getOpened).mockResolvedValue(null);
     vi.mocked(getPortfolio).mockResolvedValue(ownedSample);
 
-    const { unmount } = render(await portfolioPage(), { wrapper: Toaster });
+    const { unmount } = render(await portfolioPage());
+
+    const banner = screen.getByRole("banner");
+    const holdingsPanel = screen.getByRole("tabpanel");
 
     expect(
-      screen.getByText("northstar.portfolio · GBP · Saved 24 Sep 2026"),
+      within(banner).getByText("northstar.portfolio · GBP · Saved 24 Sep 2026"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Holdings" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "Add security" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Update quotes" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Replace file…" })).toBeEnabled();
+    expect(
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Holdings",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(holdingsPanel).getByRole("button", { name: "Add security" }),
+    ).toBeEnabled();
+    expect(
+      within(holdingsPanel).getByRole("button", { name: "Update quotes" }),
+    ).toBeEnabled();
+    expect(
+      within(banner).getByRole("button", { name: "Replace file…" }),
+    ).toBeEnabled();
 
     unmount();
 
     const { unmount: unmountAccounts } = render(
       await portfolioPage({ tab: "accounts" }),
-      { wrapper: Toaster },
     );
 
-    expect(screen.getByRole("tab", { name: "Accounts" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Accounts",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
 
     unmountAccounts();
 
-    const { container } = render(await portfolioPage({ tab: "performance" }), {
-      wrapper: Toaster,
-    });
+    const { container } = render(await portfolioPage({ tab: "performance" }));
 
-    expect(screen.getByRole("tab", { name: "Performance" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Performance",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Total invested")).toBeInTheDocument();
     expect(screen.getByText("Total growth")).toBeInTheDocument();
     expect(screen.getByText("Current value")).toBeInTheDocument();
@@ -146,21 +157,27 @@ describe("Portfolio", () => {
     });
     vi.mocked(getPortfolio).mockResolvedValue(ownedSample);
 
-    render(await portfolioPage({ tab: ["accounts"] }), { wrapper: Toaster });
+    render(await portfolioPage({ tab: ["accounts"] }));
+
+    const banner = screen.getByRole("banner");
+    const holdingsPanel = screen.getByRole("tabpanel");
 
     expect(
       screen.getByText("Portfolio belongs to the household"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Holdings" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
     expect(
-      screen.getByRole("button", { name: "Replace file…" }),
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Holdings",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(banner).getByRole("button", { name: "Replace file…" }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add security" })).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Update quotes" }),
+      within(holdingsPanel).getByRole("button", { name: "Add security" }),
+    ).toBeDisabled();
+    expect(
+      within(holdingsPanel).getByRole("button", { name: "Update quotes" }),
     ).toBeDisabled();
   });
 
@@ -177,7 +194,6 @@ describe("Portfolio", () => {
         tab: "accounts",
         trade: "purchase",
       }),
-      { wrapper: Toaster },
     );
 
     expect(
@@ -216,7 +232,6 @@ describe("Portfolio", () => {
         tab: "performance",
         trade: "sale",
       }),
-      { wrapper: Toaster },
     );
 
     expect(
@@ -241,23 +256,23 @@ describe("Portfolio", () => {
 
     const { unmount: unmountUnknown } = render(
       await portfolioPage({ amount: "500", trade: "dividend" }),
-      { wrapper: Toaster },
     );
-    expect(screen.getByRole("tab", { name: "Holdings" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Holdings",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     unmountUnknown();
 
     const { unmount: unmountArrayTrade } = render(
       await portfolioPage({ amount: "500", trade: ["purchase"] }),
-      { wrapper: Toaster },
     );
-    expect(screen.getByRole("tab", { name: "Holdings" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Holdings",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     unmountArrayTrade();
 
@@ -269,7 +284,6 @@ describe("Portfolio", () => {
         security: ["sec-world"],
         trade: "purchase",
       }),
-      { wrapper: Toaster },
     );
     const arrayOptionalDialog = screen.getByRole("dialog", {
       name: "Purchase · Global Equity Index",
@@ -291,7 +305,6 @@ describe("Portfolio", () => {
           security: "s".repeat(201),
           trade: "purchase",
         }),
-        { wrapper: Toaster },
       );
       const dialog = screen.getByRole("dialog", {
         name: "Purchase · Global Equity Index",
@@ -314,9 +327,7 @@ describe("Portfolio", () => {
     });
     vi.mocked(getPortfolio).mockResolvedValue(ownedSample);
 
-    render(await portfolioPage({ amount: "500", trade: "purchase" }), {
-      wrapper: Toaster,
-    });
+    render(await portfolioPage({ amount: "500", trade: "purchase" }));
 
     expect(
       screen.getByText("Portfolio belongs to the household"),
