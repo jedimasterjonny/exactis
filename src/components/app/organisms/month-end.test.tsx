@@ -1,13 +1,7 @@
 import type { RenderResult } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRouter } from "next/navigation";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +73,12 @@ function drawWorksheet(
   return render(<MonthEnd {...opening} {...props} />, { wrapper: Toaster });
 }
 
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 // The sentences of the screen's paragraphs, its notes among them.
 function notes(): (null | string)[] {
   return screen
@@ -109,7 +109,15 @@ describe("MonthEnd", () => {
   // shuffled, so a draft one test left would land in the next.
   beforeEach(() => {
     sessionStorage.clear();
-    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
+    vi.mocked(useRouter).mockReturnValue({
+      back: vi.fn<() => void>(),
+      bfcacheId: "",
+      forward: vi.fn<() => void>(),
+      prefetch: vi.fn<() => void>(),
+      push: vi.fn<() => void>(),
+      refresh: vi.fn<() => void>(),
+      replace,
+    });
   });
 
   // September carried, the one month from the plan's first through the
@@ -201,6 +209,7 @@ describe("MonthEnd", () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await flush();
 
     expect(closeBalances).toHaveBeenCalledExactlyOnceWith({
       asOf: { month: 8, year: 2026 },
@@ -209,7 +218,9 @@ describe("MonthEnd", () => {
         { balance: -175053, id: 5 },
       ],
     });
-    await screen.findByRole("dialog", { name: "Balances updated" });
+    expect(
+      screen.getByRole("dialog", { name: "Balances updated" }),
+    ).toBeInTheDocument();
     expect(sessionStorage).toHaveLength(0);
   });
 
@@ -267,6 +278,7 @@ describe("MonthEnd", () => {
     expect(within(sheet).getByText("£908,892")).toBeInTheDocument();
 
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await flush();
 
     expect(closeBalances).toHaveBeenCalledExactlyOnceWith({
       asOf: { month: 8, year: 2026 },
@@ -276,14 +288,12 @@ describe("MonthEnd", () => {
       ],
     });
     expect(
-      await screen.findByRole("dialog", { name: "Balances updated" }),
+      screen.getByRole("dialog", { name: "Balances updated" }),
     ).toHaveAccessibleDescription(
       "2 balances set as of 25 Sep 2026, its progress point recorded",
     );
-    expect(
-      await within(sheet).findByText("0 of 5 checked"),
-    ).toBeInTheDocument();
-    expect(field("Workplace pension")).toHaveAccessibleDescription(
+    expect(within(sheet).getByText("0 of 5 checked")).toBeInTheDocument();
+    expect(field("Workplace pension", sheet)).toHaveAccessibleDescription(
       "Was £391,640 · £4,350 paid in · not dated",
     );
     expect(replace).not.toHaveBeenCalled();
@@ -333,56 +343,64 @@ describe("MonthEnd", () => {
   // Closing onto March, before the latest point kept, moves the balances
   // and records no point, so the toast says nothing of one.
   it("says nothing of a point where the month closed records none", async () => {
-    const sheet = openWorksheet();
+    const sheet = openWorksheet({ accounts: [isa] });
     vi.mocked(closeBalances).mockResolvedValue(
       saved({ asOf: { month: 2, year: 2026 }, isRecorded: false }),
     );
 
-    fireEvent.change(select("Month"), { target: { value: "2" } });
+    fireEvent.change(within(sheet).getByRole("combobox", { name: "Month" }), {
+      target: { value: "2" },
+    });
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await flush();
 
     expect(
-      await screen.findByRole("dialog", { name: "Balances updated" }),
+      screen.getByRole("dialog", { name: "Balances updated" }),
     ).toHaveAccessibleDescription("0 balances set as of 25 Mar 2026");
   });
 
   // Closing onto August, the month the balances are already as of, runs
   // no months: each balance opens at what it holds, nothing paid.
   it("runs no months onto the month the balances are as of, or one before it", () => {
-    const sheet = openWorksheet();
+    const sheet = openWorksheet({ accounts: [pension] });
 
-    fireEvent.change(select("Month"), { target: { value: "7" } });
+    fireEvent.change(within(sheet).getByRole("combobox", { name: "Month" }), {
+      target: { value: "7" },
+    });
 
+    const pensionField = field("Workplace pension", sheet);
     expect(
       within(sheet).getByRole("heading", { name: "Balances on 25 Aug 2026" }),
     ).toBeInTheDocument();
-    expect(field("Workplace pension")).toHaveValue("£391,640");
-    expect(field("Workplace pension")).toHaveAccessibleDescription(
+    expect(pensionField).toHaveValue("£391,640");
+    expect(pensionField).toHaveAccessibleDescription(
       "Was £391,640 · nothing paid in · not dated",
     );
 
-    commit(field("Year"), "2025");
+    commit(field("Year", sheet), "2025");
 
-    expect(field("Workplace pension")).toHaveValue("£391,640");
+    expect(pensionField).toHaveValue("£391,640");
   });
 
   // A year typed past the one it is is held at it, so the worksheet runs
   // the plan no further than the month the store would take; and a
   // loan typed as owing nothing reads as nothing, not as minus nothing.
   it("holds the year to the months the store takes, and a debt cleared at nothing", () => {
-    openWorksheet();
+    const sheet = openWorksheet({ accounts: [accounts[4]] });
+    const yearField = field("Year", sheet);
+    const mortgageField = field("Mortgage", sheet);
 
-    commit(field("Year"), "20266");
+    commit(yearField, "20266");
 
-    expect(field("Year")).toHaveValue("2026");
+    expect(yearField).toHaveValue("2026");
 
-    commit(field("Year"), "1850");
+    commit(yearField, "1850");
 
-    expect(field("Year")).toHaveValue("1992");
+    expect(yearField).toHaveValue("1992");
 
-    commit(field("Mortgage"), "0");
+    commit(mortgageField, "0");
 
-    expect(field("Mortgage")).toHaveValue("£0");
+    expect(mortgageField).toHaveValue("£0");
   });
 
   it("keeps the worksheet as it was and says why when the store refuses", async () => {
@@ -403,9 +421,10 @@ describe("MonthEnd", () => {
     );
 
     answer(refused("The balances are as of a month that has ended"));
+    await flush();
 
     expect(
-      await screen.findByRole("dialog", { name: "Balances not saved" }),
+      screen.getByRole("dialog", { name: "Balances not saved" }),
     ).toHaveAccessibleDescription(
       "The balances are as of a month that has ended",
     );
@@ -458,12 +477,13 @@ describe("MonthEnd", () => {
   // the plan expected, and hydrating that draws the same; the £275,000
   // kept lands in the render after, with no mismatch for React to log.
   it("draws the worksheet as it opens on the server and through hydration, then the draft kept", () => {
-    const { unmount } = drawWorksheet();
+    const isaOnly = { ...opening, accounts: [isa] };
+    const { unmount } = drawWorksheet({ accounts: [isa] });
     commit(field("Stocks & shares ISA"), "275,000");
     unmount();
 
     // eslint-disable-next-line testing-library/render-result-naming-convention -- renderToString returns a string, not a Testing Library render result
-    const markup = renderToString(<MonthEnd {...opening} />);
+    const markup = renderToString(<MonthEnd {...isaOnly} />);
 
     expect(markup).toContain("£274,711");
     expect(markup).not.toContain("£275,000");
@@ -472,7 +492,7 @@ describe("MonthEnd", () => {
     const container = document.createElement("div");
     container.innerHTML = markup;
     document.body.append(container);
-    render(<MonthEnd {...opening} />, { container, hydrate: true });
+    render(<MonthEnd {...isaOnly} />, { container, hydrate: true });
 
     expect(field("Stocks & shares ISA")).toHaveValue("£275,000");
     expect(notes()).toContain(restored);
@@ -481,14 +501,17 @@ describe("MonthEnd", () => {
   // A press and its undoing leave nothing a fresh worksheet does not
   // have, so nothing is kept to come back as restored.
   it("keeps nothing where nothing is checked or typed", () => {
-    const view = drawWorksheet();
+    const view = drawWorksheet({ accounts: [accounts[4]] });
 
-    fireEvent.click(screen.getByRole("button", { name: "Check Mortgage" }));
-    fireEvent.click(screen.getByRole("button", { name: "Check Mortgage" }));
+    const checkMortgage = screen.getByRole("button", {
+      name: "Check Mortgage",
+    });
+    fireEvent.click(checkMortgage);
+    fireEvent.click(checkMortgage);
 
     expect(sessionStorage).toHaveLength(0);
 
-    reload(view);
+    reload(view, { accounts: [accounts[4]] });
 
     expect(notes()).not.toContain(restored);
   });
@@ -637,8 +660,9 @@ describe("MonthEnd", () => {
     vi.mocked(closeBalances).mockResolvedValue(
       saved({ asOf: { month: 8, year: 2026 }, isRecorded: true }),
     );
-    const view = drawWorksheet();
-    commit(field("Stocks & shares ISA"), "275,000");
+    const view = drawWorksheet({ accounts: [isa] });
+    const isaField = field("Stocks & shares ISA");
+    commit(isaField, "275,000");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException(
         "The quota has been exceeded.",
@@ -646,60 +670,66 @@ describe("MonthEnd", () => {
       );
     });
 
-    commit(field("Stocks & shares ISA"), "276,000");
+    commit(isaField, "276,000");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£276,000");
+    expect(isaField).toHaveValue("£276,000");
     expect(closeBalances).toHaveBeenCalledExactlyOnceWith({
       asOf: { month: 8, year: 2026 },
       balances: [{ balance: 276_000, id: isa.id }],
     });
     expect(sessionStorage).toHaveLength(0);
-    await screen.findByRole("dialog", { name: "Balances updated" });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Balances updated" }),
+    ).toBeInTheDocument();
 
-    reload(view);
+    const reloaded = reload(view, { accounts: [isa] });
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£274,711");
+    expect(field("Stocks & shares ISA", reloaded)).toHaveValue("£274,711");
     expect(notes()).not.toContain(restored);
   });
 
   // Started again where the storage will not erase: the draft is held
   // empty, so the copy left is not read back in its place.
   it("starts again where the storage refuses to erase the draft", () => {
-    const view = drawWorksheet();
+    const view = drawWorksheet({ accounts: [isa] });
     commit(field("Stocks & shares ISA"), "275,000");
-    reload(view);
+    const reloaded = reload(view, { accounts: [isa] });
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
       throw new DOMException("The storage is turned off.", "SecurityError");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+    fireEvent.click(
+      within(reloaded).getByRole("button", { name: "Start again" }),
+    );
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£274,711");
+    expect(field("Stocks & shares ISA", reloaded)).toHaveValue("£274,711");
     expect(notes()).not.toContain(restored);
     expect(document.body).toHaveFocus();
   });
 
   it("opens afresh where the storage refuses to be read", () => {
-    const view = drawWorksheet();
+    const view = drawWorksheet({ accounts: [isa] });
     commit(field("Stocks & shares ISA"), "275,000");
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("The storage is turned off.", "SecurityError");
     });
 
-    reload(view);
+    const reloaded = reload(view, { accounts: [isa] });
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£274,711");
+    expect(field("Stocks & shares ISA", reloaded)).toHaveValue("£274,711");
     expect(notes()).not.toContain(restored);
   });
 
   it("opens and types where the tab has no storage at all", () => {
     vi.stubGlobal("sessionStorage", undefined);
-    openWorksheet();
+    const sheet = openWorksheet({ accounts: [isa] });
+    const isaField = field("Stocks & shares ISA", sheet);
 
-    commit(field("Stocks & shares ISA"), "275,000");
+    commit(isaField, "275,000");
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£275,000");
+    expect(isaField).toHaveValue("£275,000");
   });
 
   it.each([
@@ -708,9 +738,9 @@ describe("MonthEnd", () => {
   ])("opens afresh where what the tab kept is %s", (_what, text) => {
     sessionStorage.setItem("month-end-draft", text);
 
-    openWorksheet();
+    const sheet = openWorksheet({ accounts: [isa] });
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£274,711");
+    expect(field("Stocks & shares ISA", sheet)).toHaveValue("£274,711");
     expect(notes()).not.toContain(restored);
   });
 
@@ -759,6 +789,20 @@ describe("MonthEnd", () => {
     const view = drawWorksheet({ portfolio });
     const sheet = screen.getByRole("region", { name: /^Balances on/ });
     const savings = within(sheet).getByRole("group", { name: "Savings" });
+    const status = within(sheet).getByRole("status");
+    const monthSelect = within(sheet).getByRole("combobox", { name: "Month" });
+    const pensionField = field("Workplace pension", savings);
+    const isaField = field("Stocks & shares ISA", savings);
+    const currentField = field("Current account", savings);
+    const checkPension = within(savings).getByRole("button", {
+      name: "Check Workplace pension",
+    });
+    const checkIsa = within(savings).getByRole("button", {
+      name: "Check Stocks & shares ISA",
+    });
+    const checkCurrent = within(savings).getByRole("button", {
+      name: "Check Current account",
+    });
 
     // Opening note mentions prefill without an Oxford comma when portfolio is present.
     expect(notes()).toContain(
@@ -784,7 +828,7 @@ describe("MonthEnd", () => {
     expect(
       within(savings).getByRole("button", { name: "Prefill from Portfolio" }),
     ).toBeInTheDocument();
-    fireEvent.change(select("Month"), { target: { value: "7" } });
+    fireEvent.change(monthSelect, { target: { value: "7" } });
     expect(notes()).toContain(
       "Portfolio holds current balances, not 25 Aug 2026's, so prefill is off for this month.",
     );
@@ -794,7 +838,7 @@ describe("MonthEnd", () => {
     expect(
       within(savings).queryByRole("button", { name: "Prefill from Portfolio" }),
     ).not.toBeInTheDocument();
-    fireEvent.change(select("Month"), { target: { value: "8" } });
+    fireEvent.change(monthSelect, { target: { value: "8" } });
     expect(
       within(savings).getByRole("button", { name: "Prefill from Portfolio" }),
     ).toBeInTheDocument();
@@ -803,15 +847,11 @@ describe("MonthEnd", () => {
     fireEvent.click(
       within(savings).getByRole("button", { name: "Prefill from Portfolio" }),
     );
-    expect(field("Workplace pension")).toHaveValue("£401,250");
-    expect(
-      within(savings).getByRole("button", { name: "Check Workplace pension" }),
-    ).toHaveAttribute("aria-pressed", "false");
-    expect(
-      within(savings).getByRole("button", { name: "Check Workplace pension" }),
-    ).toHaveFocus();
-    expect(field("Stocks & shares ISA")).toHaveValue("£274,711");
-    expect(within(sheet).getByRole("status")).toHaveTextContent(
+    expect(pensionField).toHaveValue("£401,250");
+    expect(checkPension).toHaveAttribute("aria-pressed", "false");
+    expect(checkPension).toHaveFocus();
+    expect(isaField).toHaveValue("£274,711");
+    expect(status).toHaveTextContent(
       "Prefilled 1 balance from Portfolio. Check each balance to confirm.",
     );
     expect(
@@ -820,103 +860,83 @@ describe("MonthEnd", () => {
 
     // Clicking Save after prefilling without checking sends balances: [] and clears announcement.
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await flush();
     expect(closeBalances).toHaveBeenCalledExactlyOnceWith({
       asOf: { month: 8, year: 2026 },
       balances: [],
     });
-    await screen.findByRole("dialog", { name: "Balances updated" });
-    await waitFor(() => {
-      expect(within(sheet).getByRole("status")).toBeEmptyDOMElement();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Balances updated" }),
+    ).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
 
     // Checking the matching row flips copy to "Matches Portfolio" and clears any status announcement.
     fireEvent.click(
       within(savings).getByRole("button", { name: "Prefill from Portfolio" }),
     );
-    expect(within(sheet).getByRole("status")).toHaveTextContent(
+    expect(status).toHaveTextContent(
       "Prefilled 1 balance from Portfolio. Check each balance to confirm.",
     );
-    fireEvent.click(
-      within(savings).getByRole("button", { name: "Check Current account" }),
-    );
+    fireEvent.click(checkCurrent);
     expect(
       within(savings).getByText(
         "Matches Portfolio · Last transaction 15 Aug 2026",
       ),
     ).toBeInTheDocument();
-    expect(within(sheet).getByRole("status")).toBeEmptyDOMElement();
+    expect(status).toBeEmptyDOMElement();
 
     // Checking ISA first at £274,711 then clicking per-row Use £276,541 updates value, unchecks ISA, announces, and moves focus to Check Stocks & shares ISA.
-    fireEvent.click(
-      within(savings).getByRole("button", {
-        name: "Check Stocks & shares ISA",
-      }),
-    );
-    expect(
-      within(savings).getByRole("button", {
-        name: "Check Stocks & shares ISA",
-      }),
-    ).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(checkIsa);
+    expect(checkIsa).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(
       within(savings).getByRole("button", {
         name: "Use £276,541 for Stocks & shares ISA",
       }),
     );
-    expect(field("Stocks & shares ISA")).toHaveValue("£276,541");
-    expect(
-      within(savings).getByRole("button", {
-        name: "Check Stocks & shares ISA",
-      }),
-    ).toHaveAttribute("aria-pressed", "false");
-    expect(
-      within(savings).getByRole("button", {
-        name: "Check Stocks & shares ISA",
-      }),
-    ).toHaveFocus();
-    expect(within(sheet).getByRole("status")).toHaveTextContent(
+    expect(isaField).toHaveValue("£276,541");
+    expect(checkIsa).toHaveAttribute("aria-pressed", "false");
+    expect(checkIsa).toHaveFocus();
+    expect(status).toHaveTextContent(
       "Stocks & shares ISA set to £276,541. Check to confirm.",
     );
 
     // Typing a custom figure clears announcement.
-    commit(field("Current account"), "17,500");
-    expect(within(sheet).getByRole("status")).toBeEmptyDOMElement();
+    commit(currentField, "17,500");
+    expect(status).toBeEmptyDOMElement();
     // Uncheck custom Current account and type+uncheck unlinked Home so all typedForMonth branches are exercised on historical switch.
-    fireEvent.click(
-      within(savings).getByRole("button", { name: "Check Current account" }),
-    );
-    commit(field("Home"), "425,000");
+    fireEvent.click(checkCurrent);
+    commit(field("Home", sheet), "425,000");
     fireEvent.click(within(sheet).getByRole("button", { name: "Check Home" }));
     // Check ISA so its prefilled £276,541 is confirmed, while pension (£401,250) stays prefilled-but-unchecked.
-    fireEvent.click(
-      within(savings).getByRole("button", {
-        name: "Check Stocks & shares ISA",
-      }),
-    );
+    fireEvent.click(checkIsa);
 
     // Reloading preserves prefilled-but-unchecked figures via sessionStorage.
     const reloaded = reload(view, { portfolio });
-    expect(field("Workplace pension")).toHaveValue("£401,250");
+    expect(field("Workplace pension", reloaded)).toHaveValue("£401,250");
     expect(
       within(reloaded).getByRole("button", { name: "Check Workplace pension" }),
     ).toHaveAttribute("aria-pressed", "false");
-    expect(field("Stocks & shares ISA")).toHaveValue("£276,541");
+    expect(field("Stocks & shares ISA", reloaded)).toHaveValue("£276,541");
 
     // Switching to a historical month reverts unchecked prefilled pension back to August's expected balance, while keeping checked ISA and manually typed custom figures intact.
-    fireEvent.change(select("Month"), { target: { value: "7" } });
+    fireEvent.change(
+      within(reloaded).getByRole("combobox", { name: "Month" }),
+      { target: { value: "7" } },
+    );
     expect(notes()).toContain(
       "Portfolio holds current balances, not 25 Aug 2026's, so prefill is off for this month.",
     );
-    expect(field("Workplace pension")).toHaveValue("£391,640");
-    expect(field("Stocks & shares ISA")).toHaveValue("£276,541");
-    expect(field("Current account")).toHaveValue("£17,500");
-    expect(field("Home")).toHaveValue("£425,000");
+    expect(field("Workplace pension", reloaded)).toHaveValue("£391,640");
+    expect(field("Stocks & shares ISA", reloaded)).toHaveValue("£276,541");
+    expect(field("Current account", reloaded)).toHaveValue("£17,500");
+    expect(field("Home", reloaded)).toHaveValue("£425,000");
     expect(within(reloaded).getByRole("status")).toBeEmptyDOMElement();
 
     fireEvent.click(
       within(reloaded).getByRole("button", { name: "Start again" }),
     );
-    expect(field("Workplace pension")).toHaveValue("£397,603");
-    expect(field("Stocks & shares ISA")).toHaveValue("£274,711");
+    expect(field("Workplace pension", reloaded)).toHaveValue("£397,603");
+    expect(field("Stocks & shares ISA", reloaded)).toHaveValue("£274,711");
   });
 
   it("renders incomplete Portfolio status without a prefill button, elides matching account names, and keeps already-typed rows untouched on group prefill", () => {
@@ -944,7 +964,10 @@ describe("MonthEnd", () => {
       },
     };
 
-    const sheet = openWorksheet({ portfolio });
+    const sheet = openWorksheet({
+      accounts: [pension, isa, accounts[2]],
+      portfolio,
+    });
     const savings = within(sheet).getByRole("group", { name: "Savings" });
 
     expect(
@@ -955,7 +978,7 @@ describe("MonthEnd", () => {
     expect(within(savings).getByText("Portfolio: Retired")).toBeInTheDocument();
 
     // Typing a custom figure on Current account keeps it untouched when Prefill from Portfolio is absent.
-    commit(field("Current account"), "17,200");
+    commit(field("Current account", savings), "17,200");
     expect(
       within(savings).queryByRole("button", { name: "Prefill from Portfolio" }),
     ).not.toBeInTheDocument();
@@ -985,15 +1008,18 @@ describe("MonthEnd", () => {
       },
     };
 
-    const sheet = openWorksheet({ portfolio });
+    const sheet = openWorksheet({
+      accounts: [pension, accounts[2]],
+      portfolio,
+    });
     const savings = within(sheet).getByRole("group", { name: "Savings" });
 
-    commit(field("Workplace pension"), "399,000");
+    commit(field("Workplace pension", savings), "399,000");
     fireEvent.click(
       within(savings).getByRole("button", { name: "Prefill from Portfolio" }),
     );
-    expect(field("Workplace pension")).toHaveValue("£399,000");
-    expect(field("Current account")).toHaveValue("£18,000");
+    expect(field("Workplace pension", savings)).toHaveValue("£399,000");
+    expect(field("Current account", savings)).toHaveValue("£18,000");
     expect(
       within(savings).getByRole("button", { name: "Check Current account" }),
     ).toHaveAttribute("aria-pressed", "false");
@@ -1002,37 +1028,46 @@ describe("MonthEnd", () => {
   // Opened again on August, whose point keeps no note, it opens empty
   // too.
   it("opens the note empty after the balances the month leaves, saying the month whose point keeps it", () => {
-    const { rerender } = drawWorksheet();
+    const { rerender } = drawWorksheet({ accounts: [isa] });
     const sum = screen.getAllByRole("listitem").at(-1);
+    const noteField = field("Note");
 
-    expect(field("Note")).toHaveValue("");
-    expect(field("Note")).toHaveAccessibleDescription(keptWith("September"));
-    expect(field("Note")).not.toHaveAttribute("aria-invalid");
+    expect(noteField).toHaveValue("");
+    expect(noteField).toHaveAccessibleDescription(keptWith("September"));
+    expect(noteField).not.toHaveAttribute("aria-invalid");
     expect(
-      (sum?.compareDocumentPosition(field("Note")) ?? 0) &
+      (sum?.compareDocumentPosition(noteField) ?? 0) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     rerender(
-      <MonthEnd {...opening} {...updating} latest={{ month: august }} />,
+      <MonthEnd
+        {...opening}
+        {...updating}
+        accounts={[isa]}
+        latest={{ month: august }}
+      />,
     );
 
-    expect(field("Note")).toHaveValue("");
-    expect(field("Note")).toHaveAccessibleDescription(keptWith("August"));
+    expect(noteField).toHaveValue("");
+    expect(noteField).toHaveAccessibleDescription(keptWith("August"));
   });
 
   // The note goes as typed, for the action to trim; a blank one is none,
   // and the call is the one a worksheet with no note makes.
   it("sends the note typed with the balances and says it was recorded, and sends none where it is blank", async () => {
-    const sheet = openWorksheet();
+    const sheet = openWorksheet({ accounts: [isa] });
     vi.mocked(closeBalances).mockResolvedValue(
       saved({ asOf: { month: 8, year: 2026 }, isRecorded: true }),
     );
 
-    fireEvent.change(field("Note"), {
+    const noteField = field("Note", sheet);
+    const saveButton = within(sheet).getByRole("button", { name: "Save" });
+    fireEvent.change(noteField, {
       target: { value: " Car serviced from savings " },
     });
-    fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    fireEvent.click(saveButton);
+    await flush();
 
     expect(closeBalances).toHaveBeenCalledExactlyOnceWith({
       asOf: { month: 8, year: 2026 },
@@ -1040,16 +1075,15 @@ describe("MonthEnd", () => {
       note: " Car serviced from savings ",
     });
     expect(
-      await screen.findByRole("dialog", { name: "Balances updated" }),
+      screen.getByRole("dialog", { name: "Balances updated" }),
     ).toHaveAccessibleDescription(
       "0 balances set as of 25 Sep 2026, its progress point and note recorded",
     );
-    await waitFor(() => {
-      expect(field("Note")).toHaveValue("");
-    });
+    expect(noteField).toHaveValue("");
 
-    fireEvent.change(field("Note"), { target: { value: "   " } });
-    fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    fireEvent.change(noteField, { target: { value: "   " } });
+    fireEvent.click(saveButton);
+    await flush();
 
     expect(closeBalances).toHaveBeenLastCalledWith({
       asOf: { month: 8, year: 2026 },
@@ -1060,26 +1094,28 @@ describe("MonthEnd", () => {
   // Two hundred and one characters, one past the rule: the field says
   // so as it is typed, and Save still asks the action, which refuses it.
   it("says a note past the rule is one as it is typed, and leaves the refusal to the action", async () => {
-    const sheet = openWorksheet();
+    const sheet = openWorksheet({ accounts: [isa] });
     vi.mocked(closeBalances).mockResolvedValue(
       refused("A note is one line of up to 200 characters"),
     );
 
-    fireEvent.change(field("Note"), { target: { value: "x".repeat(200) } });
+    const noteField = field("Note", sheet);
+    fireEvent.change(noteField, { target: { value: "x".repeat(200) } });
 
-    expect(field("Note")).not.toHaveAttribute("aria-invalid");
+    expect(noteField).not.toHaveAttribute("aria-invalid");
 
-    fireEvent.change(field("Note"), { target: { value: "x".repeat(201) } });
+    fireEvent.change(noteField, { target: { value: "x".repeat(201) } });
 
-    expect(field("Note")).toHaveAttribute("aria-invalid", "true");
-    expect(field("Note")).toHaveAccessibleDescription(
+    expect(noteField).toHaveAttribute("aria-invalid", "true");
+    expect(noteField).toHaveAccessibleDescription(
       `${keptWith("September")} A note is one line of up to 200 characters`,
     );
 
     fireEvent.click(within(sheet).getByRole("button", { name: "Save" }));
+    await flush();
 
     expect(
-      await screen.findByRole("dialog", { name: "Balances not saved" }),
+      screen.getByRole("dialog", { name: "Balances not saved" }),
     ).toHaveAccessibleDescription("A note is one line of up to 200 characters");
   });
 
@@ -1087,19 +1123,20 @@ describe("MonthEnd", () => {
   // none is kept there, and a note typed before July was picked stays,
   // as an error naming what to do, until September is picked again.
   it("says a month before the latest point's keeps no note, and a note typed there is to be cleared", async () => {
-    const view = drawWorksheet({ latest: { month: august } });
+    const view = drawWorksheet({ accounts: [isa], latest: { month: august } });
     vi.mocked(closeBalances).mockResolvedValue(
       refused(
         "A month before August 2026 records no progress point, so it keeps no note",
       ),
     );
 
-    fireEvent.change(field("Note"), { target: { value: "Car serviced" } });
+    const noteField = field("Note");
+    fireEvent.change(noteField, { target: { value: "Car serviced" } });
     fireEvent.change(select("Month"), { target: { value: "6" } });
 
-    expect(field("Note")).toHaveValue("Car serviced");
-    expect(field("Note")).toHaveAttribute("aria-invalid", "true");
-    expect(field("Note")).toHaveAccessibleDescription(
+    expect(noteField).toHaveValue("Car serviced");
+    expect(noteField).toHaveAttribute("aria-invalid", "true");
+    expect(noteField).toHaveAccessibleDescription(
       `${keptNone} Clear the note to close July 2026`,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -1107,73 +1144,87 @@ describe("MonthEnd", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await flush();
 
     expect(
-      await screen.findByRole("dialog", { name: "Balances not saved" }),
+      screen.getByRole("dialog", { name: "Balances not saved" }),
     ).toHaveAccessibleDescription(
       "A month before August 2026 records no progress point, so it keeps no note",
     );
 
-    reload(view, { latest: { month: august } });
+    const reloaded = reload(view, {
+      accounts: [isa],
+      latest: { month: august },
+    });
+    const reloadedMonth = within(reloaded).getByRole("combobox", {
+      name: "Month",
+    });
+    const reloadedNote = field("Note", reloaded);
 
-    expect(select("Month")).toHaveValue("6");
-    expect(field("Note")).toHaveValue("Car serviced");
+    expect(reloadedMonth).toHaveValue("6");
+    expect(reloadedNote).toHaveValue("Car serviced");
     expect(notes()).toContain(restoredNote);
 
-    fireEvent.change(select("Month"), { target: { value: "8" } });
+    fireEvent.change(reloadedMonth, { target: { value: "8" } });
 
-    expect(field("Note")).not.toHaveAttribute("aria-invalid");
-    expect(field("Note")).toHaveAccessibleDescription(keptWith("September"));
+    expect(reloadedNote).not.toHaveAttribute("aria-invalid");
+    expect(reloadedNote).toHaveAccessibleDescription(keptWith("September"));
 
-    fireEvent.change(field("Note"), { target: { value: "" } });
-    fireEvent.change(select("Month"), { target: { value: "6" } });
+    fireEvent.change(reloadedNote, { target: { value: "" } });
+    fireEvent.change(reloadedMonth, { target: { value: "6" } });
 
-    expect(field("Note")).not.toHaveAttribute("aria-invalid");
-    expect(field("Note")).toHaveAccessibleDescription(keptNone);
+    expect(reloadedNote).not.toHaveAttribute("aria-invalid");
+    expect(reloadedNote).toHaveAccessibleDescription(keptNone);
   });
 
   // On ?update the field opens on the note August's point keeps, which
   // a close made again writes as it shows, and leaves it for July, which
   // records no point, and finds it again on August.
   it("opens the note kept on the month picked where it is the latest point's, and sends what it shows", async () => {
-    drawWorksheet(updating);
+    const sheet = openWorksheet({ ...updating, accounts: [isa] });
     vi.mocked(closeBalances).mockResolvedValue(
       saved({ asOf: august, isRecorded: true }),
     );
 
-    expect(field("Note")).toHaveValue(boiler);
-    expect(field("Note")).toHaveAccessibleDescription(keptWith("August"));
+    const noteField = field("Note", sheet);
+    const monthSelect = within(sheet).getByRole("combobox", { name: "Month" });
+    const saveButton = within(sheet).getByRole("button", { name: "Save" });
 
-    fireEvent.change(select("Month"), { target: { value: "6" } });
+    expect(noteField).toHaveValue(boiler);
+    expect(noteField).toHaveAccessibleDescription(keptWith("August"));
 
-    expect(field("Note")).toHaveValue("");
-    expect(field("Note")).toHaveAccessibleDescription(keptNone);
+    fireEvent.change(monthSelect, { target: { value: "6" } });
 
-    fireEvent.change(select("Month"), { target: { value: "7" } });
+    expect(noteField).toHaveValue("");
+    expect(noteField).toHaveAccessibleDescription(keptNone);
 
-    expect(field("Note")).toHaveValue(boiler);
+    fireEvent.change(monthSelect, { target: { value: "7" } });
+
+    expect(noteField).toHaveValue(boiler);
     expect(sessionStorage).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(saveButton);
+    await flush();
 
     expect(closeBalances).toHaveBeenCalledExactlyOnceWith({
       asOf: august,
       balances: [],
       note: boiler,
     });
-    await screen.findByRole("dialog", { name: "Balances updated" });
+    expect(
+      screen.getByRole("dialog", { name: "Balances updated" }),
+    ).toBeInTheDocument();
 
-    fireEvent.change(field("Note"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.change(noteField, { target: { value: "" } });
+    fireEvent.click(saveButton);
+    await flush();
 
     expect(closeBalances).toHaveBeenLastCalledWith({
       asOf: august,
       balances: [],
     });
-    await waitFor(() => {
-      expect(sessionStorage).toHaveLength(0);
-    });
-    expect(field("Note")).toHaveValue("");
+    expect(sessionStorage).toHaveLength(0);
+    expect(noteField).toHaveValue("");
   });
 
   // A note alone is a draft: it comes back after a reload under the
@@ -1183,16 +1234,19 @@ describe("MonthEnd", () => {
     const view = drawWorksheet();
     fireEvent.change(field("Note"), { target: { value: "Car serviced" } });
 
-    reload(view);
+    const reloaded = reload(view);
+    const noteField = field("Note", reloaded);
 
-    expect(field("Note")).toHaveValue("Car serviced");
+    expect(noteField).toHaveValue("Car serviced");
     expect(notes()).toContain(restoredNote);
     expect(notes()).not.toContain(restored);
-    expect(screen.getByText("0 of 5 checked")).toBeInTheDocument();
+    expect(within(reloaded).getByText("0 of 5 checked")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+    fireEvent.click(
+      within(reloaded).getByRole("button", { name: "Start again" }),
+    );
 
-    expect(field("Note")).toHaveValue("");
+    expect(noteField).toHaveValue("");
     expect(notes()).not.toContain(restoredNote);
     expect(sessionStorage).toHaveLength(0);
   });
@@ -1202,20 +1256,23 @@ describe("MonthEnd", () => {
   // brings the kept note back; and the kept note typed back keeps
   // nothing, since it is the field as it opened.
   it("restores a note typed over the kept one, starts again onto the kept note, and keeps nothing once it is typed back", () => {
-    const view = drawWorksheet(updating);
+    const view = drawWorksheet({ ...updating, accounts: [isa] });
     fireEvent.change(field("Note"), { target: { value: "Boiler" } });
 
-    reload(view, updating);
+    const reloaded = reload(view, { ...updating, accounts: [isa] });
+    const noteField = field("Note", reloaded);
 
-    expect(field("Note")).toHaveValue("Boiler");
+    expect(noteField).toHaveValue("Boiler");
     expect(notes()).toContain(restoredNote);
 
-    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+    fireEvent.click(
+      within(reloaded).getByRole("button", { name: "Start again" }),
+    );
 
-    expect(field("Note")).toHaveValue(boiler);
+    expect(noteField).toHaveValue(boiler);
 
-    fireEvent.change(field("Note"), { target: { value: "Boiler" } });
-    fireEvent.change(field("Note"), { target: { value: boiler } });
+    fireEvent.change(noteField, { target: { value: "Boiler" } });
+    fireEvent.change(noteField, { target: { value: boiler } });
 
     expect(sessionStorage).toHaveLength(0);
   });
@@ -1253,11 +1310,12 @@ describe("MonthEnd", () => {
       }),
     );
 
-    openWorksheet();
+    const sheet = openWorksheet({ accounts: [isa] });
+    const noteField = field("Note", sheet);
 
-    expect(field("Stocks & shares ISA")).toHaveValue("£275,000");
-    expect(field("Note")).toHaveValue(shown);
-    expect(field("Note")).toHaveAccessibleDescription(
+    expect(field("Stocks & shares ISA", sheet)).toHaveValue("£275,000");
+    expect(noteField).toHaveValue(shown);
+    expect(noteField).toHaveAccessibleDescription(
       `${keptWith("September")}${error}`,
     );
     expect(notes()).toContain(over);
@@ -1266,12 +1324,13 @@ describe("MonthEnd", () => {
   // The server cannot read the tab, so it and the hydration draw the
   // note kept, and the note typed over it lands in the render after.
   it("draws the note kept on the server and through hydration, then the draft's", () => {
-    const { unmount } = drawWorksheet(updating);
+    const isaUpdating = { ...opening, ...updating, accounts: [isa] };
+    const { unmount } = drawWorksheet({ ...updating, accounts: [isa] });
     fireEvent.change(field("Note"), { target: { value: "Boiler" } });
     unmount();
 
     // eslint-disable-next-line testing-library/render-result-naming-convention -- renderToString returns a string, not a Testing Library render result
-    const markup = renderToString(<MonthEnd {...opening} {...updating} />);
+    const markup = renderToString(<MonthEnd {...isaUpdating} />);
 
     expect(markup).toContain(`value="${boiler}"`);
     expect(markup).not.toContain('value="Boiler"');
@@ -1279,10 +1338,7 @@ describe("MonthEnd", () => {
     const container = document.createElement("div");
     container.innerHTML = markup;
     document.body.append(container);
-    render(<MonthEnd {...opening} {...updating} />, {
-      container,
-      hydrate: true,
-    });
+    render(<MonthEnd {...isaUpdating} />, { container, hydrate: true });
 
     expect(field("Note")).toHaveValue("Boiler");
   });
@@ -1291,17 +1347,21 @@ describe("MonthEnd", () => {
   // reload, and switching to a month with no kept note drops the empty
   // draft rather than leaving a phantom draft behind.
   it("restores a cleared kept note on reload and leaves no phantom draft when switching months", () => {
-    const view = drawWorksheet(updating);
+    const view = drawWorksheet({ ...updating, accounts: [isa] });
     fireEvent.change(field("Note"), { target: { value: "" } });
 
-    reload(view, updating);
+    const reloaded = reload(view, { ...updating, accounts: [isa] });
+    const noteField = field("Note", reloaded);
 
-    expect(field("Note")).toHaveValue("");
+    expect(noteField).toHaveValue("");
     expect(notes()).toContain(restoredNote);
 
-    fireEvent.change(select("Month"), { target: { value: "6" } });
+    fireEvent.change(
+      within(reloaded).getByRole("combobox", { name: "Month" }),
+      { target: { value: "6" } },
+    );
 
-    expect(field("Note")).toHaveValue("");
+    expect(noteField).toHaveValue("");
     expect(sessionStorage).toHaveLength(0);
     expect(notes()).not.toContain(restoredNote);
   });
@@ -1323,20 +1383,27 @@ describe("MonthEnd", () => {
         },
       },
     };
-    const sheet = openWorksheet({ latest: { month: august }, portfolio });
+    const sheet = openWorksheet({
+      accounts: [pension],
+      latest: { month: august },
+      portfolio,
+    });
+    const noteField = field("Note", sheet);
 
     fireEvent.click(
       within(sheet).getByRole("button", {
         name: "Use £401,250 for Workplace pension",
       }),
     );
-    fireEvent.change(field("Note"), { target: { value: "Car serviced" } });
+    fireEvent.change(noteField, { target: { value: "Car serviced" } });
     expect(within(sheet).getByRole("status")).toBeEmptyDOMElement();
 
-    fireEvent.change(select("Month"), { target: { value: "6" } });
+    fireEvent.change(within(sheet).getByRole("combobox", { name: "Month" }), {
+      target: { value: "6" },
+    });
 
-    expect(field("Workplace pension")).not.toHaveValue("£401,250");
-    expect(field("Note")).toHaveValue("Car serviced");
+    expect(field("Workplace pension", sheet)).not.toHaveValue("£401,250");
+    expect(noteField).toHaveValue("Car serviced");
     expect(within(sheet).getByRole("status")).toHaveTextContent(
       "Clear the note to close July 2026",
     );

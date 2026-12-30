@@ -1,14 +1,10 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import type { RenderResult } from "@testing-library/react";
+
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRouter } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Kept } from "@/data/household";
+import type { Household, Kept } from "@/data/household";
 import type { PortfolioFeed } from "@/data/portfolio";
 import type { KeptPoint } from "@/data/progress";
 import type { Portfolio, Target, Targets } from "@/data/targets";
@@ -16,6 +12,7 @@ import type { KeptClose, Landed, Landing } from "@/lib/landed";
 import type { Moved } from "@/lib/moved";
 
 import { closeBalances } from "@/actions/accounts";
+import { TrackRecord } from "@/components/app/organisms/track-record";
 import { soundKept } from "@/data/household";
 import { kept } from "@/data/household.fixture";
 import { house, houseLoan } from "@/data/houses.fixture";
@@ -47,6 +44,21 @@ type OwnedFeed = NonNullable<Awaited<ReturnType<typeof getPortfolioFeed>>>;
 // a synced owned portfolio file.
 const syncedTargets: Targets = { ...targets, portfolios: [] };
 const syncedKept: Kept = { ...kept, targets: syncedTargets };
+const householdCache = new WeakMap<Kept, Household>();
+
+function householdOf(held: Kept): Household {
+  const cached = householdCache.get(held);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const computed = soundKept(held).household;
+  householdCache.set(held, computed);
+  return computed;
+}
+
+function resolvedOf(overrides: Partial<Household>): Household {
+  return { ...householdOf(syncedKept), ...overrides };
+}
 
 // The reference household as the close of July 2026 left it.
 const july: Kept = {
@@ -84,6 +96,14 @@ const moved: Moved = {
     { groups: ["rates"], standing: { liquid: 580_000, retired: 2053 } },
     { groups: ["changes"], standing: { liquid: 590_500, retired: 2053 } },
   ],
+};
+
+const minimalMoved: Moved = {
+  ...moved,
+  balances: { ...moved.balances, now: 900_000, unchecked: 0 },
+  invested: 0,
+  now: moved.expected,
+  steps: [],
 };
 
 // Where the invested balances landed since July's close, invented: a
@@ -133,10 +153,14 @@ const julyClosed = Object.assign(Promise.resolve(julyCloses), {
 
 // The bars beneath the rows of what moved, top to bottom, each the place
 // and width of a step's bar, where it has one, and its pin's place.
-function bars(): string[][] {
-  return within(
-    screen.getByRole("table", { name: "What moved the plan, worked out" }),
-  )
+function bars(box?: HTMLElement): string[][] {
+  const table =
+    box === undefined
+      ? screen.getByRole("table", { name: "What moved the plan, worked out" })
+      : within(box).getByRole("table", {
+          name: "What moved the plan, worked out",
+        });
+  return within(table)
     .queryAllByText(bySlot("step-bar"), { suggest: false })
     .map((bar) => [
       ...within(bar)
@@ -147,15 +171,17 @@ function bars(): string[][] {
 }
 
 // The caption of what moved.
-function caption(): null | string {
-  return within(screen.getByRole("region", { name: "What moved" })).getByText(
-    /^Since the close of/u,
-  ).textContent;
+function caption(
+  region: HTMLElement = screen.getByRole("region", { name: "What moved" }),
+): null | string {
+  return within(region).getByText(/^Since the close of/u).textContent;
 }
 
 // The line beneath a row of what moved, which describes its name.
-function detail(name: string): HTMLElement {
-  return screen.getByRole("rowheader", { name });
+function detail(name: string, box?: HTMLElement): HTMLElement {
+  return (box === undefined ? screen : within(box)).getByRole("rowheader", {
+    name,
+  });
 }
 
 // A stored owned portfolio feed consistent with syncedTargets, fresh
@@ -210,8 +236,10 @@ function landing(): {
 }
 
 // The links of the trades' card, each its name and where it goes.
-function links(): (null | string)[][] {
-  return within(screen.getByRole("region", { name: "Trades" }))
+function links(
+  card: HTMLElement = screen.getByRole("region", { name: "Trades" }),
+): (null | string)[][] {
+  return within(card)
     .getAllByRole("link")
     .map((link) => [link.textContent, link.getAttribute("href")]);
 }
@@ -228,8 +256,10 @@ function notedOn(note: string): Kept {
 }
 
 // The notes beneath what moved.
-function notes(): (null | string)[] {
-  return within(screen.getByRole("region", { name: "What moved" }))
+function notes(
+  region: HTMLElement = screen.getByRole("region", { name: "What moved" }),
+): (null | string)[] {
+  return within(region)
     .getAllByRole("paragraph")
     .map((note) => note.textContent);
 }
@@ -245,6 +275,7 @@ async function renderClose({
   day = "2026-09-15",
   household = syncedKept,
   portfolio,
+  resolved,
   scenario = null,
   since = { balances: null, before: saved(july), now: kept },
 }: {
@@ -253,11 +284,12 @@ async function renderClose({
   readonly day?: string;
   readonly household?: Kept;
   readonly portfolio?: null | OwnedFeed;
+  readonly resolved?: Household;
   readonly scenario?: null | string;
   readonly since?: Awaited<ReturnType<typeof getSinceClose>>;
-} = {}): Promise<void> {
+} = {}): Promise<RenderResult> {
   vi.useFakeTimers({ now: new Date(`${day}T12:00:00Z`), toFake: ["Date"] });
-  vi.mocked(getHousehold).mockResolvedValue(soundKept(household).household);
+  vi.mocked(getHousehold).mockResolvedValue(resolved ?? householdOf(household));
   vi.mocked(getOpened).mockResolvedValue(
     scenario === null ? null : { isKept: true, name: scenario },
   );
@@ -267,14 +299,18 @@ async function renderClose({
     vi.mocked(getPortfolioFeed).mockResolvedValue(portfolio);
   }
   const page = await Close({ searchParams: Promise.resolve(address) });
-  render(page);
+  return render(page);
 }
 
 // The rows of what moved, each its name and its figures.
-function rows(): (null | string)[][] {
-  return within(
-    screen.getByRole("table", { name: "What moved the plan, worked out" }),
-  )
+function rows(box?: HTMLElement): (null | string)[][] {
+  const table =
+    box === undefined
+      ? screen.getByRole("table", { name: "What moved the plan, worked out" })
+      : within(box).getByRole("table", {
+          name: "What moved the plan, worked out",
+        });
+  return within(table)
     .getAllByRole("row")
     .slice(1)
     .map((row) => [
@@ -286,8 +322,10 @@ function rows(): (null | string)[][] {
 }
 
 // The lines of the trades' card.
-function trades(): (null | string)[] {
-  return within(screen.getByRole("region", { name: "Trades" }))
+function trades(
+  card: HTMLElement = screen.getByRole("region", { name: "Trades" }),
+): (null | string)[] {
+  return within(card)
     .getAllByRole("paragraph")
     .map((line) => line.textContent);
 }
@@ -324,11 +362,19 @@ function withUnmappedCategory(
 
 describe("Close", () => {
   beforeEach(() => {
-    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
     vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
     vi.mocked(movedSince).mockReturnValue(moved);
     vi.mocked(landedSince).mockReturnValue({ landed: null, passed: [] });
     vi.mocked(standingOf).mockReturnValue(atSixtyOne);
+    vi.mocked(useRouter).mockReturnValue({
+      back: vi.fn<() => void>(),
+      bfcacheId: "",
+      forward: vi.fn<() => void>(),
+      prefetch: vi.fn<() => void>(),
+      push: vi.fn<() => void>(),
+      refresh: vi.fn<() => void>(),
+      replace,
+    });
   });
 
   afterEach(() => {
@@ -378,38 +424,42 @@ describe("Close", () => {
     expect(within(balances).getByText("£902,140")).toBeInTheDocument();
 
     const what = screen.getByRole("region", { name: "What moved" });
-    expect(caption()).toBe(
+    expect(caption(what)).toBe(
       "Since the close of July 2026, taking the balances first, then the rates, then your changes",
     );
     expect(
       within(what).getByRole("columnheader", { name: "Liquid at 61" }),
     ).toBeInTheDocument();
-    expect(rows()).toStrictEqual([
+    expect(rows(what)).toStrictEqual([
       ["As the month end expected", "61", "£600,000"],
       ["Balances against the plan", "Unchanged", "+£5,000"],
       ["Rates and their sources", "Unchanged", "−£25,000"],
       ["Your changes", "Unchanged", "+£10,500"],
       ["Now", "61", "£590,500"],
     ]);
-    expect(detail("As the month end expected")).toHaveAccessibleDescription(
+    expect(
+      detail("As the month end expected", what),
+    ).toHaveAccessibleDescription(
       "July 2026's balances carried 1 month on as the plan expected",
     );
-    expect(detail("Balances against the plan")).toHaveAccessibleDescription(
+    expect(
+      detail("Balances against the plan", what),
+    ).toHaveAccessibleDescription(
       "£2,140 above what was expected · £1,500 paid in · £3,000 moved · 1 balance left unchecked",
     );
-    expect(detail("Rates and their sources")).toHaveAccessibleDescription(
+    expect(detail("Rates and their sources", what)).toHaveAccessibleDescription(
       "Rates typed, BlackRock CMA · Glide path",
     );
-    expect(detail("Your changes")).toHaveAccessibleDescription(
+    expect(detail("Your changes", what)).toHaveAccessibleDescription(
       "Accounts, Income & expenses",
     );
-    expect(notes()).toStrictEqual([
+    expect(notes(what)).toStrictEqual([
       "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
       "Each bar runs from where the row above left the liquid worth at 61 to the dot where its own row leaves it, on a scale from the lowest it reaches, £580,000, to the highest, £605,000.",
     ]);
     // £580,000 to £605,000: the expected £600,000 at 80%, then each step
     // from where the row above left it to its own pin, and now at 42%.
-    expect(bars()).toStrictEqual([
+    expect(bars(what)).toStrictEqual([
       ["80%"],
       ["80% 20%", "100%"],
       ["0% 100%", "0%"],
@@ -417,10 +467,11 @@ describe("Close", () => {
       ["42%"],
     ]);
 
-    expect(trades()).toStrictEqual([
+    const tradesCard = screen.getByRole("region", { name: "Trades" });
+    expect(trades(tradesCard)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
     ]);
-    expect(links()).toStrictEqual([
+    expect(links(tradesCard)).toStrictEqual([
       ["Work out trades for £1,250", "/cogitator?amount=1250&from=2026-08"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -455,15 +506,17 @@ describe("Close", () => {
   // its pension none; its allocation lists only the brokerage account.
   it("offers trades for the cash each account the allocation lists holds uninvested, in that account", async () => {
     await renderClose({
-      household: { ...kept, targets: { ...targets, portfolios } },
       portfolio: feedOf({ portfolios }),
+      resolved: resolvedOf({ targets: { ...targets, portfolios } }),
     });
 
-    expect(trades()).toStrictEqual([
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
       "The portfolio holds £1,830 in Stocks & shares ISA, £64 in Brokerage uninvested.",
     ]);
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       [
         "Work out trades for £64 in Brokerage",
         "/cogitator?account=Brokerage&amount=64&from=2026-08",
@@ -474,14 +527,16 @@ describe("Close", () => {
 
   it("offers what the plan paid in where the file gave no account's cash", async () => {
     await renderClose({
-      household: { ...kept, targets: { ...targets, portfolios: [] } },
       portfolio: feedOf({ portfolios: [] }),
+      resolved: resolvedOf({ targets: { ...targets, portfolios: [] } }),
     });
 
-    expect(trades()).toStrictEqual([
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
     ]);
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       ["Work out trades for £1,250", "/cogitator?amount=1250&from=2026-08"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -491,7 +546,7 @@ describe("Close", () => {
     render(
       <CloseScreen
         closes={null}
-        household={soundKept(kept).household}
+        household={householdOf(kept)}
         isInScenario={false}
         isUpdating={false}
         month={{ month: 7, year: 2026 }}
@@ -507,10 +562,12 @@ describe("Close", () => {
       />,
     );
 
-    expect(trades()).toStrictEqual([
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
     ]);
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       ["Work out trades for £1,250", "/cogitator?amount=1250&from=2026-08"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -529,56 +586,58 @@ describe("Close", () => {
       }),
     );
     await renderClose({
-      household: {
-        ...kept,
-        targets: { ...targets, categories: withoutAccounts, portfolios },
-      },
       portfolio: feedOf({ categories: withoutAccounts, portfolios }),
+      resolved: resolvedOf({
+        targets: { ...targets, categories: withoutAccounts, portfolios },
+      }),
     });
 
-    expect(trades()).toContain(
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toContain(
       "The portfolio holds £1,830 in Stocks & shares ISA, £64 in Brokerage uninvested.",
     );
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   it("offers no account's cash where none holds any uninvested", async () => {
     const zeroCash = portfolios.map((each) => ({ ...each, cash: 0 }));
     await renderClose({
-      household: { ...kept, targets: { ...targets, portfolios: zeroCash } },
       portfolio: feedOf({ portfolios: zeroCash }),
+      resolved: resolvedOf({ targets: { ...targets, portfolios: zeroCash } }),
     });
 
-    expect(trades()).toContain("The portfolio holds no cash uninvested.");
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toContain("The portfolio holds no cash uninvested.");
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   // File saved before August's cut whose quotes reach the cut advances
   // importedOn on sync, so pre-cut household targets are unsynced.
   it("asks to sync when cut-day quotes outdate pre-cut saved targets even if the file was saved before the cut", async () => {
     await renderClose({
-      household: {
-        ...kept,
-        targets: { ...targets, importedOn: "2026-08-24", portfolios },
-      },
       portfolio: feedOf({
         latestQuoteDate: "2026-08-25",
         latestTransactionDate: "2026-08-24",
         portfolios,
         savedOn: "2026-08-24",
       }),
+      resolved: resolvedOf({
+        targets: { ...targets, importedOn: "2026-08-24", portfolios },
+      }),
     });
 
     const card = screen.getByRole("region", { name: "Trades" });
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
       "Sync the latest portfolio file before working out trades.",
     ]);
     expect(
       within(card).getByRole("button", { name: "Sync from Portfolio" }),
     ).toBeEnabled();
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   // File saved on August's cut whose quotes and transactions both
@@ -586,28 +645,27 @@ describe("Close", () => {
   // reporting a false sync mismatch.
   it("treats a cut-day save with pre-cut quotes and transactions as stale rather than unsynced", async () => {
     await renderClose({
-      household: {
-        ...kept,
-        targets: { ...targets, importedOn: "2026-08-20", portfolios },
-      },
       portfolio: feedOf({
         latestQuoteDate: "2026-08-24",
         latestTransactionDate: "2026-08-20",
         portfolios,
         savedOn: "2026-08-25",
       }),
+      resolved: resolvedOf({
+        targets: { ...targets, importedOn: "2026-08-20", portfolios },
+      }),
     });
 
     const card = screen.getByRole("region", { name: "Trades" });
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
       "Quotes to 24 Aug 2026 · Last transaction 20 Aug 2026. Update on Portfolio for 25 Aug 2026 first.",
     ]);
     expect(
       within(card).queryByRole("button", { name: "Sync from Portfolio" }),
     ).not.toBeInTheDocument();
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       ["Update on Portfolio", "/portfolio"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -616,11 +674,13 @@ describe("Close", () => {
   it("guides to upload a portfolio file on Portfolio when none is stored", async () => {
     await renderClose({ portfolio: null });
 
-    expect(trades()).toStrictEqual([
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
       "Upload a portfolio file on Portfolio first.",
     ]);
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       ["Upload on Portfolio", "/portfolio"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -636,17 +696,16 @@ describe("Close", () => {
     });
 
     const card = screen.getByRole("region", { name: "Trades" });
+    const caution = within(card).getByRole("note");
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
     ]);
-    expect(within(card).getByRole("note")).toHaveTextContent(
-      "Portfolio targets could not be read",
-    );
-    expect(within(card).getByRole("note")).toHaveTextContent(
+    expect(caution).toHaveTextContent("Portfolio targets could not be read");
+    expect(caution).toHaveTextContent(
       "The file has no Asset Allocation taxonomy, only none",
     );
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       ["Open Portfolio", "/portfolio"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -657,23 +716,23 @@ describe("Close", () => {
   it("asks to update on Portfolio where the file's quotes are before the month closed was cut", async () => {
     await renderClose({
       day: "2026-10-15",
-      household: {
-        ...syncedKept,
-        asOf: { month: 8, year: 2026 },
+      resolved: resolvedOf({
         points: [
           ...kept.points,
           ...kept.points
             .slice(-1)
             .map((point) => ({ ...point, month: { month: 8, year: 2026 } })),
         ],
-      },
+      }),
     });
 
-    expect(trades()).toStrictEqual([
+    const card = screen.getByRole("region", { name: "Trades" });
+
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in September 2026.",
       "Quotes to 25 Aug 2026 · Last transaction 24 Aug 2026. Update on Portfolio for 25 Sep 2026 first.",
     ]);
-    expect(links()).toStrictEqual([
+    expect(links(card)).toStrictEqual([
       ["Update on Portfolio", "/portfolio"],
       ["Choose an amount", "/cogitator"],
     ]);
@@ -681,18 +740,18 @@ describe("Close", () => {
 
   it("asks to sync the portfolio file where no targets are saved yet, over the months since the close before", async () => {
     vi.mocked(movedSince).mockReturnValue({ ...moved, months: 3 });
-    await renderClose({ household: { ...kept, targets: null } });
+    await renderClose({ resolved: resolvedOf({ targets: null }) });
 
     const card = screen.getByRole("region", { name: "Trades" });
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in the 3 months to August 2026.",
       "Sync the latest portfolio file before working out trades.",
     ]);
     expect(
       within(card).getByRole("button", { name: "Sync from Portfolio" }),
     ).toBeEnabled();
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   it("asks to sync when the fresh portfolio file's categories differ from the household's saved targets", async () => {
@@ -706,43 +765,42 @@ describe("Close", () => {
 
     const card = screen.getByRole("region", { name: "Trades" });
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
       "Sync the latest portfolio file before working out trades.",
     ]);
     expect(
       within(card).getByRole("button", { name: "Sync from Portfolio" }),
     ).toBeEnabled();
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   it("asks to sync when the file was saved on or after the month's cut while saved targets predate it", async () => {
     await renderClose({
-      household: {
-        ...syncedKept,
-        targets: { ...syncedTargets, importedOn: "2026-08-20" },
-      },
       portfolio: feedOf({ savedOn: "2026-08-25" }),
+      resolved: resolvedOf({
+        targets: { ...syncedTargets, importedOn: "2026-08-20" },
+      }),
     });
 
     const card = screen.getByRole("region", { name: "Trades" });
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
       "Sync the latest portfolio file before working out trades.",
     ]);
     expect(
       within(card).getByRole("button", { name: "Sync from Portfolio" }),
     ).toBeEnabled();
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   it("disables Sync from Portfolio with a caution when live CMA rates block syncing an unmapped category", async () => {
     await renderClose({
-      household: { ...syncedKept, rateSet: "cma" },
       portfolio: feedOf({
         categories: withUnmappedCategory(syncedTargets.categories),
       }),
+      resolved: resolvedOf({ rateSet: "cma" }),
     });
 
     const card = screen.getByRole("region", { name: "Trades" });
@@ -751,7 +809,7 @@ describe("Close", () => {
     });
     const caution = within(card).getByRole("note");
 
-    expect(trades()).toStrictEqual([
+    expect(trades(card)).toStrictEqual([
       "The plan paid £1,250 into the ISAs and GIA in August 2026.",
     ]);
     expect(caution).toHaveTextContent("Target allocation could not be synced");
@@ -762,7 +820,7 @@ describe("Close", () => {
     expect(syncButton).toHaveAccessibleDescription(
       /this allocation cannot be synced while the plan runs on the CMA's rates/u,
     );
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   // Nothing moved: the title says the month went to plan, the meta line
@@ -778,6 +836,9 @@ describe("Close", () => {
     });
     await renderClose();
 
+    const what = screen.getByRole("region", { name: "What moved" });
+    const card = screen.getByRole("region", { name: "Trades" });
+
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "August went to plan; retirement still at 61",
     );
@@ -785,16 +846,16 @@ describe("Close", () => {
       screen.getByText("September closes from 25 September"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/left as it stood$/)).not.toBeInTheDocument();
-    expect(rows().map(([name]) => name)).toStrictEqual([
+    expect(rows(what).map(([name]) => name)).toStrictEqual([
       "As the month end expected",
       "Now",
     ]);
-    expect(caption()).toBe("Since the close of July 2026");
-    expect(bars()).toStrictEqual([]);
-    expect(trades()).toStrictEqual([
+    expect(caption(what)).toBe("Since the close of July 2026");
+    expect(bars(what)).toStrictEqual([]);
+    expect(trades(card)).toStrictEqual([
       "The plan paid nothing into the ISAs and GIA in August 2026.",
     ]);
-    expect(links()).toStrictEqual([["Choose an amount", "/cogitator"]]);
+    expect(links(card)).toStrictEqual([["Choose an amount", "/cogitator"]]);
   });
 
   // The balances behind plan and folded into the changes, with nothing
@@ -812,21 +873,23 @@ describe("Close", () => {
     });
     await renderClose();
 
+    const what = screen.getByRole("region", { name: "What moved" });
+
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "August closed £2,000 behind plan; retirement still at 61",
     );
-    expect(rows()[1]).toStrictEqual([
+    expect(rows(what)[1]).toStrictEqual([
       "Balances against the plan and your changes",
       "Unchanged",
       "−£9,500",
     ]);
     expect(
-      detail("Balances against the plan and your changes"),
+      detail("Balances against the plan and your changes", what),
     ).toHaveAccessibleDescription(
       "£2,000 below what was expected · £1,500 paid in · £3,000 moved · Accounts, Income & expenses",
     );
-    expect(caption()).toBe("Since the close of July 2026");
-    expect(bars()).toStrictEqual([]);
+    expect(caption(what)).toBe("Since the close of July 2026");
+    expect(bars(what)).toStrictEqual([]);
   });
 
   // The balances and the rates each moved the plan, but by nothing, as
@@ -842,13 +905,15 @@ describe("Close", () => {
     });
     await renderClose();
 
-    expect(rows().slice(1, -1)).toStrictEqual([
+    const what = screen.getByRole("region", { name: "What moved" });
+
+    expect(rows(what).slice(1, -1)).toStrictEqual([
       ["Balances against the plan", "Unchanged", "£0"],
       ["Rates and their sources", "Unchanged", "£0"],
     ]);
-    expect(caption()).toBe("Since the close of July 2026");
-    expect(bars()).toStrictEqual([]);
-    expect(notes()).toStrictEqual([
+    expect(caption(what)).toBe("Since the close of July 2026");
+    expect(bars(what)).toStrictEqual([]);
+    expect(notes(what)).toStrictEqual([
       "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
     ]);
   });
@@ -877,12 +942,14 @@ describe("Close", () => {
       });
       await renderClose();
 
+      const what = screen.getByRole("region", { name: "What moved" });
+
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
         title,
       );
-      expect(rows()[1]?.[1]).toBe(step);
-      expect(bars()).toStrictEqual([]);
-      expect(notes()).toStrictEqual([
+      expect(rows(what)[1]?.[1]).toBe(step);
+      expect(bars(what)).toStrictEqual([]);
+      expect(notes(what)).toStrictEqual([
         "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
         "Where a row moves retirement, the liquid worth is still read at 61, so that row's figure also takes in the drawing on the savings starting sooner, later or not at all.",
       ]);
@@ -905,10 +972,12 @@ describe("Close", () => {
     });
     await renderClose();
 
+    const what = screen.getByRole("region", { name: "What moved" });
+
     expect(
-      screen.getByRole("columnheader", { name: "Liquid at 85" }),
+      within(what).getByRole("columnheader", { name: "Liquid at 85" }),
     ).toBeInTheDocument();
-    expect(notes()).toStrictEqual([
+    expect(notes(what)).toStrictEqual([
       "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
       "The month end expected the plan to run to 91, but it now ends at 85, so every row reads the liquid worth at 85.",
       "Each bar runs from where the row above left the liquid worth at 85 to the dot where its own row leaves it, on a scale from the lowest it reaches, £600,000, to the highest, £640,000.",
@@ -930,10 +999,12 @@ describe("Close", () => {
     });
     await renderClose();
 
+    const what = screen.getByRole("region", { name: "What moved" });
+
     expect(
-      screen.getByRole("columnheader", { name: "Liquid at 58" }),
+      within(what).getByRole("columnheader", { name: "Liquid at 58" }),
     ).toBeInTheDocument();
-    expect(notes()).toStrictEqual([
+    expect(notes(what)).toStrictEqual([
       "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
       "The month end expected retirement at 61, but the plan now ends at 58, so every row reads the liquid worth at 58.",
       "Each bar runs from where the row above left the liquid worth at 58 to the dot where its own row leaves it, on a scale from the lowest it reaches, £450,000, to the highest, £610,000.",
@@ -957,15 +1028,17 @@ describe("Close", () => {
     });
     await renderClose();
 
+    const what = screen.getByRole("region", { name: "What moved" });
+
     expect(
-      screen.getByRole("columnheader", { name: "Liquid at 34" }),
+      within(what).getByRole("columnheader", { name: "Liquid at 34" }),
     ).toBeInTheDocument();
-    expect(rows()[0]).toStrictEqual([
+    expect(rows(what)[0]).toStrictEqual([
       "As the month end expected",
       "30",
       "£112,000",
     ]);
-    expect(notes()).toStrictEqual([
+    expect(notes(what)).toStrictEqual([
       "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
       "The month end expected retirement at 30, but the plan starts at 34, so every row reads the liquid worth at 34.",
     ]);
@@ -982,15 +1055,17 @@ describe("Close", () => {
     });
     await renderClose();
 
+    const tableRows = rows();
+
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "August's close brought retirement within reach, at 63",
     );
-    expect(rows()[0]).toStrictEqual([
+    expect(tableRows[0]).toStrictEqual([
       "As the month end expected",
       "Never",
       "£600,000",
     ]);
-    expect(rows()[1]?.[1]).toBe("Now at 63");
+    expect(tableRows[1]?.[1]).toBe("Now at 63");
   });
 
   it("says a retirement still out of reach", async () => {
@@ -1009,7 +1084,11 @@ describe("Close", () => {
   // August's point keeps an invented note: it is read back beneath the
   // balances August's close set, after what they come to.
   it("reads the note the month closed keeps back beneath its balances", async () => {
-    await renderClose({ household: notedOn("Boiler replaced from savings") });
+    await renderClose({
+      resolved: resolvedOf({
+        points: notedOn("Boiler replaced from savings").points,
+      }),
+    });
 
     expect(
       within(screen.getByRole("region", { name: "Balances on 25 Aug 2026" }))
@@ -1035,7 +1114,9 @@ describe("Close", () => {
   // note is read back beneath why.
   it("reads the note back beneath why there is nothing to compare with", async () => {
     await renderClose({
-      household: notedOn("Boiler replaced from savings"),
+      resolved: resolvedOf({
+        points: notedOn("Boiler replaced from savings").points,
+      }),
       since: null,
     });
 
@@ -1051,7 +1132,10 @@ describe("Close", () => {
   it("opens the worksheet's note on the note the month closed keeps while the balances are updated", async () => {
     await renderClose({
       address: { update: "" },
-      household: notedOn("Boiler replaced from savings"),
+      resolved: resolvedOf({
+        accounts: [],
+        points: notedOn("Boiler replaced from savings").points,
+      }),
     });
 
     expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue(
@@ -1105,7 +1189,10 @@ describe("Close", () => {
   // August is closed, and its balances are opened again, on August,
   // with the way back to what moved; nothing is compared meanwhile.
   it("opens the worksheet again on the month closed while the balances are updated", async () => {
-    await renderClose({ address: { update: "" } });
+    await renderClose({
+      address: { update: "" },
+      resolved: resolvedOf({ accounts: [] }),
+    });
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "August is closed",
@@ -1137,19 +1224,23 @@ describe("Close", () => {
     vi.mocked(closeBalances).mockResolvedValue(
       saved({ asOf: { month: 7, year: 2026 }, isRecorded: false }),
     );
-    await renderClose({ address: { update: "" } });
+    await renderClose({
+      address: { update: "" },
+      resolved: resolvedOf({ accounts: [] }),
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(replace).toHaveBeenCalledExactlyOnceWith("/close");
+    await act(async () => {
+      await Promise.resolve();
     });
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/close");
   });
 
   // July's close kept past the rules, with no balances to read either;
   // then read, but refused moved on.
   it("says why the close before the latest cannot be read, or moved on, now", async () => {
-    await renderClose({
+    const view = await renderClose({
       since: {
         balances: null,
         before: refused("A rule since tightened"),
@@ -1163,6 +1254,7 @@ describe("Close", () => {
       ),
     ).toBeInTheDocument();
 
+    view.unmount();
     vi.mocked(movedSince).mockImplementation(() => {
       throw new Refusal("A rule the month end breaks");
     });
@@ -1192,25 +1284,25 @@ describe("Close", () => {
       since: { balances, before: refused("A rule since tightened"), now: kept },
     });
 
+    const what = screen.getByRole("region", { name: "What moved" });
+
     expect(movedOver).toHaveBeenCalledExactlyOnceWith(balances, kept);
     expect(movedSince).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "August closed £2,140 ahead of plan; retirement still at 61",
     );
-    expect(rows()).toStrictEqual([
+    expect(rows(what)).toStrictEqual([
       ["As the month end expected", "61", "£600,000"],
       ["Balances against the plan", "Unchanged", "+£5,000"],
       ["Now", "61", "£605,000"],
     ]);
-    expect(detail("As the month end expected")).toHaveAccessibleDescription(
+    expect(
+      detail("As the month end expected", what),
+    ).toHaveAccessibleDescription(
       "July 2026's balances carried 1 month on as today's plan expects",
     );
-    expect(bars()).toStrictEqual([]);
-    expect(
-      within(screen.getByRole("region", { name: "What moved" }))
-        .getAllByRole("paragraph")
-        .map((note) => note.textContent),
-    ).toStrictEqual([
+    expect(bars(what)).toStrictEqual([]);
+    expect(notes(what)).toStrictEqual([
       "The close before August's was kept in a form this app cannot read, so its balances are carried on by today's plan, rates and your changes since included: without that close's plan, what they moved cannot be told apart.",
       "Each row is worked out after the ones above it. Liquid net worth leaves out the property, the vehicles and a pension its owner cannot yet draw, in today's money.",
     ]);
@@ -1219,7 +1311,10 @@ describe("Close", () => {
   // On Friday 25 September September is cut, and the latest point is
   // August's.
   it("opens the worksheet on the month that is due from its cut until it is closed", async () => {
-    await renderClose({ day: "2026-09-25" });
+    await renderClose({
+      day: "2026-09-25",
+      resolved: resolvedOf({ accounts: [] }),
+    });
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "September isn't closed yet",
@@ -1241,7 +1336,10 @@ describe("Close", () => {
   // Portfolio are offered ahead of the Month field; the default August
   // portfolio feed is stale against September's cut.
   it("heads the worksheet with the sources its balances rest on, to pull first", async () => {
-    await renderClose({ day: "2026-09-25" });
+    await renderClose({
+      day: "2026-09-25",
+      resolved: resolvedOf({ accounts: [] }),
+    });
 
     const sources = within(
       screen.getByRole("region", { name: "Balances on 25 Sep 2026" }),
@@ -1263,7 +1361,11 @@ describe("Close", () => {
   });
 
   it("shows Portfolio as not uploaded yet in Sources before a portfolio file is stored", async () => {
-    await renderClose({ day: "2026-09-25", portfolio: null });
+    await renderClose({
+      day: "2026-09-25",
+      portfolio: null,
+      resolved: resolvedOf({ accounts: [] }),
+    });
 
     const portfolioGroup = within(
       screen.getByRole("region", { name: "Sources" }),
@@ -1285,6 +1387,7 @@ describe("Close", () => {
         latestTransactionDate: "2026-09-24",
         savedOn: "2026-09-25",
       }),
+      resolved: resolvedOf({ accounts: [] }),
     });
 
     const portfolioGroup = within(
@@ -1304,11 +1407,7 @@ describe("Close", () => {
   it("offers house prices to pull where the household lists its house, not pulled yet", async () => {
     await renderClose({
       day: "2026-09-25",
-      household: {
-        ...kept,
-        accounts: [...kept.accounts.slice(0, 3), house, houseLoan],
-        housePrices: null,
-      },
+      resolved: resolvedOf({ accounts: [house, houseLoan], housePrices: null }),
     });
 
     expect(
@@ -1326,7 +1425,10 @@ describe("Close", () => {
   // month the worksheet opens on, and a month has been due since
   // September was cut.
   it("says a month has been due since the month after the latest point's was cut", async () => {
-    await renderClose({ day: "2026-11-15" });
+    await renderClose({
+      day: "2026-11-15",
+      resolved: resolvedOf({ accounts: [] }),
+    });
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "October isn't closed yet",
@@ -1335,7 +1437,7 @@ describe("Close", () => {
   });
 
   it("opens the worksheet on a household with no point yet, saying no month is closed yet", async () => {
-    await renderClose({ household: { ...kept, points: [] } });
+    await renderClose({ resolved: resolvedOf({ accounts: [], points: [] }) });
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "August isn't closed yet",
@@ -1362,31 +1464,33 @@ describe("Close", () => {
 describe("Where the invested balances landed", () => {
   // The reading given of the closes, over the household now given, or
   // the reference with no holdings imported.
-  async function renderLanded(
+  function renderLanded(
     reading: Landing,
     now: Kept = { ...kept, targets: null },
-  ): Promise<void> {
+  ): void {
     vi.mocked(landedSince).mockReturnValue(reading);
-    await renderClose({
-      closes: julyClosed,
-      since: { balances: null, before: saved(july), now },
-    });
+    render(
+      <CloseScreen
+        closes={julyClosed}
+        household={householdOf(kept)}
+        isInScenario={false}
+        isUpdating={false}
+        month={{ month: 7, year: 2026 }}
+        portfolio={null}
+        since={{ balances: null, before: saved(july), now }}
+        today="2026-09-15"
+      />,
+    );
   }
 
   beforeEach(() => {
-    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
-    vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
-    vi.mocked(movedSince).mockReturnValue(moved);
+    vi.mocked(movedSince).mockReturnValue(minimalMoved);
     vi.mocked(standingOf).mockReturnValue(atSixtyOne);
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   // The bands to three significant figures, the actual to the pound.
-  it("says where the invested balances landed over the month since the close before, between what moved and trades", async () => {
-    await renderLanded({ landed, passed: [] }, kept);
+  it("says where the invested balances landed over the month since the close before, between what moved and trades", () => {
+    renderLanded({ landed, passed: [] }, kept);
 
     const card = screen.getByRole("region", {
       name: "Where the invested balances landed",
@@ -1411,8 +1515,8 @@ describe("Where the invested balances landed", () => {
 
   // March's close read five months on, February's passed over, and both
   // invested balances named by Portfolio, less than planned.
-  it("says where they landed over the months since an older close, naming each close passed over", async () => {
-    await renderLanded(
+  it("says where they landed over the months since an older close, naming each close passed over", () => {
+    renderLanded(
       {
         landed: {
           ...landed,
@@ -1443,8 +1547,8 @@ describe("Where the invested balances landed", () => {
   // August 2025's close read a year on, from a household whose
   // portfolio file was updated on the 20th, before August's cut, and
   // whose plan draws on its savings.
-  it("says where they landed over the year, that paid in is as planned where the portfolio file is older than the close, and that the plan draws on the savings", async () => {
-    await renderLanded(
+  it("says where they landed over the year, that paid in is as planned where the portfolio file is older than the close, and that the plan draws on the savings", () => {
+    renderLanded(
       {
         landed: {
           ...landed,
@@ -1472,11 +1576,8 @@ describe("Where the invested balances landed", () => {
 
   // Portfolio says 40p more went into the ISA than the plan paid it,
   // which is nothing to the pound.
-  it("says paid in was the same as the plan paid where it is to the pound", async () => {
-    await renderLanded(
-      { landed: { ...landed, beyond: 0.4 }, passed: [] },
-      kept,
-    );
+  it("says paid in was the same as the plan paid where it is to the pound", () => {
+    renderLanded({ landed: { ...landed, beyond: 0.4 }, passed: [] }, kept);
 
     expect(landing().lines[3]).toBe(
       "The futures count paid in as Portfolio gives it for Stocks & shares ISA, the same as the plan paid, and as the plan paid for the rest.",
@@ -1490,11 +1591,8 @@ describe("Where the invested balances landed", () => {
     [200_000, "top quarter"],
   ] as const)(
     "names the band £%i landed in, the %s, and counts paid in as planned with no holdings",
-    async (actual, band) => {
-      await renderLanded({
-        landed: { ...landed, actual, paidBy: [] },
-        passed: [],
-      });
+    (actual, band) => {
+      renderLanded({ landed: { ...landed, actual, paidBy: [] }, passed: [] });
 
       const [verdict, , , paid] = landing().lines;
       expect(verdict).toBe(
@@ -1504,8 +1602,8 @@ describe("Where the invested balances landed", () => {
     },
   );
 
-  it("says no month in the year before was closed, so it shows from the next close", async () => {
-    await renderLanded({ landed: null, passed: [] });
+  it("says no month in the year before was closed, so it shows from the next close", () => {
+    renderLanded({ landed: null, passed: [] });
 
     expect(landing()).toStrictEqual({
       caption: null,
@@ -1515,8 +1613,8 @@ describe("Where the invested balances landed", () => {
     });
   });
 
-  it("says no invested balance was checked at both this close and one before it", async () => {
-    await renderLanded({
+  it("says no invested balance was checked at both this close and one before it", () => {
+    renderLanded({
       landed: null,
       passed: [{ kind: "unchecked", month: { month: 6, year: 2026 } }],
     });
@@ -1526,8 +1624,8 @@ describe("Where the invested balances landed", () => {
     ]);
   });
 
-  it("says no close in the year before can be read, and why each was passed over", async () => {
-    await renderLanded({
+  it("says no close in the year before can be read, and why each was passed over", () => {
+    renderLanded({
       landed: null,
       passed: [
         { kind: "unreadable", month: { month: 4, year: 2026 } },
@@ -1586,18 +1684,31 @@ describe("Track record", () => {
 
   // The month end over the household given, closed from July's close,
   // with VII.iii reading as given and the plan standing now as given.
-  async function renderRecord(
+  function renderRecord(
     now: Kept,
     reading: Landed | null = landed,
     standing: NonNullable<KeptPoint["standing"]> = atSixtyOne,
-  ): Promise<void> {
+  ): void {
+    const base = householdOf(kept);
     vi.mocked(landedSince).mockReturnValue({ landed: reading, passed: [] });
     vi.mocked(standingOf).mockReturnValue(standing);
-    await renderClose({
-      closes: julyClosed,
-      household: now,
-      since: { balances: null, before: saved(july), now },
-    });
+    render(
+      <CloseScreen
+        closes={julyClosed}
+        household={{
+          ...base,
+          plan: { ...base.plan, inflation: now.rates.inflation },
+          points: now.points,
+          rates: now.rates,
+        }}
+        isInScenario={false}
+        isUpdating={false}
+        month={{ month: 7, year: 2026 }}
+        portfolio={null}
+        since={{ balances: null, before: saved(july), now }}
+        today="2026-09-15"
+      />,
+    );
   }
 
   // The card of the track record.
@@ -1606,16 +1717,16 @@ describe("Track record", () => {
   }
 
   // The card's lines, its headline and its notes among them, in order.
-  function lines(): (null | string)[] {
-    return within(card())
+  function lines(region: HTMLElement = card()): (null | string)[] {
+    return within(region)
       .getAllByRole("paragraph")
       .map((line) => line.textContent);
   }
 
   // The rows of the table of every reading, each its month and figures.
-  function table(): (null | string)[][] {
+  function table(region: HTMLElement = card()): (null | string)[][] {
     return within(
-      within(card()).getByRole("table", {
+      within(region).getByRole("table", {
         name: "Every reading kept, newest first",
       }),
     )
@@ -1630,30 +1741,34 @@ describe("Track record", () => {
   }
 
   beforeEach(() => {
-    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
-    vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
-    vi.mocked(movedSince).mockReturnValue(moved);
+    vi.mocked(getPortfolioFeed).mockResolvedValue(null);
+    vi.mocked(movedSince).mockReturnValue(minimalMoved);
+    vi.mocked(TrackRecord).mockImplementation(({ title }) => (
+      <div aria-label={title} role="application" />
+    ));
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("charts every reading from where the record starts, with how retirement has moved since the oldest close in the year, the notes, and every reading as a table, newest first", async () => {
-    await renderRecord(keeping(record));
+  it("charts every reading from where the record starts, with how retirement has moved since the oldest close in the year, the notes, and every reading as a table, newest first", () => {
+    renderRecord(keeping(record));
 
-    expect(within(card()).getByText("Sect. VII.iv")).toHaveClass("label");
+    const region = card();
+
+    expect(within(region).getByText("Sect. VII.iv")).toHaveClass("label");
     expect(
-      within(card()).getByText(
+      within(region).getByText(
         "Middle half and middle 80% of the futures, with a reading each month end",
       ),
     ).toBeInTheDocument();
     expect(
-      within(card()).getByRole("application", {
+      within(region).getByRole("application", {
         name: "Where the invested balances landed among the futures at each month end since March 2026",
       }),
     ).toBeInTheDocument();
-    expect(lines()).toStrictEqual([
+    expect(lines(region)).toStrictEqual([
       "Since March 2026's close, retirement is still at 61, and the liquid worth at 61 is £10,000 higher.",
       "This counts your own changes to the plan as well as the markets. The chart sets the markets apart: where the invested balances landed at each month end.",
       "Over the years, a plan whose rates hold up lands in each band about as often as the band is tall: half the time in the middle half, and one time in ten in the top tenth, as in the bottom. Each reading looks back up to a year, so neighbouring readings share most of their months, and a run of low ones is one lean stretch of the markets, not a lean month after another.",
@@ -1661,9 +1776,9 @@ describe("Track record", () => {
       "Each reading is kept as it stood when the month after it closed, and is not read again. August's is the one above, and moves with its balances or updates to the portfolio file until September closes. Earlier liquid worth is carried into today's money at the plan's inflation.",
     ]);
     expect(
-      within(card()).getByRole("columnheader", { name: "Liquid at 61" }),
+      within(region).getByRole("columnheader", { name: "Liquid at 61" }),
     ).toBeInTheDocument();
-    expect(table()).toStrictEqual([
+    expect(table(region)).toStrictEqual([
       ["Aug 2026", "Middle half", "61", "£600,000"],
       ["Jul 2026", "Middle half", "61", "£598,000"],
       ["Jun 2026", "No reading", "—", "—"],
@@ -1683,68 +1798,104 @@ describe("Track record", () => {
       ["Mar 2026", "Where the record starts"],
     ] as const) {
       expect(
-        within(card()).getByRole("rowheader", { name: month }),
+        within(region).getByRole("rowheader", { name: month }),
       ).toHaveAccessibleDescription(detail);
     }
     expect(screen.getByRole("region", { name: "Trades" })).toBeInTheDocument();
   });
 
   // jsdom has no pointer to match, so the class that keys on one is read.
-  it("draws the fold of every reading 44px tall on a touch screen", async () => {
-    await renderRecord(keeping(record));
+  it("draws the fold of every reading 44px tall on a touch screen", () => {
+    renderRecord(keeping(record));
 
     expect(within(card()).getByText("Every reading, as a table")).toHaveClass(
       "pointer-coarse:py-3",
     );
   });
 
-  // The crosshair steps a month a press, the first onto April, and
-  // recharts moves it a frame later.
-  it("reads each month under the crosshair, where the record starts, a month not closed, one closed with no reading and this month's among them", async () => {
-    await renderRecord(keeping(record));
+  // TrackRecord renders each month under its crosshair (covered by
+  // track-record.test.tsx); here we verify the exact TrackRow data
+  // CloseScreen hands TrackRecord for every month in the record.
+  it("reads each month under the crosshair, where the record starts, a month not closed, one closed with no reading and this month's among them", () => {
+    renderRecord(keeping(record));
 
-    const chart = within(card()).getByRole("application");
-    chart.focus();
-    const reads = async (text: string): Promise<void> => {
-      await waitFor(() => {
-        expect(within(card()).getByRole("status")).toHaveTextContent(text);
-      });
-    };
-
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-
-    await reads(
-      "Apr 2026Above 20% of the futures, in the bottom quarterOver the month since Mar 2026's closeRetires at61Liquid at 61£595,000",
-    );
-
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-
-    await reads("May 2026Not closed, so no reading");
-
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-
-    await reads("Jun 2026Closed, but no reading was kept");
-
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-
-    await reads(
-      "Aug 2026This month's, as read aboveAbove 46% of the futures, in the middle halfOver the month since Jul 2026's closeRetires at61Liquid at 61£600,000",
-    );
-
-    for (let press = 0; press < 5; press += 1) {
-      fireEvent.keyDown(chart, { key: "ArrowLeft" });
-    }
-
-    await reads(
-      "Mar 2026Where the record startsRetires at61Liquid at 61£590,000",
-    );
+    expect(vi.mocked(TrackRecord).mock.lastCall?.[0].rows).toStrictEqual([
+      {
+        figures: [
+          ["Retires at", "61"],
+          ["Liquid at 61", "£590,000"],
+        ],
+        isShort: false,
+        lines: [],
+        month: { month: 2, year: 2026 },
+        note: "Where the record starts",
+        share: null,
+      },
+      {
+        figures: [
+          ["Retires at", "61"],
+          ["Liquid at 61", "£595,000"],
+        ],
+        isShort: true,
+        lines: [
+          "Above 20% of the futures, in the bottom quarter",
+          "Over the month since Mar 2026's close",
+        ],
+        month: { month: 3, year: 2026 },
+        note: null,
+        share: 0.2,
+      },
+      {
+        figures: [],
+        isShort: false,
+        lines: [],
+        month: { month: 4, year: 2026 },
+        note: "Not closed, so no reading",
+        share: null,
+      },
+      {
+        figures: [],
+        isShort: false,
+        lines: [],
+        month: { month: 5, year: 2026 },
+        note: "Closed, but no reading was kept",
+        share: null,
+      },
+      {
+        figures: [
+          ["Retires at", "61"],
+          ["Liquid at 61", "£598,000"],
+        ],
+        isShort: true,
+        lines: [
+          "Above 62% of the futures, in the middle half",
+          "Over the 4 months since Mar 2026's close",
+        ],
+        month: { month: 6, year: 2026 },
+        note: null,
+        share: 0.62,
+      },
+      {
+        figures: [
+          ["Retires at", "61"],
+          ["Liquid at 61", "£600,000"],
+        ],
+        isShort: true,
+        lines: [
+          "Above 46% of the futures, in the middle half",
+          "Over the month since Jul 2026's close",
+        ],
+        month: { month: 7, year: 2026 },
+        note: "This month's, as read above",
+        share: 0.46,
+      },
+    ]);
   });
 
   // July's close keeps where the plan stood alone, and August's is the
   // one reading.
-  it("says the record starts with the one reading, with no chart or headline", async () => {
-    await renderRecord(
+  it("says the record starts with the one reading, with no chart or headline", () => {
+    renderRecord(
       keeping([
         inMarch,
         inApril,
@@ -1755,14 +1906,16 @@ describe("Track record", () => {
       ]),
     );
 
-    expect(lines()).toStrictEqual([
+    const region = card();
+
+    expect(lines(region)).toStrictEqual([
       "The track record starts with this reading. Each month end keeps where the invested balances landed, and from September's close they are charted here, with how retirement has moved since July 2026's close.",
     ]);
-    expect(within(card()).queryByRole("application")).not.toBeInTheDocument();
+    expect(within(region).queryByRole("application")).not.toBeInTheDocument();
   });
 
-  it("draws no track record where no month end gives a reading", async () => {
-    await renderRecord(keeping([...points]), null);
+  it("draws no track record where no month end gives a reading", () => {
+    renderRecord(keeping([...points]), null);
 
     expect(
       screen.queryByRole("region", { name: "Track record" }),
@@ -1771,8 +1924,8 @@ describe("Track record", () => {
 
   // July's reading is the oldest standing in the year before August, and
   // what moved compares from July's close already.
-  it("says nothing of how retirement has moved while the oldest standing in the year is no older than the close what moved compares from", async () => {
-    await renderRecord(
+  it("says nothing of how retirement has moved while the oldest standing in the year is no older than the close what moved compares from", () => {
+    renderRecord(
       keeping([
         inMarch,
         inApril,
@@ -1783,9 +1936,13 @@ describe("Track record", () => {
       ]),
     );
 
-    expect(lines()[0]).toMatch(/^Over the years, a plan whose rates hold up/u);
+    const region = card();
+
+    expect(lines(region)[0]).toMatch(
+      /^Over the years, a plan whose rates hold up/u,
+    );
     expect(
-      within(card()).getByRole("application", {
+      within(region).getByRole("application", {
         name: "Where the invested balances landed among the futures at each month end since July 2026",
       }),
     ).toBeInTheDocument();
@@ -1860,13 +2017,10 @@ describe("Track record", () => {
     ],
   ] as const)(
     "says how retirement has moved since the oldest close in the year: from %o to %o",
-    async (then, now, [headline, column]) => {
-      await renderRecord(
+    (then, now, [headline, column]) => {
+      renderRecord(
         keeping([
           { ...inMarch, standing: then },
-          inApril,
-          inMay,
-          inJune,
           { ...inJuly, landed: julyRead.landed, standing: then },
           inAugust,
         ]),
@@ -1874,9 +2028,11 @@ describe("Track record", () => {
         now,
       );
 
-      expect(lines()[0]).toBe(headline);
+      const region = card();
+
+      expect(lines(region)[0]).toBe(headline);
       expect(
-        within(card()).getByRole("columnheader", { name: column }),
+        within(region).getByRole("columnheader", { name: column }),
       ).toBeInTheDocument();
     },
   );
@@ -1884,7 +2040,7 @@ describe("Track record", () => {
   // March's reading below every one of the futures over a year that drew
   // on the savings, and April's above every one, neither hollow; and no
   // reading from VII.iii this month.
-  it("says where readings drew on the savings, draws no note on hollow readings where none is, and leaves this month unread where VII.iii has no reading", async () => {
+  it("says where readings drew on the savings, draws no note on hollow readings where none is, and leaves this month unread where VII.iii has no reading", () => {
     const atYear = (
       share: number,
       isDrawing: boolean,
@@ -1894,7 +2050,7 @@ describe("Track record", () => {
       months: 12,
       share,
     });
-    await renderRecord(
+    renderRecord(
       keeping([
         { ...inMarch, landed: atYear(0, true), standing: atSixtyOne },
         { ...inApril, landed: atYear(1, false), standing: atSixtyOne },
@@ -1906,7 +2062,9 @@ describe("Track record", () => {
       null,
     );
 
-    expect(lines()).toStrictEqual([
+    const region = card();
+
+    expect(lines(region)).toStrictEqual([
       "Since March 2026's close, retirement is still at 61, and the liquid worth at 61 is where it was.",
       "This counts your own changes to the plan as well as the markets. The chart sets the markets apart: where the invested balances landed at each month end.",
       "Over the years, a plan whose rates hold up lands in each band about as often as the band is tall: half the time in the middle half, and one time in ten in the top tenth, as in the bottom. Each reading looks back up to a year, so neighbouring readings share most of their months, and a run of low ones is one lean stretch of the markets, not a lean month after another.",
@@ -1925,10 +2083,10 @@ describe("Track record", () => {
       ],
     ] as const) {
       expect(
-        within(card()).getByRole("rowheader", { name: month }),
+        within(region).getByRole("rowheader", { name: month }),
       ).toHaveAccessibleDescription(detail);
     }
-    expect(table()[0]).toStrictEqual([
+    expect(table(region)[0]).toStrictEqual([
       "Aug 2026",
       "No reading",
       "61",
@@ -1938,17 +2096,18 @@ describe("Track record", () => {
 
   // At an invented 2% a year, March's £590,000 is carried five months on
   // into the money of the month after August.
-  it("carries each liquid worth kept into today's money at the plan's inflation", async () => {
-    await renderRecord(keeping(record, 0.02));
+  it("carries each liquid worth kept into today's money at the plan's inflation", () => {
+    renderRecord(keeping(record, 0.02));
 
+    const region = card();
     const carried =
       first.standing.liquid *
       risenBy(0.02, { from: 2026, month: 2 }, { month: 7, year: 2026 });
 
-    expect(lines()[0]).toBe(
+    expect(lines(region)[0]).toBe(
       `Since March 2026's close, retirement is still at 61, and the liquid worth at 61 is ${formatGbp(atSixtyOne.liquid - carried)} higher.`,
     );
-    expect(table().at(-1)).toStrictEqual([
+    expect(table(region).at(-1)).toStrictEqual([
       "Mar 2026",
       "—",
       "61",
@@ -1957,12 +2116,10 @@ describe("Track record", () => {
   });
 
   it("prefills linked balances on open close and ?update even when targets are refused, while scenarios skip the portfolio feed", async () => {
-    const linkedHousehold: Kept = {
-      ...syncedKept,
-      accounts: syncedKept.accounts.map((account) =>
-        account.id === 2 ? { ...account, portfolio: "Northstar ISA" } : account,
-      ),
-    };
+    const linkedAccounts = syncedKept.accounts
+      .filter((account) => account.id === 2)
+      .map((account) => ({ ...account, portfolio: "Northstar ISA" }));
+    const linkedResolved = resolvedOf({ accounts: linkedAccounts });
     const refusedPortfolio = feedOf({
       accounts: {
         cash: [],
@@ -1990,10 +2147,10 @@ describe("Track record", () => {
     });
 
     // Open close on 4 Oct 2026 (closing Sep 2026) offers Portfolio prefill even with refused targets.
-    await renderClose({
+    const { unmount: unmountOpen } = await renderClose({
       day: "2026-10-04",
-      household: linkedHousehold,
       portfolio: refusedPortfolio,
+      resolved: linkedResolved,
     });
     expect(
       screen.getByRole("button", { name: "Prefill from Portfolio" }),
@@ -2005,11 +2162,11 @@ describe("Track record", () => {
     ).toBeInTheDocument();
 
     // ?update on an already-closed month also wires Portfolio prefill.
+    unmountOpen();
     vi.clearAllMocks();
-    await renderClose({
+    const { unmount: unmountUpdate } = await renderClose({
       address: { update: "" },
       day: "2026-09-15",
-      household: linkedHousehold,
       portfolio: feedOf({
         accounts: {
           cash: [],
@@ -2031,6 +2188,7 @@ describe("Track record", () => {
           ],
         },
       }),
+      resolved: linkedResolved,
     });
     expect(
       screen.getByRole("button", {
@@ -2039,10 +2197,11 @@ describe("Track record", () => {
     ).toBeInTheDocument();
 
     // Scenario open still blocks /close and skips getPortfolioFeed().
+    unmountUpdate();
     vi.clearAllMocks();
     await renderClose({
       day: "2026-10-04",
-      household: linkedHousehold,
+      resolved: linkedResolved,
       scenario: "Retire early",
     });
     expect(getPortfolioFeed).not.toHaveBeenCalled();
