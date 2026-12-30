@@ -18,26 +18,62 @@ set -eu
 
 base="${DEPLOY_PREVIOUS_SHA:-}"
 [ -n "$base" ] || exit 1
-git cat-file -e "$base^{commit}" 2>/dev/null || exit 1
 
-git diff --quiet --no-renames "$base" HEAD && exit 1
+# Validate $base is a reachable commit and collect every changed path in one
+# git call. A rename is read as a removal and an addition (--no-renames) so
+# moving a source file out of the build still triggers a rebuild.
+changed="$(git -c core.quotepath=false diff --name-only --no-renames "$base^{commit}" HEAD -- 2>/dev/null)" || exit 1
+[ -n "$changed" ] || exit 1
 
 # A change to anything outside what cannot reach the container build triggers a
 # build. Dockerfile, .dockerignore, bunfig.toml, next.config.ts, tsconfig.json,
-# postcss.config.mjs, and src/** are deliberately NOT exempted. A rename is
-# read as a removal and an addition so moving a source file out of the build
-# still triggers a rebuild.
-git diff --quiet --no-renames "$base" HEAD -- . \
-  ':!*.md' ':!*.test.ts' ':!*.test.tsx' \
-  ':!.github' ':!.husky' ':!.claude' ':!e2e' ':!scripts' ':!docs' \
-  ':!src/backup' ':!Dockerfile.backup' ':!Dockerfile.backup.dockerignore' \
-  ':!eslint.config.mjs' ':!knip.json' ':!lint-staged.config.mts' \
-  ':!commitlint.config.mjs' ':!vitest.setup.ts' ':!vitest.config.mts' \
-  ':!vitest.e2e.config.mts' ':!vitest.mocks.dom.ts' ':!vitest.mocks.node.ts' \
-  ':!renovate.json' \
-  ':!components.json' ':!.prettierrc.json' ':!.prettierignore' \
-  ':!.gitattributes' ':!.gitignore' ':!.node-version' ':!.mcp.json' \
-  ':!.env.example' ':!package.json' ':!bun.lock' || exit 1
+# postcss.config.mjs, and src/** are deliberately NOT exempted.
+pkg_changed=0
+lock_changed=0
+while IFS= read -r path; do
+  case "$path" in
+    *.md | *.test.ts | *.test.tsx | \
+    .github | .github/* | .husky | .husky/* | .claude | .claude/* | \
+    e2e | e2e/* | scripts | scripts/* | docs | docs/* | \
+    src/backup | src/backup/* | \
+    Dockerfile.backup | Dockerfile.backup.dockerignore | \
+    eslint.config.mjs | knip.json | lint-staged.config.mts | \
+    commitlint.config.mjs | vitest.setup.ts | vitest.mocks.dom.ts | \
+    vitest.mocks.node.ts | vitest.config.mts | vitest.e2e.config.mts | \
+    renovate.json | components.json | .prettierrc.json | .prettierignore | \
+    .gitattributes | .gitignore | .node-version | .mcp.json | .env.example)
+      ;;
+    package.json)
+      pkg_changed=1
+      ;;
+    bun.lock)
+      lock_changed=1
+      ;;
+    *)
+      exit 1
+      ;;
+  esac
+done <<< "$changed"
+
+# Check lockfile-only maintenance commits independently of package.json so a
+# skipped inert devDependency bump earlier in $base..HEAD cannot mask a later
+# bun.lock refresh.
+if [ "$lock_changed" -eq 1 ]; then
+  has_lock=0
+  has_pkg=0
+  while IFS= read -r line; do
+    case "$line" in
+      ===)
+        [ "$has_lock" -eq 1 ] && [ "$has_pkg" -eq 0 ] && exit 1
+        has_lock=0
+        has_pkg=0
+        ;;
+      bun.lock) has_lock=1 ;;
+      package.json) has_pkg=1 ;;
+    esac
+  done <<< "$(git -c core.quotepath=false log -c --format="tformat:===" --name-only --no-renames "$base..HEAD" -- bun.lock package.json)"
+  [ "$has_lock" -eq 1 ] && [ "$has_pkg" -eq 0 ] && exit 1
+fi
 
 # The manifest: only devDependencies may differ, and only those known to be
 # inert (linters, formatters, test runners, type packages, and dev-only tools
@@ -45,7 +81,7 @@ git diff --quiet --no-renames "$base" HEAD -- . \
 # as tailwindcss, @tailwindcss/postcss, babel-plugin-react-compiler, and shadcn
 # trigger a rebuild. The lockfile moving with no manifest change is lock file
 # maintenance, which refreshes runtime transitives, and builds.
-if ! git diff --quiet "$base" HEAD -- package.json; then
+if [ "$pkg_changed" -eq 1 ]; then
   node - <(git show "$base:package.json") package.json <<'JS' || exit 1
 const fs = require("node:fs");
 const [base, head] = process.argv
@@ -62,16 +98,5 @@ for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
   if (before[name] !== after[name] && !inert.test(name)) process.exit(1);
 }
 JS
-fi
-
-# Check lockfile-only maintenance commits independently of package.json so a
-# skipped inert devDependency bump earlier in $base..HEAD cannot mask a later
-# bun.lock refresh.
-if ! git diff --quiet "$base" HEAD -- bun.lock; then
-  for sha in $(git rev-list "$base..HEAD" -- bun.lock); do
-    if [ -z "$(git diff-tree --no-commit-id --name-only -r "$sha" -- package.json)" ]; then
-      exit 1
-    fi
-  done
 fi
 exit 0

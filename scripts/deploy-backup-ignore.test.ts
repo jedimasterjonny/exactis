@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,17 +15,19 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 
-// The backup deploy-scope gate is run against a temporary repository, one
-// commit a case, with DEPLOY_PREVIOUS_SHA set to the commit before, and judged
-// by its exit code alone: 0 skips the build and 1 runs it.
+// The backup deploy-scope gate is run against temporary clones of a template
+// repository, one commit a case, with DEPLOY_PREVIOUS_SHA set to the commit
+// before, and judged by its exit code alone: 0 skips the build and 1 runs it.
 const script = join(import.meta.dirname, "deploy-backup-ignore.sh");
 
-const identity = Object.fromEntries<string>(
-  ["AUTHOR", "COMMITTER"].flatMap((role): [string, string][] => [
+const identity = Object.fromEntries<string>([
+  ...["AUTHOR", "COMMITTER"].flatMap((role): [string, string][] => [
     [`GIT_${role}_NAME`, "Test"],
     [`GIT_${role}_EMAIL`, "test@example.com"],
   ]),
-);
+  ["GIT_CONFIG_GLOBAL", "/dev/null"],
+  ["GIT_CONFIG_NOSYSTEM", "1"],
+]);
 
 const manifest = z.object({
   dependencies: z.record(z.string(), z.string()),
@@ -35,11 +38,23 @@ const manifest = z.object({
   scripts: z.record(z.string(), z.string()),
 });
 
-let repo = "";
+let root = "";
+let template = "";
+let cloneSeq = 0;
 
-function commit(files: Readonly<Record<string, string>>): string {
-  const before = git("rev-parse", "HEAD");
-  write(files);
+function cloneRepo(): string {
+  cloneSeq += 1;
+  const dir = join(root, `case-${String(cloneSeq)}`);
+  cpSync(template, dir, { recursive: true });
+  return dir;
+}
+
+async function commit(
+  dir: string,
+  files: Readonly<Record<string, string>>,
+): Promise<string> {
+  const before = headSha(dir);
+  await write(dir, files);
   return before;
 }
 
@@ -58,22 +73,39 @@ function environment(
   };
 }
 
-function git(...args: readonly string[]): string {
-  // eslint-disable-next-line sonarjs/no-os-command-from-path -- git is whatever the runner has, as the hooks and CI run it
-  const run = spawnSync("git", args, {
-    cwd: repo,
-    encoding: "utf8",
-    env: environment(),
+async function git(dir: string, ...args: readonly string[]): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- git is whatever the runner has, as the hooks and CI run it
+    const child = spawn("git", [...args], {
+      cwd: dir,
+      env: environment(),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const stderrChunks: Buffer[] = [];
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrChunks.push(chunk);
+    });
+    child.once("error", reject);
+    child.once("close", (status) => {
+      if (status === 0) {
+        resolve();
+      } else {
+        reject(new Error(Buffer.concat(stderrChunks).toString("utf8")));
+      }
+    });
   });
-  if (run.status !== 0) {
-    throw new Error(run.stderr);
-  }
-  return run.stdout.trim();
 }
 
-function moved(changes: Readonly<Record<string, string>>): string {
+function headSha(dir: string): string {
+  return readFileSync(
+    join(dir, ".git", "refs", "heads", "main"),
+    "utf8",
+  ).trim();
+}
+
+function moved(dir: string, changes: Readonly<Record<string, string>>): string {
   const held = manifest.parse(
-    JSON.parse(readFileSync(join(repo, "package.json"), "utf8")),
+    JSON.parse(readFileSync(join(dir, "package.json"), "utf8")),
   );
   for (const [name, version] of Object.entries(changes)) {
     if (name === "packageManager") {
@@ -96,10 +128,11 @@ function moved(changes: Readonly<Record<string, string>>): string {
   return JSON.stringify(held);
 }
 
-function verdict(
+async function verdict(
+  dir: string,
   base: string | undefined,
   { isForced = false } = {},
-): null | number {
+): Promise<null | number> {
   const entries: [string, string][] = [];
   if (isForced) {
     entries.push(["DEPLOY_FORCE", "true"]);
@@ -107,28 +140,56 @@ function verdict(
   if (base !== undefined) {
     entries.push(["DEPLOY_PREVIOUS_SHA", base]);
   }
-  // eslint-disable-next-line sonarjs/no-os-command-from-path -- bash is whatever the runner has, as the CI runner has its own
-  return spawnSync("bash", [script], {
-    cwd: repo,
-    encoding: "utf8",
-    env: environment(Object.fromEntries(entries)),
-  }).status;
+  return new Promise((resolve, reject) => {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- bash is whatever the runner has, as the CI runner has its own
+    const child = spawn("bash", [script], {
+      cwd: dir,
+      env: environment(Object.fromEntries(entries)),
+      stdio: "ignore",
+    });
+    child.once("error", reject);
+    child.once("close", (status) => {
+      resolve(status);
+    });
+  });
 }
 
-function write(files: Readonly<Record<string, string>>): void {
+async function verdictFor(
+  files: Readonly<Record<string, string>>,
+): Promise<null | number> {
+  const dir = cloneRepo();
+  const before = await commit(dir, files);
+  return verdict(dir, before);
+}
+
+async function write(
+  dir: string,
+  files: Readonly<Record<string, string>>,
+): Promise<void> {
+  let hasNewFile = false;
   for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(repo, path)), { recursive: true });
-    writeFileSync(join(repo, path), text);
+    const full = join(dir, path);
+    if (!existsSync(full)) {
+      hasNewFile = true;
+      mkdirSync(dirname(full), { recursive: true });
+    }
+    writeFileSync(full, text);
   }
-  git("add", "--all");
-  git("commit", "--quiet", "--message", "a change");
+  if (hasNewFile) {
+    await git(dir, "add", "--all");
+    await git(dir, "commit", "--quiet", "--message", "a change");
+  } else {
+    await git(dir, "commit", "--quiet", "--all", "--message", "a change");
+  }
 }
 
 describe("the backup deploy scope gate", () => {
-  beforeAll(() => {
-    repo = mkdtempSync(join(tmpdir(), "deploy-backup-ignore-"));
-    git("init", "--quiet", "--initial-branch=main");
-    write({
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), "deploy-backup-ignore-"));
+    template = join(root, "template");
+    mkdirSync(template);
+    await git(template, "init", "--quiet", "--initial-branch=main");
+    await write(template, {
       "./Dockerfile": "FROM node:26.15.1-slim\n",
       "./Dockerfile.backup": "FROM node:26.15.1-slim\n",
       "bun.lock": "lock 1\n",
@@ -158,186 +219,182 @@ describe("the backup deploy scope gate", () => {
     });
   });
   afterAll(() => {
-    rmSync(repo, { force: true, recursive: true });
+    rmSync(root, { force: true, recursive: true });
   });
 
-  it("skips app code, docs, backup tests/fixtures, workflows, restore CLI, and unrelated dependency bumps", () => {
-    expect(
-      verdict(commit({ "src/app/page.ts": "export const page = 2;\n" })),
-    ).toBe(0);
-    expect(
-      verdict(commit({ "./Dockerfile": "FROM node:26.15.1-slim\nENV P=1\n" })),
-    ).toBe(0);
-    expect(verdict(commit({ "README.md": "# App\n\nMore.\n" }))).toBe(0);
-    expect(verdict(commit({ "src/backup/codec.test.ts": "test 2\n" }))).toBe(0);
-    expect(
-      verdict(commit({ "src/backup/memory.fixture.ts": "fixture 2\n" })),
-    ).toBe(0);
-    expect(verdict(commit({ ".github/workflows/ci.yml": "name: CI\n" }))).toBe(
-      0,
-    );
-    expect(
-      verdict(commit({ "scripts/restore.ts": "export const restore = 2;\n" })),
-    ).toBe(0);
-    expect(
-      verdict(
-        commit({
+  it.concurrent(
+    "skips app code, docs, backup tests/fixtures, workflows, restore CLI, and unrelated dependency bumps",
+    async () => {
+      const verdicts = await Promise.all([
+        verdictFor({ "src/app/page.ts": "export const page = 2;\n" }),
+        verdictFor({ "./Dockerfile": "FROM node:26.15.1-slim\nENV P=1\n" }),
+        verdictFor({ "README.md": "# App\n\nMore.\n" }),
+        verdictFor({ "src/backup/codec.test.ts": "test 2\n" }),
+        verdictFor({ "src/backup/memory.fixture.ts": "fixture 2\n" }),
+        verdictFor({ ".github/workflows/ci.yml": "name: CI\n" }),
+        verdictFor({ "scripts/restore.ts": "export const restore = 2;\n" }),
+        verdictFor({
           "bun.lock": "lock 2\n",
-          "package.json": moved({ next: "16.5.2" }),
+          "package.json": moved(template, { next: "16.5.2" }),
         }),
-      ),
-    ).toBe(0);
-    expect(
-      verdict(
-        commit({
+        verdictFor({
           "bun.lock": "lock 3\n",
-          "package.json": moved({ eslint: "10.17.0" }),
+          "package.json": moved(template, { eslint: "10.17.0" }),
         }),
-      ),
-    ).toBe(0);
-  });
+      ]);
 
-  it("builds backup source, container files, build config, GCP SDK deps, toolchain pins, and lockfile-only refreshes", () => {
-    expect(
-      verdict(commit({ "src/backup/backup.ts": "export const backup = 2;\n" })),
-    ).toBe(1);
-    expect(
-      verdict(commit({ "scripts/backup.ts": "export const run = 2;\n" })),
-    ).toBe(1);
-    expect(
-      verdict(
-        commit({
+      expect(verdicts).toStrictEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    },
+  );
+
+  it.concurrent(
+    "builds backup source, container files, build config, GCP SDK deps, toolchain pins, and lockfile-only refreshes",
+    async () => {
+      const singleVerdicts = Promise.all([
+        verdictFor({ "src/backup/backup.ts": "export const backup = 2;\n" }),
+        verdictFor({ "scripts/backup.ts": "export const run = 2;\n" }),
+        verdictFor({
           "./Dockerfile.backup":
             "FROM node:26.15.1-slim\nARG AGE_VERSION=v1.4.1\n",
         }),
-      ),
-    ).toBe(1);
-    expect(
-      verdict(
-        commit({
+        verdictFor({
           "Dockerfile.backup.dockerignore":
             "*\n!src/backup/**\n!scripts/backup.ts\n",
         }),
-      ),
-    ).toBe(1);
-    expect(
-      verdict(commit({ "bunfig.toml": '[install]\nlinker = "hoisted"\n' })),
-    ).toBe(1);
-    expect(verdict(commit({ "tsconfig.json": '{"strict":true}\n' }))).toBe(1);
-    expect(
-      verdict(
-        commit({
+        verdictFor({ "bunfig.toml": '[install]\nlinker = "hoisted"\n' }),
+        verdictFor({ "tsconfig.json": '{"strict":true}\n' }),
+        verdictFor({
           "bun.lock": "lock 4\n",
-          "package.json": moved({ "@google-cloud/firestore": "9.4.2" }),
+          "package.json": moved(template, {
+            "@google-cloud/firestore": "9.4.2",
+          }),
         }),
-      ),
-    ).toBe(1);
-    expect(
-      verdict(
-        commit({
+        verdictFor({
           "bun.lock": "lock 5\n",
-          "package.json": moved({ "@google-cloud/storage": "9.1.1" }),
+          "package.json": moved(template, { "@google-cloud/storage": "9.1.1" }),
         }),
-      ),
-    ).toBe(1);
-    expect(
-      verdict(
-        commit({ "package.json": moved({ packageManager: "bun@1.5.1" }) }),
-      ),
-    ).toBe(1);
-    expect(
-      verdict(
-        commit({ "package.json": moved({ "engines.node": ">=26.1 <27" }) }),
-      ),
-    ).toBe(1);
-    expect(verdict(commit({ "bun.lock": "lock 6\n" }))).toBe(1);
-    expect(
-      verdict(
-        commit({
+        verdictFor({
+          "package.json": moved(template, { packageManager: "bun@1.5.1" }),
+        }),
+        verdictFor({
+          "package.json": moved(template, { "engines.node": ">=26.1 <27" }),
+        }),
+        verdictFor({ "bun.lock": "lock 6\n" }),
+        verdictFor({
           "bun.lock": "lock 7\n",
-          "package.json": moved({ "overrides.gaxios": "7.1.3" }),
+          "package.json": moved(template, { "overrides.gaxios": "7.1.3" }),
         }),
-      ),
-    ).toBe(1);
+      ]);
 
-    // Multi-commit: skipped app-dep bump followed by lockfile-only maintenance MUST build
-    const beforeMulti = commit({
-      "bun.lock": "lock 8\n",
-      "package.json": moved({ next: "16.5.3" }),
-    });
-    expect(verdict(beforeMulti)).toBe(0);
-    commit({ "bun.lock": "lock 9\n" });
-    expect(verdict(beforeMulti)).toBe(1);
+      // Multi-commit: skipped app-dep bump followed by lockfile-only maintenance MUST build
+      const multiCommit = async (): Promise<readonly (null | number)[]> => {
+        const dir = cloneRepo();
+        const beforeMulti = await commit(dir, {
+          "bun.lock": "lock 8\n",
+          "package.json": moved(dir, { next: "16.5.3" }),
+        });
+        const first = await verdict(dir, beforeMulti);
+        await commit(dir, { "bun.lock": "lock 9\n" });
+        const second = await verdict(dir, beforeMulti);
+        return [first, second];
+      };
 
-    // Combined commit: unrelated package.json bump + GCP transitive bump in Bun lockfile MUST build
-    commit({
-      "bun.lock": JSON.stringify({
-        packages: {
-          "@google-cloud/firestore": [
-            "@google-cloud/firestore@9.4.2",
-            "",
-            { dependencies: { gaxios: "^7.1.0" } },
-          ],
-          "@google-cloud/storage": [
-            "@google-cloud/storage@9.1.1",
-            "",
-            { dependencies: {} },
-          ],
-          gaxios: ["gaxios@7.1.0", "", {}],
-        },
-      }),
-    });
-    const beforeTransitive = git("rev-parse", "HEAD");
-    commit({
-      "bun.lock": JSON.stringify({
-        packages: {
-          "@google-cloud/firestore": [
-            "@google-cloud/firestore@9.4.2",
-            "",
-            { dependencies: { gaxios: "^7.1.0" } },
-          ],
-          "@google-cloud/storage": [
-            "@google-cloud/storage@9.1.1",
-            "",
-            { dependencies: {} },
-          ],
-          gaxios: ["gaxios@7.1.4", "", {}],
-        },
-      }),
-      "package.json": moved({ eslint: "10.18.0" }),
-    });
-    expect(verdict(beforeTransitive)).toBe(1);
-  });
+      // Combined commit: unrelated package.json bump + GCP transitive bump in Bun lockfile MUST build
+      const transitiveCommit = async (): Promise<null | number> => {
+        const dir = cloneRepo();
+        await commit(dir, {
+          "bun.lock": JSON.stringify({
+            packages: {
+              "@google-cloud/firestore": [
+                "@google-cloud/firestore@9.4.2",
+                "",
+                { dependencies: { gaxios: "^7.1.0" } },
+              ],
+              "@google-cloud/storage": [
+                "@google-cloud/storage@9.1.1",
+                "",
+                { dependencies: {} },
+              ],
+              gaxios: ["gaxios@7.1.0", "", {}],
+            },
+          }),
+        });
+        const beforeTransitive = headSha(dir);
+        await commit(dir, {
+          "bun.lock": JSON.stringify({
+            packages: {
+              "@google-cloud/firestore": [
+                "@google-cloud/firestore@9.4.2",
+                "",
+                { dependencies: { gaxios: "^7.1.0" } },
+              ],
+              "@google-cloud/storage": [
+                "@google-cloud/storage@9.1.1",
+                "",
+                { dependencies: {} },
+              ],
+              gaxios: ["gaxios@7.1.4", "", {}],
+            },
+          }),
+          "package.json": moved(dir, { eslint: "10.18.0" }),
+        });
+        return verdict(dir, beforeTransitive);
+      };
 
-  it("builds a backup source file moved out of src/backup", () => {
-    const before = git("rev-parse", "HEAD");
-    mkdirSync(join(repo, "docs"), { recursive: true });
-    renameSync(
-      join(repo, "src/backup/backup.ts"),
-      join(repo, "docs/backup.ts"),
-    );
-    git("add", "--all");
-    git("commit", "--quiet", "--message", "a move");
+      const [singles, multi, transitive] = await Promise.all([
+        singleVerdicts,
+        multiCommit(),
+        transitiveCommit(),
+      ]);
 
-    expect(verdict(before)).toBe(1);
-  });
+      expect(singles).toStrictEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+      expect(multi).toStrictEqual([0, 1]);
+      expect(transitive).toBe(1);
+    },
+  );
 
-  it("builds when forced or when it cannot decide: nothing changed, no last deployment, or one it cannot reach", () => {
-    const docsOnly = commit({ "README.md": "# App\n\nForced.\n" });
+  it.concurrent(
+    "builds a backup source file moved out of src/backup",
+    async () => {
+      const dir = cloneRepo();
+      const before = headSha(dir);
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      renameSync(
+        join(dir, "src/backup/backup.ts"),
+        join(dir, "docs/backup.ts"),
+      );
+      await git(dir, "add", "--all");
+      await git(dir, "commit", "--quiet", "--message", "a move");
 
-    expect(verdict(docsOnly, { isForced: true })).toBe(1);
-    expect(verdict(git("rev-parse", "HEAD"))).toBe(1);
-    expect(verdict(undefined)).toBe(1);
-    expect(verdict("0000000000000000000000000000000000000000")).toBe(1);
-  });
+      expect(await verdict(dir, before)).toBe(1);
+    },
+  );
 
-  it("keeps to the repository made here whatever repository GIT_DIR names", () => {
-    const elsewhere = join(repo, ".git", "elsewhere.git");
+  it.concurrent(
+    "builds when forced or when it cannot decide: nothing changed, no last deployment, or one it cannot reach",
+    async () => {
+      const dir = cloneRepo();
+      const docsOnly = await commit(dir, { "README.md": "# App\n\nForced.\n" });
+
+      const verdicts = await Promise.all([
+        verdict(dir, docsOnly, { isForced: true }),
+        verdict(dir, headSha(dir)),
+        verdict(dir, undefined),
+        verdict(dir, "0000000000000000000000000000000000000000"),
+      ]);
+
+      expect(verdicts).toStrictEqual([1, 1, 1, 1]);
+    },
+  );
+
+  it("keeps to the repository made here whatever repository GIT_DIR names", async () => {
+    const dir = cloneRepo();
+    const elsewhere = join(dir, ".git", "elsewhere.git");
     vi.stubEnv("GIT_DIR", elsewhere);
-    git("init", "--quiet");
-    const before = commit({ "README.md": "# App\n\nElsewhere.\n" });
+    await git(dir, "init", "--quiet");
+    const before = await commit(dir, { "README.md": "# App\n\nElsewhere.\n" });
 
-    expect(verdict(before)).toBe(0);
+    expect(await verdict(dir, before)).toBe(0);
     expect(existsSync(elsewhere)).toBe(false);
   });
 });
