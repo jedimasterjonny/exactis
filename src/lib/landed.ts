@@ -136,7 +136,11 @@ export function keptOf(landed: Landed): NonNullable<KeptPoint["landed"]> {
 // out of the savings, leaves less than nothing, which is the spending
 // monthsOn counts as unmet rather than draws. A close one to twelve
 // months before now is read, and any other fails.
-export function landedSince(closes: readonly KeptClose[], now: Kept): Landing {
+export function landedSince(
+  closes: readonly KeptClose[],
+  now: Kept,
+  runs: number = runLength,
+): Landing {
   const passed: Passed[] = [];
   for (const { before, month } of closes) {
     if (before.kind === "refused") {
@@ -148,7 +152,14 @@ export function landedSince(closes: readonly KeptClose[], now: Kept): Landing {
       } else if (laid.read.size === 0) {
         passed.push({ kind: "unchecked", month });
       } else {
-        return { landed: landedOver(laid, laid.household.spread, now), passed };
+        return {
+          landed: landedOver(laid, {
+            now,
+            runs,
+            spread: laid.household.spread,
+          }),
+          passed,
+        };
       }
     }
   }
@@ -200,8 +211,11 @@ function laidFrom(
 // laid out, draws at the spread given.
 function landedOver(
   { accounts, asOf, household, left, months, read }: Laid,
-  spread: Spread,
-  now: Kept,
+  {
+    now,
+    runs,
+    spread,
+  }: { readonly now: Kept; readonly runs: number; readonly spread: Spread },
 ): Landed {
   const { plan, schedule } = laidOut(
     household.accounts,
@@ -222,7 +236,7 @@ function landedOver(
   const beyond = sumOf(paidBy, (each) => each.beyond);
   const held = sumOf([...read.values()], ({ balance }) => balance);
   const sums = monthsAlong(accounts, schedule, { months, plan, spread })
-    .take(runLength)
+    .take(runs)
     .map(
       (reached) =>
         beyond +

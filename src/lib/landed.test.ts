@@ -41,13 +41,21 @@ function closeOf(before: Kept): KeptClose {
 
 // The reading of the close given against the household now given,
 // which a test expects there to be.
-function landedOf(close: Kept, at: Kept): Landed {
-  const { landed } = landedSince([closeOf(close)], at);
+function landedFrom(close: KeptClose, at: Kept, runs?: number): Landed {
+  const { landed } = landedSince([close], at, runs);
   if (landed === null) {
     throw new Error("The close gives no reading");
   }
   return landed;
 }
+
+function landedOf(close: Kept, at: Kept, runs?: number): Landed {
+  return landedFrom(closeOf(close), at, runs);
+}
+
+// Small run count for non-statistical tests (paid-in links, ambiguous
+// keys, stale import, isDrawing, unchecked accounts, passed closes).
+const fastRuns = 20;
 
 // How wide the middle half and the middle 80% of a reading's bands run.
 function widthsOf({
@@ -66,6 +74,13 @@ const august = { month: 7, year: 2026 };
 // them, so the futures of July's plan are read a month on.
 const now = closedAt(august);
 const before = closedAt(july);
+const beforeSound = soundKept(before);
+const beforeClose: KeptClose = { before: saved(beforeSound), month: july };
+const baseline = landedSince([beforeClose], now);
+if (baseline.landed === null) {
+  throw new Error("The close gives no reading");
+}
+const baselineLanded = baseline.landed;
 
 describe("landedSince", () => {
   // The workplace pension and the ISA are the reference's two accounts
@@ -73,8 +88,8 @@ describe("landedSince", () => {
   // mortgage are on fixed rates and never read. Left where they stood,
   // they land below the middle future, which the plan's month grows.
   it("reads the invested balances of a close a month before against the futures of its plan", () => {
-    expect(landedSince([closeOf(before)], now).passed).toStrictEqual([]);
-    const landed = landedOf(before, now);
+    expect(baseline.passed).toStrictEqual([]);
+    const landed = baselineLanded;
     expect(landed).toMatchObject({
       actual: 663_570,
       asOf: july,
@@ -100,7 +115,7 @@ describe("landedSince", () => {
   // them a little past it.
   it("reads a close a year before over twelve months, its bands about the root of twelve as wide as a month's", () => {
     const year = landedOf({ ...before, asOf: { month: 7, year: 2025 } }, now);
-    const atMonth = widthsOf(landedOf(before, now).bands);
+    const atMonth = widthsOf(baselineLanded.bands);
 
     expect(year.months).toBe(12);
     for (const [index, width] of widthsOf(year.bands).entries()) {
@@ -131,19 +146,24 @@ describe("landedSince", () => {
         ),
       },
       now,
+      fastRuns,
     );
-    const atAugust = landedOf(before, {
-      ...now,
-      accounts: [
-        ...now.accounts.map((account) =>
-          account.id === pension.id
-            ? { ...account, setOn: "2026-07-24" }
-            : account,
-        ),
-        { ...sipp, balance: 4000, owner: 1, setOn: "2026-08-25" },
-      ],
-      next: 21,
-    });
+    const atAugust = landedFrom(
+      beforeClose,
+      {
+        ...now,
+        accounts: [
+          ...now.accounts.map((account) =>
+            account.id === pension.id
+              ? { ...account, setOn: "2026-07-24" }
+              : account,
+          ),
+          { ...sipp, balance: 4000, owner: 1, setOn: "2026-08-25" },
+        ],
+        next: 21,
+      },
+      fastRuns,
+    );
 
     expect(atJuly).toMatchObject({ actual: pension.balance, left: 1, read: 1 });
     expect(atAugust).toMatchObject({ actual: isa.balance, left: 1, read: 1 });
@@ -167,9 +187,9 @@ describe("landedSince", () => {
         ],
       },
     };
-    const plain = landedOf(before, now);
-    const shifted = landedOf(before, paid);
-    const household = soundKept(before).household;
+    const shifted = landedFrom(beforeClose, paid, fastRuns);
+    const unshifted = landedFrom(beforeClose, now, fastRuns);
+    const { household } = beforeSound;
     const { plan, schedule } = laidOut(
       household.accounts,
       household.schedule,
@@ -190,7 +210,7 @@ describe("landedSince", () => {
       "topTenth",
     ] as const) {
       expect(shifted.bands[band] - shifted.beyond).toBeCloseTo(
-        plain.bands[band],
+        unshifted.bands[band],
         6,
       );
     }
@@ -210,6 +230,11 @@ describe("landedSince", () => {
           : account,
       ),
     });
+    const linkedSound = soundKept(linkedBefore);
+    const linkedClose: KeptClose = {
+      before: saved(linkedSound),
+      month: linkedBefore.asOf,
+    };
     const linkedNow = closedAt(august, {
       accounts: now.accounts.map((account) =>
         account.id === isa.id
@@ -229,8 +254,8 @@ describe("landedSince", () => {
       },
     });
 
-    const shifted = landedOf(linkedBefore, linkedNow);
-    const household = soundKept(linkedBefore).household;
+    const shifted = landedFrom(linkedClose, linkedNow, fastRuns);
+    const { household } = linkedSound;
     const { plan, schedule } = laidOut(
       household.accounts,
       household.schedule,
@@ -252,7 +277,7 @@ describe("landedSince", () => {
           : account,
       ),
     };
-    expect(landedOf(linkedBefore, duplicateNow)).toMatchObject({
+    expect(landedFrom(linkedClose, duplicateNow, fastRuns)).toMatchObject({
       beyond: 0,
       paidBy: [],
     });
@@ -277,7 +302,9 @@ describe("landedSince", () => {
         ],
       },
     };
-    expect(landedOf(linkedBefore, paddedNow).paidBy).toStrictEqual(["My ISA"]);
+    expect(landedFrom(linkedClose, paddedNow, fastRuns).paidBy).toStrictEqual([
+      "My ISA",
+    ]);
 
     const dupPortfolioNow: Kept = {
       ...linkedNow,
@@ -298,7 +325,7 @@ describe("landedSince", () => {
         ],
       },
     };
-    expect(landedOf(linkedBefore, dupPortfolioNow)).toMatchObject({
+    expect(landedFrom(linkedClose, dupPortfolioNow, fastRuns)).toMatchObject({
       beyond: 0,
       paidBy: [],
     });
@@ -330,20 +357,22 @@ describe("landedSince", () => {
         ],
       },
     };
-    const stood = landedOf(before, now);
 
-    expect(landedOf(before, isaAt(0)).share).toBe(0);
-    expect(stood.share).toBeGreaterThan(0);
-    expect(stood.share).toBeLessThan(0.5);
-    expect(landedOf(before, isaAt(isa.balance + 2_000_000)).share).toBe(1);
-    expect(landedOf(before, paid).share).toBe(0);
+    expect(landedFrom(beforeClose, isaAt(0), fastRuns).share).toBe(0);
+    expect(baselineLanded.share).toBeGreaterThan(0);
+    expect(baselineLanded.share).toBeLessThan(0.5);
+    expect(
+      landedFrom(beforeClose, isaAt(isa.balance + 2_000_000), fastRuns).share,
+    ).toBe(1);
+    expect(landedFrom(beforeClose, paid, fastRuns).share).toBe(0);
   });
 
   it("shifts nothing where Portfolio Performance was imported before this close", () => {
-    const stale = landedOf(before, {
-      ...now,
-      targets: { ...targets, importedOn: "2026-08-24", portfolios },
-    });
+    const stale = landedFrom(
+      beforeClose,
+      { ...now, targets: { ...targets, importedOn: "2026-08-24", portfolios } },
+      fastRuns,
+    );
 
     expect(stale).toMatchObject({ beyond: 0, paidBy: [] });
   });
@@ -361,7 +390,7 @@ describe("landedSince", () => {
       },
     });
 
-    expect(landedOf(drawing, now).isDrawing).toBe(true);
+    expect(landedOf(drawing, now, fastRuns).isDrawing).toBe(true);
   });
 
   // March's close kept in a form this app cannot read, May's with no
@@ -377,7 +406,11 @@ describe("landedSince", () => {
       closeOf({ ...kept, asOf: { month: 5, year: 2026 } }),
     ];
 
-    const { landed, passed } = landedSince([...passing, closeOf(before)], now);
+    const { landed, passed } = landedSince(
+      [...passing, beforeClose],
+      now,
+      fastRuns,
+    );
 
     expect(passed).toStrictEqual([
       { kind: "unreadable", month: { month: 2, year: 2026 } },
