@@ -27,7 +27,10 @@
 set -euo pipefail
 
 mode="${1:-}"
-root="$(dirname "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)")"
+script_dir="${0%/*}"
+[ "$script_dir" = "$0" ] && script_dir="."
+git_common="$(git -C "$script_dir" rev-parse --path-format=absolute --git-common-dir)"
+root="${git_common%/*}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -67,6 +70,7 @@ case "$mode" in
     ;;
   push)
     zero='^0+$'
+    tok="__PRIVATE_TERMS_${$}_${RANDOM}__"
     while read -r _local_ref local_sha remote_ref remote_sha; do
       [[ $local_sha =~ $zero ]] && continue
       printf 'branch name\t%s\n' "$remote_ref"
@@ -76,23 +80,43 @@ case "$mode" in
       else
         range=("$remote_sha..$local_sha")
       fi
-      shas="$(git rev-list --reverse "${range[@]}")"
-      for sha in $shas; do
-        short="$(git rev-parse --short "$sha")"
-        git log -1 --format=%B "$sha" | numbered "commit $short message"
-        git diff-tree -p -U0 --no-prefix --no-commit-id --root "$sha" | added "commit $short "
-      done
+      git log --reverse -p -U0 --no-prefix --no-color --no-ext-diff \
+        --format="tformat:${tok}MSG:%h%n%B${tok}END" "${range[@]}" |
+        awk -v tok="$tok" '
+          index($0, tok "MSG:") == 1 {
+            short = substr($0, length(tok) + 5)
+            in_msg = 1
+            msg_line = 0
+            hunk = 0
+            next
+          }
+          in_msg {
+            if ($0 == tok "END") {
+              in_msg = 0
+              next
+            }
+            msg_line++
+            print "commit " short " message line " msg_line "\t" $0
+            next
+          }
+          /^diff --git / { hunk = 0; next }
+          !hunk && /^\+\+\+ / { file = substr($0, 5); next }
+          /^@@/ { hunk = 1; split($3, start, ","); line = substr(start[1], 2); next }
+          hunk && /^\+/ { print "commit " short " " file ":" line "\t" substr($0, 2); line++ }
+        '
     done
     ;;
   text)
     numbered "stdin"
     ;;
   claude-hook)
-    event="$(cat)"
-    command="$(jq -r '.tool_input.command // ""' <<< "$event")"
+    {
+      IFS= read -r -d '' hook_cwd
+      IFS= read -r -d '' command
+    } < <(jq -j '(.cwd // "."), "\u0000", (.tool_input.command // ""), "\u0000"')
     grep -qE 'gh[[:space:]]+(pr|issue|api)|git[[:space:]].*(commit|push)' <<< "$command" || exit 0
     # A relative path in the command is relative to where Claude runs it.
-    cd "$(jq -r '.cwd // "."' <<< "$event")" 2> /dev/null || true
+    cd "$hook_cwd" 2> /dev/null || true
     numbered "the command" <<< "$command"
     # The value after --body-file, --file, --input, -F, and the @file of a
     # -f or -F key=@file field, quotes stripped.
