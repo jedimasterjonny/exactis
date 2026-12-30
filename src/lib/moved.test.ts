@@ -28,9 +28,6 @@ import {
   standingOf,
 } from "./moved";
 
-// The household's rules as they are, watched, so a test can have them
-// refuse a state the walk takes.
-
 // The accounts given with one of them, by its id, changed as given.
 function changed(
   accounts: readonly Account[],
@@ -99,10 +96,15 @@ function liquidAt(household: Kept, age: number): number | undefined {
 
 const before = closing();
 const asPlanned = closed(before);
+// Short horizon (2 years instead of 57) for tests that verify balances,
+// rate sources, changes, or step groupings without 57-year pound snapshots.
+const shortAges = { ends: 36 };
+const shortBefore = closing({ ages: shortAges });
+const shortPlanned = closed(shortBefore);
 
 describe("movedSince", () => {
   it("moves nothing between a household and itself", () => {
-    const moved = movedSince(before, before);
+    const moved = movedSince(shortBefore, shortBefore);
 
     expect(moved.months).toBe(0);
     expect(moved.steps).toStrictEqual([]);
@@ -142,14 +144,12 @@ describe("movedSince", () => {
   // An invented £10,000 more in the ISA than the plan expected lifts
   // the liquid worth at 48, keeping retirement in 2040.
   it("takes a balance the plan did not expect as the balances' step alone", () => {
-    const moved = movedSince(
-      before,
-      closed(before, {
-        accounts: changed(asPlanned.accounts, 2, {
-          balance: (asPlanned.accounts[1]?.balance ?? 0) + 10_000,
-        }),
+    const moved = movedSince(before, {
+      ...asPlanned,
+      accounts: changed(asPlanned.accounts, 2, {
+        balance: (asPlanned.accounts[1]?.balance ?? 0) + 10_000,
       }),
-    );
+    });
 
     expect(moved.steps).toStrictEqual([
       { groups: ["balances"], standing: { liquid: 347_813, retired: 2040 } },
@@ -162,12 +162,10 @@ describe("movedSince", () => {
   // £980 off the mortgage is counted, and the pension reads as standing
   // still against the plan, £5,963 short of it.
   it("counts a balance left as it stood as unchecked, paid nothing", () => {
-    const moved = movedSince(
-      before,
-      closed(before, {
-        accounts: [accounts[0], ...asPlanned.accounts.slice(1)],
-      }),
-    );
+    const moved = movedSince(shortBefore, {
+      ...shortPlanned,
+      accounts: [accounts[0], ...shortPlanned.accounts.slice(1)],
+    });
 
     expect(moved.balances).toStrictEqual({
       actual: [],
@@ -193,10 +191,14 @@ describe("movedSince", () => {
   // difference moved the balances. The brokerage account has no account
   // of its name.
   it("takes what Portfolio Performance says was paid into an account of its name between the two cuts", () => {
-    const imported = (importedOn: string): Kept =>
-      closed(before, { targets: { ...targets, importedOn, portfolios } });
+    const imported = (importedOn: string): Kept => ({
+      ...shortPlanned,
+      targets: { ...targets, importedOn, portfolios },
+    });
 
-    expect(movedSince(before, imported("2026-09-25")).balances).toStrictEqual({
+    expect(
+      movedSince(shortBefore, imported("2026-09-25")).balances,
+    ).toStrictEqual({
       actual: ["Workplace pension", "Stocks & shares ISA"],
       expected: 909_489,
       moved: 3211,
@@ -214,6 +216,7 @@ describe("movedSince", () => {
   it("takes the plan's paid in for a name two accounts carry", () => {
     const named = closing({
       accounts: changed(kept.accounts, 3, { name: "Workplace pension" }),
+      ages: shortAges,
     });
     const now = closed(named, {
       targets: { ...targets, importedOn: "2026-09-25", portfolios },
@@ -236,6 +239,7 @@ describe("movedSince", () => {
         name: "My renamed ISA",
         portfolio: "Brokerage",
       }),
+      ages: shortAges,
     });
     const withBrokerage = portfolios.map((portfolio) =>
       portfolio.name === "Brokerage"
@@ -266,6 +270,7 @@ describe("movedSince", () => {
         6,
         { portfolio: "Brokerage" },
       ),
+      ages: shortAges,
     });
     const twoLinkedNow = closed(twoLinked, {
       targets: { ...targets, importedOn: "2026-09-25", portfolios },
@@ -278,6 +283,7 @@ describe("movedSince", () => {
 
     const mixed = closing({
       accounts: changed(kept.accounts, 3, { portfolio: "Workplace pension" }),
+      ages: shortAges,
     });
     const mixedNow = closed(mixed, {
       targets: { ...targets, importedOn: "2026-09-25", portfolios },
@@ -300,8 +306,11 @@ describe("movedSince", () => {
         4,
         { name: "Brokerage" },
       ),
+      ages: shortAges,
     });
-    const trimmedNow = closed(withCollision, {
+    const baseNow = closed(withCollision);
+    const trimmedNow: Kept = {
+      ...baseNow,
       targets: {
         ...targets,
         importedOn: "2026-09-25",
@@ -320,14 +329,15 @@ describe("movedSince", () => {
           },
         ],
       },
-    });
+    };
 
     expect(movedSince(withCollision, trimmedNow).balances).toMatchObject({
       actual: ["Workplace pension", "My ISA"],
       paid: 3816,
     });
 
-    const dupPortfolioNow = closed(withCollision, {
+    const dupPortfolioNow: Kept = {
+      ...baseNow,
       targets: {
         ...targets,
         importedOn: "2026-09-25",
@@ -345,7 +355,7 @@ describe("movedSince", () => {
           },
         ],
       },
-    });
+    };
 
     expect(movedSince(withCollision, dupPortfolioNow).balances).toMatchObject({
       actual: ["Workplace pension"],
@@ -362,7 +372,7 @@ describe("movedSince", () => {
       { targets: null },
     ]) {
       expect(
-        movedSince(before, closed(before, changes)).balances,
+        movedSince(shortBefore, { ...shortPlanned, ...changes }).balances,
       ).toMatchObject({ actual: [], paid: 5330 });
     }
   });
@@ -373,6 +383,7 @@ describe("movedSince", () => {
   it("reads what a short month drew on the savings as the balances' move", () => {
     const short = closing({
       accounts: changed(kept.accounts, 6, { isDroppable: true }),
+      ages: shortAges,
       next: 31,
       schedule: {
         ...kept.schedule,
@@ -386,14 +397,12 @@ describe("movedSince", () => {
 
     expect(expected.accounts[2]?.balance).toBe(short.accounts[2]?.balance);
 
-    const moved = movedSince(
-      short,
-      closed(short, {
-        accounts: changed(expected.accounts, 3, {
-          balance: (short.accounts[2]?.balance ?? 0) - 8000,
-        }),
+    const moved = movedSince(short, {
+      ...expected,
+      accounts: changed(expected.accounts, 3, {
+        balance: (short.accounts[2]?.balance ?? 0) - 8000,
       }),
-    );
+    });
 
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
       ["balances"],
@@ -404,13 +413,11 @@ describe("movedSince", () => {
   // The stocks typed at 6% rather than 5%, and the fees at a quarter of
   // a point, are one step, naming the rates typed and the fees.
   it("takes the rates and their sources as a step of their own", () => {
-    const moved = movedSince(
-      before,
-      closed(before, {
-        deductions: { ...before.deductions, fees: 0.0025 },
-        rates: { ...before.rates, stocks: 0.06 },
-      }),
-    );
+    const moved = movedSince(before, {
+      ...asPlanned,
+      deductions: { ...before.deductions, fees: 0.0025 },
+      rates: { ...before.rates, stocks: 0.06 },
+    });
 
     expect(moved.rates).toStrictEqual(["rates", "deductions"]);
     expect(moved.changes).toStrictEqual([]);
@@ -427,12 +434,13 @@ describe("movedSince", () => {
   // walk is the balances' step alone, and it ends where the household
   // now reads.
   it("takes no rates step for an import or a confirmation that moves no rate", () => {
-    const live = closing({ rateSet: "cma" });
+    const live = closing({ ages: shortAges, rateSet: "cma" });
     const planned = closed(live);
     const isa = changed(planned.accounts, 2, {
       balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
     });
-    const now = closed(live, {
+    const now: Kept = {
+      ...planned,
       accounts: isa,
       deductions: { ...live.deductions, setOn: "2026-09-26" },
       mappings: live.mappings.toReversed(),
@@ -449,7 +457,7 @@ describe("movedSince", () => {
         importedOn: "2026-09-26",
         portfolios,
       },
-    });
+    };
     const moved = movedSince(live, now);
 
     expect(moved.rates).toStrictEqual([]);
@@ -457,7 +465,7 @@ describe("movedSince", () => {
       ["balances"],
     ]);
     expect(moved.now).toStrictEqual(
-      movedSince(live, closed(live, { accounts: isa })).now,
+      movedSince(live, { ...planned, accounts: isa }).now,
     );
     expect(moved.now.liquid).toBe(liquidAt(now, moved.age));
   });
@@ -466,29 +474,27 @@ describe("movedSince", () => {
   // from the first category asking for a share to the second, which are
   // mapped onto different classes: a source the rates read changed.
   it("takes a re-import that moves a share as a rates step", () => {
-    const live = closing({ rateSet: "cma" });
+    const live = closing({ ages: shortAges, rateSet: "cma" });
     const planned = closed(live);
     const [from, to] = targets.categories.filter(({ share }) => share > 0);
     const by = new Map([
       [from?.id, -0.05],
       [to?.id, 0.05],
     ]);
-    const moved = movedSince(
-      live,
-      closed(live, {
-        accounts: changed(planned.accounts, 2, {
-          balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
-        }),
-        targets: {
-          ...targets,
-          categories: targets.categories.map((category) => ({
-            ...category,
-            share: category.share + (by.get(category.id) ?? 0),
-          })),
-          importedOn: "2026-09-26",
-        },
+    const moved = movedSince(live, {
+      ...planned,
+      accounts: changed(planned.accounts, 2, {
+        balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
       }),
-    );
+      targets: {
+        ...targets,
+        categories: targets.categories.map((category) => ({
+          ...category,
+          share: category.share + (by.get(category.id) ?? 0),
+        })),
+        importedOn: "2026-09-26",
+      },
+    });
 
     expect(moved.rates).toStrictEqual(["targets"]);
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
@@ -504,25 +510,23 @@ describe("movedSince", () => {
   // of spending: the spending is the household's change, and the import
   // is named nowhere.
   it("takes a re-import beside an expense as the expense's change alone", () => {
-    const live = closing({ rateSet: "cma" });
+    const live = closing({ ages: shortAges, rateSet: "cma" });
     const planned = closed(live);
-    const moved = movedSince(
-      live,
-      closed(live, {
-        accounts: changed(planned.accounts, 2, {
-          balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
-        }),
-        next: 31,
-        schedule: {
-          ...live.schedule,
-          expenses: [
-            ...live.schedule.expenses,
-            { ...expenseLines[0], amount: 300, id: 30, name: "Invented" },
-          ],
-        },
-        targets: { ...targets, importedOn: "2026-09-26", portfolios },
+    const moved = movedSince(live, {
+      ...planned,
+      accounts: changed(planned.accounts, 2, {
+        balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
       }),
-    );
+      next: 31,
+      schedule: {
+        ...live.schedule,
+        expenses: [
+          ...live.schedule.expenses,
+          { ...expenseLines[0], amount: 300, id: 30, name: "Invented" },
+        ],
+      },
+      targets: { ...targets, importedOn: "2026-09-26", portfolios },
+    });
 
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
       ["balances"],
@@ -561,22 +565,24 @@ describe("movedSince", () => {
         6,
         { portfolio: "Empty Portfolio" },
       ),
+      ages: shortAges,
       rateSet: "cma",
       targets: withHoldings(80_000, 20_000),
     });
+    const linkedPlanned = closed(linkedBefore);
 
     // Proportional doubling keeps normalized shares identical: no rates step.
-    const scaled = movedSince(
-      linkedBefore,
-      closed(linkedBefore, { targets: withHoldings(160_000, 40_000) }),
-    );
+    const scaled = movedSince(linkedBefore, {
+      ...linkedPlanned,
+      targets: withHoldings(160_000, 40_000),
+    });
     expect(scaled.rates).toStrictEqual([]);
 
     // Shifting mix from 80/20 to 20/80 moves bespoke rate: triggers targets step.
-    const shifted = movedSince(
-      linkedBefore,
-      closed(linkedBefore, { targets: withHoldings(20_000, 80_000) }),
-    );
+    const shifted = movedSince(linkedBefore, {
+      ...linkedPlanned,
+      targets: withHoldings(20_000, 80_000),
+    });
     expect(shifted.rates).toStrictEqual(["targets"]);
     expect(shifted.steps.map(({ groups }) => groups)).toStrictEqual([
       ["rates"],
@@ -585,18 +591,18 @@ describe("movedSince", () => {
     // Newly linking in now does not trigger a targets step when global
     // target shares are unchanged; only changes ("accounts") triggers.
     const unlinkedBefore = closing({
+      ages: shortAges,
       rateSet: "cma",
       targets: withHoldings(80_000, 20_000),
     });
-    const newlyLinked = movedSince(
-      unlinkedBefore,
-      closed(unlinkedBefore, {
-        accounts: changed(closed(unlinkedBefore).accounts, 2, {
-          portfolio: "ISA Portfolio",
-        }),
-        targets: withHoldings(20_000, 80_000),
+    const unlinkedPlanned = closed(unlinkedBefore);
+    const newlyLinked = movedSince(unlinkedBefore, {
+      ...unlinkedPlanned,
+      accounts: changed(unlinkedPlanned.accounts, 2, {
+        portfolio: "ISA Portfolio",
       }),
-    );
+      targets: withHoldings(20_000, 80_000),
+    });
     expect(newlyLinked.rates).toStrictEqual([]);
     expect(newlyLinked.changes).toStrictEqual(["accounts"]);
   });
@@ -605,21 +611,19 @@ describe("movedSince", () => {
   // running to 95 are the household's own changes, named in the order
   // the screens hold them.
   it("takes every other change as the last step, naming what changed", () => {
-    const moved = movedSince(
-      before,
-      closed(before, {
-        ages: { ends: 95 },
-        children: [children[0]],
-        next: 31,
-        schedule: {
-          ...before.schedule,
-          expenses: [
-            ...before.schedule.expenses,
-            { ...expenseLines[0], amount: 500, id: 30, name: "Invented" },
-          ],
-        },
-      }),
-    );
+    const moved = movedSince(before, {
+      ...asPlanned,
+      ages: { ends: 95 },
+      children: [children[0]],
+      next: 31,
+      schedule: {
+        ...before.schedule,
+        expenses: [
+          ...before.schedule.expenses,
+          { ...expenseLines[0], amount: 500, id: 30, name: "Invented" },
+        ],
+      },
+    });
 
     expect(moved.changes).toStrictEqual(["children", "schedule", "ages"]);
     expect(moved.rates).toStrictEqual([]);
@@ -632,16 +636,14 @@ describe("movedSince", () => {
   // the balances' sums, which run over the accounts both hold, and both
   // are the household's changes.
   it("takes accounts added or removed as changes, and sums the balances both hold", () => {
-    const moved = movedSince(
-      before,
-      closed(before, {
-        accounts: [
-          ...asPlanned.accounts.filter(({ id }) => id !== 3),
-          { ...sipp, balance: 4000, owner: 1 },
-        ],
-        next: 21,
-      }),
-    );
+    const moved = movedSince(shortBefore, {
+      ...shortPlanned,
+      accounts: [
+        ...shortPlanned.accounts.filter(({ id }) => id !== 3),
+        { ...sipp, balance: 4000, owner: 1 },
+      ],
+      next: 21,
+    });
 
     expect(moved.changes).toStrictEqual(["accounts"]);
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
@@ -654,15 +656,13 @@ describe("movedSince", () => {
   // nothing is refused on a current account, so the balances are taken
   // together with the change of kind, and the step names both.
   it("takes a group the rules refuse together with the groups after it", () => {
-    const moved = movedSince(
-      before,
-      closed(before, {
-        accounts: changed(asPlanned.accounts, 3, {
-          balance: -500,
-          kind: "debt",
-        }),
+    const moved = movedSince(shortBefore, {
+      ...shortPlanned,
+      accounts: changed(shortPlanned.accounts, 3, {
+        balance: -500,
+        kind: "debt",
       }),
-    );
+    });
 
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
       ["balances", "changes"],
@@ -675,16 +675,17 @@ describe("movedSince", () => {
   // the household now, which differs from it only in its points: the
   // step carrying the balances there names them alone.
   it("names only the groups that changed in a step carried to the household now", async () => {
-    const isa = (asPlanned.accounts[1]?.balance ?? 0) + 10_000;
-    const now = closed(before, {
-      accounts: changed(asPlanned.accounts, 2, { balance: isa }),
+    const isa = (shortPlanned.accounts[1]?.balance ?? 0) + 10_000;
+    const now: Kept = {
+      ...shortPlanned,
+      accounts: changed(shortPlanned.accounts, 2, { balance: isa }),
       points: [
-        ...before.points,
-        ...before.points
+        ...shortBefore.points,
+        ...shortBefore.points
           .slice(-1)
-          .map((point) => ({ ...point, month: asPlanned.asOf })),
+          .map((point) => ({ ...point, month: shortPlanned.asOf })),
       ],
-    });
+    };
     const { soundKept: rules } = await vi.importActual<{
       readonly soundKept: typeof soundKept;
     }>("@/data/household");
@@ -699,7 +700,7 @@ describe("movedSince", () => {
       return rules(value);
     });
 
-    const moved = movedSince(before, now);
+    const moved = movedSince(shortBefore, now);
 
     expect(moved.changes).toStrictEqual([]);
     expect(moved.rates).toStrictEqual([]);
@@ -709,53 +710,45 @@ describe("movedSince", () => {
   });
 
   it("carries the plan's expectation over every month since the close", () => {
-    const moved = movedSince(before, closed(before, { months: 3 }));
+    const moved = movedSince(shortBefore, closed(shortBefore, { months: 3 }));
 
     expect(moved.months).toBe(3);
     expect(moved.steps).toStrictEqual([]);
   });
 
   // Worth an invented £100m is never reached, so there is no year, and
-  // the liquid worth is read at 91, where the plan ends.
-  it("says never where the plan's owner never retires, and reads the worth at the plan's end", () => {
-    const never = closing({
-      owners: [
-        {
-          ...owners[0],
-          retirement: [{ measure: "worth", of: "pounds", times: 100_000_000 }],
-        },
-      ],
-    });
-    const moved = movedSince(never, closed(never));
+  // the liquid worth is read at 42, where this plan ends.
+  const neverRetiring = closing({
+    ages: { ends: 42 },
+    owners: [
+      {
+        ...owners[0],
+        retirement: [{ measure: "worth", of: "pounds", times: 100_000_000 }],
+      },
+    ],
+  });
+  const neverPlanned = closed(neverRetiring);
 
-    expect(moved.age).toBe(91);
+  it("says never where the plan's owner never retires, and reads the worth at the plan's end", () => {
+    const moved = movedSince(neverRetiring, neverPlanned);
+
+    expect(moved.age).toBe(42);
     expect(moved.expected.retired).toBeNull();
   });
 
   // Never retiring, with the ISA an invented £10,000 over the plan and
-  // the plan cut to end at 85 rather than 91: every state is read at 85,
+  // the plan cut to end at 38 rather than 42: every state is read at 38,
   // which every state reaches, and cutting the end moves nothing there.
   it("reads every row at the age the plan now ends at, where it ends before the age held", () => {
-    const never = closing({
-      owners: [
-        {
-          ...owners[0],
-          retirement: [{ measure: "worth", of: "pounds", times: 100_000_000 }],
-        },
-      ],
-    });
-    const planned = closed(never);
-    const moved = movedSince(
-      never,
-      closed(never, {
-        accounts: changed(planned.accounts, 2, {
-          balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
-        }),
-        ages: { ends: 85 },
+    const moved = movedSince(neverRetiring, {
+      ...neverPlanned,
+      accounts: changed(neverPlanned.accounts, 2, {
+        balance: (neverPlanned.accounts[1]?.balance ?? 0) + 10_000,
       }),
-    );
+      ages: { ends: 38 },
+    });
 
-    expect([moved.age, moved.fixed]).toStrictEqual([85, 91]);
+    expect([moved.age, moved.fixed]).toStrictEqual([38, 42]);
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
       ["balances"],
       ["changes"],
@@ -763,37 +756,35 @@ describe("movedSince", () => {
     expect(moved.steps[1]?.standing).toStrictEqual(moved.steps[0]?.standing);
   });
 
-  // Never retiring, with the plan run on to 95: the worth is still read
-  // at 91, the end the month end expected.
+  // Never retiring, with the plan run on to 46: the worth is still read
+  // at 42, the end the month end expected.
   it("holds the age where the plan now ends after it", () => {
-    const never = closing({
-      owners: [
-        {
-          ...owners[0],
-          retirement: [{ measure: "worth", of: "pounds", times: 100_000_000 }],
-        },
-      ],
+    const moved = movedSince(neverRetiring, {
+      ...neverPlanned,
+      ages: { ends: 46 },
     });
-    const moved = movedSince(never, closed(never, { ages: { ends: 95 } }));
 
-    expect([moved.age, moved.fixed]).toStrictEqual([91, 91]);
+    expect([moved.age, moved.fixed]).toStrictEqual([42, 42]);
   });
 
   // Retired at an invented 30, before the plan opens at 34, with the ISA
   // an invented £10,000 over the plan: every state is read in the plan's
   // first year, at 34, while the month end still expected retirement at
   // 30.
+  const retiredEarly = closing({
+    ages: { ends: 40 },
+    owners: [{ ...owners[0], retirement: atAge(30) }],
+  });
+  const retiredPlanned = closed(retiredEarly);
+
   it("reads every row at the age the plan opens at, where its owner retired before it opens", () => {
-    const retired = closing({
-      owners: [{ ...owners[0], retirement: atAge(30) }],
-    });
-    const planned = closed(retired);
-    const now = closed(retired, {
-      accounts: changed(planned.accounts, 2, {
-        balance: (planned.accounts[1]?.balance ?? 0) + 10_000,
+    const now: Kept = {
+      ...retiredPlanned,
+      accounts: changed(retiredPlanned.accounts, 2, {
+        balance: (retiredPlanned.accounts[1]?.balance ?? 0) + 10_000,
       }),
-    });
-    const moved = movedSince(retired, now);
+    };
+    const moved = movedSince(retiredEarly, now);
 
     expect([moved.age, moved.fixed]).toStrictEqual([34, 30]);
     expect(moved.steps.map(({ groups }) => groups)).toStrictEqual([
@@ -807,13 +798,10 @@ describe("movedSince", () => {
   // age the month end's plan opens at, and retirement now falls in 2032,
   // the year the owner, born in 1992, turns 40.
   it("holds the age the month end's plan opens at where retirement has since moved past it", () => {
-    const retired = closing({
-      owners: [{ ...owners[0], retirement: atAge(30) }],
+    const moved = movedSince(retiredEarly, {
+      ...retiredPlanned,
+      owners: [{ ...owners[0], retirement: atAge(40) }],
     });
-    const moved = movedSince(
-      retired,
-      closed(retired, { owners: [{ ...owners[0], retirement: atAge(40) }] }),
-    );
 
     expect([moved.age, moved.fixed]).toStrictEqual([34, 30]);
     expect(moved.now.retired).toBe(2032);
@@ -822,7 +810,10 @@ describe("movedSince", () => {
   // With none of the reference's spending the month pays the ISA a
   // twelfth of its £20,000.
   it("says what the plan paid into the ISAs and the GIAs over the months closed", () => {
-    const spare = closing({ schedule: { ...kept.schedule, expenses: [] } });
+    const spare = closing({
+      ages: shortAges,
+      schedule: { ...kept.schedule, expenses: [] },
+    });
 
     expect(movedSince(spare, closed(spare)).invested).toBe(1667);
   });
@@ -850,33 +841,40 @@ describe("investedIn", () => {
 
 describe("movedOver", () => {
   // The reference as the close of August left it, each balance set on
-  // the day of that close, as a close sets them.
-  const dated = closing({
-    accounts: kept.accounts.map((account) => ({
-      ...account,
-      setOn: "2026-08-25",
-    })),
-  });
-  const set = { accounts: dated.accounts, asOf: dated.asOf };
+  // the day of that close, as a close sets them. Short horizon for tests
+  // that do not depend on reaching retirement; 47 reaches retirement at
+  // 46 when stocks move to 6%.
+  const datedAccounts = kept.accounts.map((account) => ({
+    ...account,
+    setOn: "2026-08-25",
+  }));
+  const dated = closing({ accounts: datedAccounts, ages: { ends: 47 } });
+  const datedPlanned = closed(dated);
+  const shortDated = closing({ accounts: datedAccounts, ages: shortAges });
+  const shortDatedPlanned = closed(shortDated);
+  const set = { accounts: datedAccounts, asOf: dated.asOf };
 
   // Only the ISA's invented £10,000 over the plan since, so the
   // household now holds the plan August's close left.
   it("walks a close's balances laid over the household now as movedSince walks the household that close left", () => {
-    const expected = closed(dated);
-    const now = closed(dated, {
-      accounts: changed(expected.accounts, 2, {
-        balance: (expected.accounts[1]?.balance ?? 0) + 10_000,
+    const now: Kept = {
+      ...shortDatedPlanned,
+      accounts: changed(shortDatedPlanned.accounts, 2, {
+        balance: (shortDatedPlanned.accounts[1]?.balance ?? 0) + 10_000,
       }),
-    });
+    };
 
-    expect(movedOver(set, now)).toStrictEqual(movedSince(dated, now));
+    expect(movedOver(set, now)).toStrictEqual(movedSince(shortDated, now));
   });
 
   // The stocks typed at 6% rather than 5% since: the month end expects
   // 6% of August's balances, so the step is the balances' alone, and it
   // ends on the year the household now retires in.
   it("takes the rates changed since into what the month end expected, rather than a step", () => {
-    const now = closed(dated, { rates: { ...dated.rates, stocks: 0.06 } });
+    const now: Kept = {
+      ...datedPlanned,
+      rates: { ...dated.rates, stocks: 0.06 },
+    };
     const moved = movedOver(set, now);
 
     expect(moved.rates).toStrictEqual([]);
@@ -890,13 +888,14 @@ describe("movedOver", () => {
   // closed: the SIPP opens where it stands now and the current account
   // is left out, so neither is in the balances' sums.
   it("holds an account opened since where it stands, and leaves out one closed", () => {
-    const now = closed(dated, {
+    const now: Kept = {
+      ...shortDatedPlanned,
       accounts: [
-        ...closed(dated).accounts.filter(({ id }) => id !== 3),
+        ...shortDatedPlanned.accounts.filter(({ id }) => id !== 3),
         { ...sipp, balance: 4000, owner: 1 },
       ],
       next: 21,
-    });
+    };
     const moved = movedOver(set, now);
 
     expect(moved.balances).toMatchObject({
@@ -1203,7 +1202,9 @@ describe("changedIn", () => {
   // cmaMode, children, drawdown) are added and removed stays valid
   // under exactOptionalPropertyTypes (never writing undefined keys).
   it("walks BNY, CMA mode, and optional-field rate steps cleanly in movedSince", () => {
+    const baseCma = closing({ ages: shortAges, rateSet: "cma" });
     const withAll = closing({
+      ages: shortAges,
       bny: { latest: bnyCma, previous: null },
       bnyMappings,
       children: children.slice(0, 1),
@@ -1213,8 +1214,8 @@ describe("changedIn", () => {
       rateSet: "cma",
     });
     const added = movedSince(
-      closing({ rateSet: "cma" }),
-      closed(closing({ rateSet: "cma" }), {
+      baseCma,
+      closed(baseCma, {
         bny: { latest: bnyCma, previous: null },
         bnyMappings,
         cmaMode: "average",
@@ -1225,11 +1226,12 @@ describe("changedIn", () => {
 
     const closedAll = closed(withAll);
     const removed = movedSince(withAll, {
-      ...closing({ next: 21, rateSet: "cma" }),
+      ...baseCma,
       accounts: closedAll.accounts,
       asOf: closedAll.asOf,
       children: children.slice(0, 1),
       drawdown: "pension-first",
+      next: 21,
     });
     expect(removed.rates).toStrictEqual(["cmaMode", "bny", "targets"]);
     expect(removed.steps.map(({ groups }) => groups)).toStrictEqual([
@@ -1261,6 +1263,7 @@ describe("sideOf", () => {
     expect(
       sideOf(
         closing({
+          ages: shortAges,
           owners: [
             {
               ...owners[0],
@@ -1287,9 +1290,10 @@ describe("standingOf", () => {
     });
   });
 
-  // Never retiring, the worth is read at 91, the age the plan runs to.
+  // Never retiring, the worth is read at 36, the age this plan runs to.
   it("reads the liquid worth at the age the plan runs to, and no retirement, where its owner never retires", () => {
     const never = closing({
+      ages: shortAges,
       owners: [
         {
           ...owners[0],
@@ -1300,7 +1304,7 @@ describe("standingOf", () => {
     const moved = movedSince(never, never);
 
     expect(standingOf(never)).toStrictEqual({
-      age: 91,
+      age: 36,
       liquid: Math.round(moved.expected.liquid),
       retires: null,
     });
@@ -1311,6 +1315,7 @@ describe("standingOf", () => {
   // the retirement is kept as the age it came at.
   it("reads the liquid worth at the age the plan opens at, and the age its owner retired at, where they retired before it opens", () => {
     const retired = closing({
+      ages: shortAges,
       owners: [{ ...owners[0], retirement: atAge(30) }],
     });
     const { accounts: held, plan, schedule } = soundKept(retired).household;

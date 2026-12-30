@@ -1,5 +1,5 @@
 import type { Account } from "@/data/accounts";
-import type { Kept, KeptBalances } from "@/data/household";
+import type { Household, Kept, KeptBalances } from "@/data/household";
 import type { Plan } from "@/data/plan";
 import type { KeptPoint } from "@/data/progress";
 import type { Month } from "@/data/schedule";
@@ -410,9 +410,10 @@ export function movedSince(
   const { retired } = opening.future;
   const fixed =
     retired === null ? endAge(opening.plan) : ageIn(retired, opening.plan);
+  const nowHousehold = soundKept(now).household;
   const age = Math.min(
     Math.max(fixed, ageIn(opening.plan.from, opening.plan)),
-    endAge(soundKept(now).household.plan),
+    endAge(nowHousehold.plan),
   );
   const nowById = new Map(now.accounts.map((account) => [account.id, account]));
   const closed = (accounts: readonly Account[]): readonly Account[] =>
@@ -459,7 +460,13 @@ export function movedSince(
     if (isChanged || (group === "changes" && pending.length > 0)) {
       state = take(state);
       pending = isChanged ? [...pending, group] : pending;
-      const read = answerOf(() => standingAt(futureIn(state).future, age));
+      const read = answerOf(() =>
+        standingAt(
+          (state === now ? futureOfHousehold(nowHousehold) : futureIn(state))
+            .future,
+          age,
+        ),
+      );
       if (read.kind === "saved") {
         steps.push({ groups: pending, standing: read.value });
         pending = [];
@@ -605,7 +612,19 @@ function futureIn(kept: Kept): {
   readonly future: Future;
   readonly plan: Plan;
 } {
-  const { accounts, plan, schedule } = soundKept(kept).household;
+  return futureOfHousehold(soundKept(kept).household);
+}
+
+// A sound household's projection read as a future, with the plan it was
+// run over.
+function futureOfHousehold({
+  accounts,
+  plan,
+  schedule,
+}: Pick<Household, "accounts" | "plan" | "schedule">): {
+  readonly future: Future;
+  readonly plan: Plan;
+} {
   return {
     future: futureOf(project(accounts, schedule, plan), {
       accounts,
