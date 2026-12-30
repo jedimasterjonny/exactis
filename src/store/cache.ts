@@ -8,6 +8,7 @@ import "server-only";
 export const cacheTags = {
   ecbFx: "ecb-fx",
   household: "household",
+  onsCpih: "ons-cpih",
   portfolio: "portfolio",
   scenarios: "scenarios",
 } as const;

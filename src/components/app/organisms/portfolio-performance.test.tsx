@@ -5,9 +5,12 @@ import type {
   PortfolioIrr,
   PortfolioIrrUnavailableReason,
   PortfolioPerformance as PortfolioPerformanceData,
+  PortfolioRealIrr,
+  PortfolioRealIrrUnavailableReason,
 } from "@/data/portfolio";
 
 import { PerformanceChart } from "@/components/app/organisms/performance-chart";
+import { bySlot } from "@/test/dom";
 
 import { PortfolioPerformance } from "./portfolio-performance";
 
@@ -16,6 +19,14 @@ const readyGbpIrr: PortfolioIrr = {
   kind: "ready",
   rate: 0.0842,
   since: "2022-04-06",
+};
+
+const readyRealIrr: PortfolioRealIrr = {
+  averageInflation: 0.0345,
+  from: { month: 3, year: 2022 },
+  kind: "ready",
+  rate: 0.048,
+  to: { month: 7, year: 2026 },
 };
 
 const twoMonthPerformance: PortfolioPerformanceData = {
@@ -66,6 +77,7 @@ describe("PortfolioPerformance", () => {
           summary: null,
           unpricedSecurities: [],
         }}
+        realIrr={{ kind: "unavailable", reason: "irr-unavailable" }}
       />,
     );
 
@@ -76,9 +88,11 @@ describe("PortfolioPerformance", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Total invested")).not.toBeInTheDocument();
     expect(screen.queryByText("Return (IRR)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Real IRR")).not.toBeInTheDocument();
     expect(
       screen.queryByText(/Counts every securities and cash account/u),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText(/ONS CPIH \(L522\)/u)).not.toBeInTheDocument();
   });
 
   it("renders KPI tiles and the short-history empty state when only one month exists", () => {
@@ -98,6 +112,7 @@ describe("PortfolioPerformance", () => {
         irr={{ kind: "unavailable", reason: "needs-more-than-one-day" }}
         label="Sect. IX.ii"
         performance={oneMonth}
+        realIrr={{ kind: "unavailable", reason: "irr-unavailable" }}
       />,
     );
 
@@ -112,8 +127,10 @@ describe("PortfolioPerformance", () => {
       screen.getByText("As of 31 Aug 2026 · all accounts"),
     ).toBeInTheDocument();
     expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
-    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByText("Real IRR")).toBeInTheDocument();
+    expect(screen.getAllByText("—")).toHaveLength(2);
     expect(screen.getByText("Needs more than one day")).toBeInTheDocument();
+    expect(screen.getByText("Needs nominal IRR")).toBeInTheDocument();
     expect(
       screen.getByText("Not enough history to plot yet"),
     ).toBeInTheDocument();
@@ -123,9 +140,10 @@ describe("PortfolioPerformance", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("application")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ONS CPIH \(L522\)/u)).not.toBeInTheDocument();
   });
 
-  it("renders KPI tiles (including negative growth and return), linked monthly chart, ECB provenance, and truncation note with zero cautions when healthy", () => {
+  it("renders KPI tiles (including negative growth, real IRR, and deflation), linked monthly chart, ECB and ONS provenance, and truncation note with zero cautions when healthy", () => {
     vi.mocked(PerformanceChart).mockRestore();
     const { rerender } = render(
       <PortfolioPerformance
@@ -136,20 +154,86 @@ describe("PortfolioPerformance", () => {
           fxStatus: { ecbAsOf: "2026-09-24", kind: "ecb" },
           isTruncatedHistory: true,
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
-    expect(screen.getByText("£50,000")).toBeInTheDocument();
-    expect(screen.getByText("+£10,000")).toBeInTheDocument();
-    expect(screen.getByText("+20.00% on net invested")).toBeInTheDocument();
-    expect(screen.getByText("£60,000")).toBeInTheDocument();
-    expect(
-      screen.getByText("As of 25 Sep 2026 · all accounts"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
-    expect(screen.getByText("8.42%")).toBeInTheDocument();
-    expect(screen.getByText("Annualised since 6 Apr 2022")).toBeInTheDocument();
+
+    const tiles = screen.getAllByText(bySlot("card")).slice(0, 5);
+    expect(tiles).toHaveLength(5);
+    const [investedTile, growthTile, valueTile, irrTile, realIrrTile] = tiles;
+    const expectedTiles: readonly (readonly [
+      HTMLElement | undefined,
+      readonly string[],
+      readonly string[],
+    ])[] = [
+      [
+        investedTile,
+        ["Total invested", "£50,000", "Net deposits and deliveries"],
+        [
+          "grid",
+          "min-w-0",
+          "@[42rem]/tiles:col-span-2",
+          "@[70rem]/tiles:col-span-1",
+        ],
+      ],
+      [
+        growthTile,
+        ["Total growth", "+£10,000", "+20.00% on net invested"],
+        [
+          "grid",
+          "min-w-0",
+          "@[42rem]/tiles:col-span-2",
+          "@[70rem]/tiles:col-span-1",
+        ],
+      ],
+      [
+        valueTile,
+        ["Current value", "£60,000", "As of 25 Sep 2026 · all accounts"],
+        ["col-span-2", "grid", "min-w-0", "@[70rem]/tiles:col-span-1"],
+      ],
+      [
+        irrTile,
+        ["Return (IRR)", "8.42%", "Annualised since 6 Apr 2022"],
+        [
+          "grid",
+          "min-w-0",
+          "@[42rem]/tiles:col-span-3",
+          "@[70rem]/tiles:col-span-1",
+        ],
+      ],
+      [
+        realIrrTile,
+        ["Real IRR", "4.80%", "After 3.45% average CPIH to Aug 2026"],
+        [
+          "grid",
+          "min-w-0",
+          "@[42rem]/tiles:col-span-3",
+          "@[70rem]/tiles:col-span-1",
+        ],
+      ],
+    ];
+    for (const [tile, texts, wrapperClasses] of expectedTiles) {
+      expect(tile).toBeDefined();
+      const card = tile ?? document.body;
+      for (const text of texts) {
+        expect(within(card).getByText(text)).toBeInTheDocument();
+      }
+      // eslint-disable-next-line testing-library/no-node-access -- each tile wrapper is a layout box with no role or text of its own to query by
+      expect(card.parentElement).toHaveClass(...wrapperClasses);
+    }
+    // eslint-disable-next-line testing-library/no-node-access -- the tile grid and its named container are layout boxes with no role or text of their own
+    const tileGrid = investedTile?.parentElement?.parentElement ?? null;
+    expect(tileGrid).toHaveClass(
+      "grid",
+      "grid-cols-2",
+      "gap-4",
+      "@[42rem]/tiles:grid-cols-6",
+      "@[70rem]/tiles:grid-cols-5",
+    );
+    // eslint-disable-next-line testing-library/no-node-access -- the @container/tiles host is a layout wrapper around the tile grid
+    expect(tileGrid?.parentElement).toHaveClass("@container/tiles");
 
     const chart = screen.getByRole("application", {
       name: "Monthly amount invested against total portfolio value",
@@ -157,14 +241,16 @@ describe("PortfolioPerformance", () => {
     expect(chart).toHaveAccessibleDescription(
       "Monthly net deposits and deliveries against total portfolio value across all accounts, including retired",
     );
-    expect(
-      screen.getAllByRole("paragraph").map(({ textContent }) => textContent),
-    ).toContain(
+    const paragraphs = screen
+      .getAllByRole("paragraph")
+      .map(({ textContent }) => textContent);
+    expect(paragraphs).toContain(
       "Counts every securities and cash account, including retired ones. Foreign holdings use ECB reference rates to 24 Sep 2026.",
     );
-    expect(
-      screen.getAllByRole("paragraph").map(({ textContent }) => textContent),
-    ).toContain(
+    expect(paragraphs).toContain(
+      "Real IRR adjusts GBP IRR for ONS CPIH (L522) inflation from Apr 2022 to Aug 2026.",
+    );
+    expect(paragraphs).toContain(
       "The chart shows the latest 100 years; the totals above include all history.",
     );
 
@@ -187,6 +273,7 @@ describe("PortfolioPerformance", () => {
             totalInvested: 50_000,
           },
         }}
+        realIrr={{ kind: "unavailable", reason: "non-gbp" }}
       />,
     );
 
@@ -197,9 +284,56 @@ describe("PortfolioPerformance", () => {
     expect(
       screen.getByText("Annualised since 15 Jan 2024 · in USD"),
     ).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByText("UK CPIH applies to GBP")).toBeInTheDocument();
+    expect(screen.queryByText(/ONS CPIH \(L522\)/u)).not.toBeInTheDocument();
+
+    // Deflationary CPIH formats with real minus U+2212 and keeps same-year footer clear.
+    rerender(
+      <PortfolioPerformance
+        irr={readyGbpIrr}
+        label="Sect. IX.ii"
+        performance={twoMonthPerformance}
+        realIrr={{
+          averageInflation: -0.012,
+          from: { month: 5, year: 2026 },
+          kind: "ready",
+          rate: 0.0974,
+          to: { month: 6, year: 2026 },
+        }}
+      />,
+    );
+    expect(screen.getByText("9.74%")).toBeInTheDocument();
+    expect(
+      screen.getByText("After −1.20% average CPIH to Jul 2026"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("paragraph").map(({ textContent }) => textContent),
+    ).toContain(
+      "Real IRR adjusts GBP IRR for ONS CPIH (L522) inflation from Jun 2026 to Jul 2026.",
+    );
+
+    // Near-zero negative average CPIH renders unsigned 0.00% rather than −0.00%.
+    rerender(
+      <PortfolioPerformance
+        irr={readyGbpIrr}
+        label="Sect. IX.ii"
+        performance={twoMonthPerformance}
+        realIrr={{
+          averageInflation: -0.000_04,
+          from: { month: 5, year: 2026 },
+          kind: "ready",
+          rate: 0.0842,
+          to: { month: 6, year: 2026 },
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("After 0.00% average CPIH to Jul 2026"),
+    ).toBeInTheDocument();
   });
 
-  it("formats extreme, boundary, and every unavailable IRR state in the Return (IRR) tile", () => {
+  it("formats extreme, boundary, and every unavailable state in the Return (IRR) and Real IRR tiles", () => {
     const [firstRate, ...restRates] = [
       [0, "0.00%"],
       [-0.000_04, "0.00%"],
@@ -219,11 +353,21 @@ describe("PortfolioPerformance", () => {
         }}
         label="Sect. IX.ii"
         performance={twoMonthPerformance}
+        realIrr={{
+          averageInflation: 0.02,
+          from: { month: 7, year: 2026 },
+          kind: "ready",
+          rate: firstRate[0],
+          to: { month: 8, year: 2026 },
+        }}
       />,
     );
-    expect(screen.getByText(firstRate[1])).toBeInTheDocument();
+    expect(screen.getAllByText(firstRate[1])).toHaveLength(2);
     expect(
       screen.getByText("Annualised since 10 Sep 2026"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("After 2.00% average CPIH to Sep 2026"),
     ).toBeInTheDocument();
 
     for (const [rate, expected] of restRates) {
@@ -232,9 +376,16 @@ describe("PortfolioPerformance", () => {
           irr={{ currency: "GBP", kind: "ready", rate, since: "2026-09-10" }}
           label="Sect. IX.ii"
           performance={twoMonthPerformance}
+          realIrr={{
+            averageInflation: 0.02,
+            from: { month: 7, year: 2026 },
+            kind: "ready",
+            rate,
+            to: { month: 8, year: 2026 },
+          }}
         />,
       );
-      expect(screen.getByText(expected)).toBeInTheDocument();
+      expect(screen.getAllByText(expected)).toHaveLength(2);
       expect(
         screen.getByText("Annualised since 10 Sep 2026"),
       ).toBeInTheDocument();
@@ -257,10 +408,39 @@ describe("PortfolioPerformance", () => {
           irr={{ kind: "unavailable", reason }}
           label="Sect. IX.ii"
           performance={twoMonthPerformance}
+          realIrr={{ kind: "unavailable", reason: "irr-unavailable" }}
+        />,
+      );
+      expect(screen.getAllByText("—")).toHaveLength(2);
+      expect(screen.getByText(expectedCaption)).toBeInTheDocument();
+      expect(screen.getByText("Needs nominal IRR")).toBeInTheDocument();
+    }
+
+    const realUnavailableCases: readonly (readonly [
+      PortfolioRealIrrUnavailableReason,
+      string,
+    ])[] = [
+      ["irr-unavailable", "Needs nominal IRR"],
+      ["non-gbp", "UK CPIH applies to GBP"],
+      ["ons-unavailable", "ONS CPIH unavailable"],
+      ["needs-more-history", "Needs a full CPIH month"],
+      ["outside-cpih-range", "Outside ONS CPIH range"],
+      ["no-rate-fits", "No rate fits"],
+    ];
+
+    for (const [reason, expectedCaption] of realUnavailableCases) {
+      rerender(
+        <PortfolioPerformance
+          irr={readyGbpIrr}
+          label="Sect. IX.ii"
+          performance={twoMonthPerformance}
+          realIrr={{ kind: "unavailable", reason }}
         />,
       );
       expect(screen.getByText("—")).toBeInTheDocument();
       expect(screen.getByText(expectedCaption)).toBeInTheDocument();
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+      expect(screen.queryByText(/ONS CPIH \(L522\)/u)).not.toBeInTheDocument();
     }
   });
 
@@ -273,6 +453,7 @@ describe("PortfolioPerformance", () => {
           ...twoMonthPerformance,
           unpricedSecurities: ["Alpha Fund"],
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -291,6 +472,7 @@ describe("PortfolioPerformance", () => {
           ...twoMonthPerformance,
           unpricedSecurities: ["Alpha Fund", "Beta ETF"],
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -308,6 +490,7 @@ describe("PortfolioPerformance", () => {
           ...twoMonthPerformance,
           unpricedSecurities: ["Alpha Fund", "Beta ETF", "Delta Trust"],
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -330,6 +513,7 @@ describe("PortfolioPerformance", () => {
             "Gamma Bond",
           ],
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -356,6 +540,7 @@ describe("PortfolioPerformance", () => {
             missingCurrencies: [],
           },
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -388,6 +573,7 @@ describe("PortfolioPerformance", () => {
             missingCurrencies: ["XYZ"],
           },
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -412,6 +598,7 @@ describe("PortfolioPerformance", () => {
             missingCurrencies: ["USD"],
           },
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -436,6 +623,7 @@ describe("PortfolioPerformance", () => {
             missingCurrencies: ["XYZ"],
           },
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -466,6 +654,7 @@ describe("PortfolioPerformance", () => {
             missingCurrencies: ["XYZ"],
           },
         }}
+        realIrr={readyRealIrr}
       />,
     );
 
@@ -491,6 +680,7 @@ describe("PortfolioPerformance", () => {
             missingCurrencies: [],
           },
         }}
+        realIrr={readyRealIrr}
       />,
     );
 

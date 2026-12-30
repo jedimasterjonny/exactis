@@ -211,6 +211,7 @@ const multiAccountSnapshot: PortfolioSnapshot = {
 const ownedMulti: OwnedPortfolio = {
   irr: { kind: "unavailable", reason: "no-transactions" },
   performance: emptyPerformance,
+  realIrr: { kind: "unavailable", reason: "irr-unavailable" },
   savedOn: "2026-09-24",
   snapshot: multiAccountSnapshot,
   version: 1,
@@ -225,6 +226,7 @@ function ownedOf(
   return {
     irr: view.irr,
     performance: evaluatePortfolioPerformance(view.basis, null),
+    realIrr: { kind: "unavailable", reason: "ons-unavailable" },
     savedOn: "2026-09-24",
     snapshot: view.snapshot,
     version,
@@ -643,6 +645,7 @@ describe("PortfolioScreen dialogs", () => {
     const editableOwned: OwnedPortfolio = {
       irr: ownedMulti.irr,
       performance: emptyPerformance,
+      realIrr: ownedMulti.realIrr,
       savedOn: "2026-09-24",
       snapshot: {
         ...multiAccountSnapshot,
@@ -1115,6 +1118,7 @@ describe("PortfolioScreen dialogs", () => {
     const txOwned: OwnedPortfolio = {
       irr: ownedMulti.irr,
       performance: emptyPerformance,
+      realIrr: ownedMulti.realIrr,
       savedOn: "2026-09-24",
       snapshot: {
         ...multiAccountSnapshot,
