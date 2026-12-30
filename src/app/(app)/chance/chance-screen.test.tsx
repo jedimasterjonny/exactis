@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "@/data/accounts";
 import type { Schedule } from "@/engine/cash-flow";
 
+import { FuturesFan } from "@/components/app/organisms/futures-fan";
 import { FuturesWall } from "@/components/app/organisms/futures-wall";
 import { expenseLines } from "@/data/expenses.fixture";
 import { working } from "@/data/owners.fixture";
@@ -78,6 +79,11 @@ describe("ChanceScreen", () => {
     stubWorkers();
     // Each test opens a page of its own, with no run kept from the last.
     forget();
+    // The wall has its own test, over futures of its own. Drawn here it adds
+    // a thousand cells to every look at the screen once a run lands, which
+    // took this file's slowest test from about 1.1s to 2s locally, past the
+    // 5s limit on a slow runner; so the screen is read without it, and only
+    // what the board hands it is.
     vi.mocked(FuturesWall).mockReturnValue(<></>);
   });
 
@@ -211,6 +217,7 @@ describe("ChanceScreen", () => {
   // the test's own thread take seconds, so the card is read as it starts,
   // and the figures it reads are its own tests'.
   it("searches the futures for where the plan breaks once they are drawn", async () => {
+    vi.mocked(FuturesFan).mockReturnValue(<></>);
     const started: FuturesWorker[] = [];
     vi.stubGlobal(
       "Worker",
@@ -313,6 +320,7 @@ describe("ChanceScreen", () => {
   // £30,000 at 5% drawn £10,000 a year lasts at its rates with some
   // £3,000 to spare, so straying 15% a year more than a tenth fall short.
   it("grades every future drawn, those that last and those that fall short", async () => {
+    vi.mocked(FuturesFan).mockReturnValue(<></>);
     render(
       <ChanceScreen
         accounts={[isa]}
@@ -344,6 +352,7 @@ describe("ChanceScreen", () => {
   // Worth £30,000 as it opens, every future reaches that much at once,
   // at 34, and the milestones are read over the futures drawn.
   it("lists the milestones beneath the fan, read over the futures drawn", async () => {
+    vi.mocked(FuturesFan).mockReturnValue(<></>);
     render(
       <ChanceScreen
         accounts={[isa]}
@@ -376,6 +385,7 @@ describe("ChanceScreen", () => {
   // A pension alone, drawn from at 34, long before it can be: the plan
   // lasts at its own rates only by the early draw, every year from 2026.
   it("says before the count that the plan lasts at its own rates only by drawing a pension early", () => {
+    vi.mocked(FuturesFan).mockReturnValue(<></>);
     render(
       <ChanceScreen
         accounts={[{ ...isa, balance: 1000000, kind: "tax-deferred" }]}
@@ -396,6 +406,7 @@ describe("ChanceScreen", () => {
   // £30,000 drawn £12,000 a year runs out in 2028, at 36, at the plan's
   // own rates, and so does every future where nothing strays.
   it("says before the count that the plan runs out even at its own rates", async () => {
+    vi.mocked(FuturesFan).mockReturnValue(<></>);
     render(
       <ChanceScreen
         accounts={[isa]}
@@ -424,6 +435,7 @@ describe("ChanceScreen", () => {
   // an owner retiring on it never retires, at the plan's own rates or in
   // any future where nothing strays, and none of them lasts.
   it("says before the count that the plan never reaches its retirement's conditions at its own rates, and counts the futures that never retire", async () => {
+    vi.mocked(FuturesFan).mockReturnValue(<></>);
     render(
       <ChanceScreen
         accounts={[isa]}

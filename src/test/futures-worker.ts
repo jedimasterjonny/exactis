@@ -24,8 +24,10 @@ export class FuturesWorker {
 
   protected readonly took: number = 0;
 
+  #flat: Future | undefined;
+
   public postMessage(posted: Slice | Tried | TriedBatch): void {
-    setTimeout(() => {
+    const run = (): void => {
       let data: boolean | readonly boolean[] | readonly Future[];
       if ("futures" in posted) {
         data = posted.futures.map((future) =>
@@ -33,13 +35,27 @@ export class FuturesWorker {
         );
       } else if ("trial" in posted) {
         data = lastsTried(posted.accounts, posted.schedule, posted);
+      } else if (
+        Math.abs(posted.spread.inflation) + Math.abs(posted.spread.rate) ===
+        0
+      ) {
+        const single =
+          this.#flat ??
+          futuresOf(posted.accounts, posted.schedule, posted).next().value;
+        this.#flat = single;
+        data = Array.from({ length: posted.count }, () => single);
       } else {
         data = futuresOf(posted.accounts, posted.schedule, posted)
           .take(posted.count)
           .toArray();
       }
       this.onmessage?.({ data });
-    }, this.took);
+    };
+    if (this.took === 0 && !("futures" in posted) && !("trial" in posted)) {
+      setImmediate(run);
+      return;
+    }
+    setTimeout(run, this.took);
   }
 }
 

@@ -146,6 +146,7 @@ cachedMock("@/store/portfolio", () => ({
   storePortfolio: vi.fn(),
 }));
 
+cachedSpy("@/components/app/organisms/futures-fan");
 cachedSpy("@/components/app/organisms/futures-wall");
 cachedSpy("@/components/app/organisms/performance-chart");
 cachedSpy("@/engine/projection");

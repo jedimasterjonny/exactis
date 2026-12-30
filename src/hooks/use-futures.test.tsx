@@ -128,6 +128,23 @@ function watchWorkers(cores = 2): readonly Watched[] {
 }
 
 describe("useFutures", () => {
+  const futuresCache = new Map<string, readonly Future[]>();
+
+  function expectedFutures(over: {
+    readonly count: number;
+    readonly plan: typeof plan;
+    readonly seed?: number;
+    readonly spread: Spread;
+  }): readonly Future[] {
+    const key = JSON.stringify([over.plan, over.seed, over.spread]);
+    let cached = futuresCache.get(key);
+    if (cached === undefined || cached.length < over.count) {
+      cached = futuresOf(accounts, schedule, over).take(over.count).toArray();
+      futuresCache.set(key, cached);
+    }
+    return cached.slice(0, over.count);
+  }
+
   // Each test opens a page of its own, with no run kept from the last.
   beforeEach(() => {
     forget();
@@ -156,7 +173,7 @@ describe("useFutures", () => {
       vi.advanceTimersByTime(200 - took);
     });
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, run).take(20).toArray(),
+      futures: expectedFutures({ ...run, count: 20 }),
       isDone: false,
     });
     act(() => {
@@ -164,7 +181,7 @@ describe("useFutures", () => {
     });
 
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, run).take(24).toArray(),
+      futures: expectedFutures(run),
       isDone: true,
     });
     for (const worker of started) {
@@ -198,9 +215,7 @@ describe("useFutures", () => {
       vi.runAllTimers();
     });
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, { plan: changed, spread })
-        .take(30)
-        .toArray(),
+      futures: expectedFutures({ count: 30, plan: changed, spread }),
       isDone: true,
     });
   });
@@ -268,7 +283,7 @@ describe("useFutures", () => {
       [20],
     ]);
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, run).take(30).toArray(),
+      futures: expectedFutures(run),
       isDone: true,
     });
   });
@@ -290,7 +305,7 @@ describe("useFutures", () => {
 
     expect(started).toHaveLength(1);
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, run).take(5).toArray(),
+      futures: expectedFutures(run),
       isDone: true,
     });
   });
@@ -318,7 +333,7 @@ describe("useFutures", () => {
       [20],
     ]);
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, run).take(30).toArray(),
+      futures: expectedFutures(run),
       isDone: true,
     });
   });
@@ -350,9 +365,7 @@ describe("useFutures", () => {
       [10],
     ]);
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, { ...run, seed: 7 })
-        .take(30)
-        .toArray(),
+      futures: expectedFutures({ ...run, seed: 7 }),
       isDone: true,
     });
   });
@@ -376,9 +389,7 @@ describe("useFutures", () => {
     });
 
     expect(result.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, { plan: changed, seed: 7, spread })
-        .take(5)
-        .toArray(),
+      futures: expectedFutures({ count: 5, plan: changed, seed: 7, spread }),
       isDone: true,
     });
   });
@@ -408,11 +419,11 @@ describe("useFutures", () => {
       [10],
     ]);
     expect(householdBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, household).take(30).toArray(),
+      futures: expectedFutures(household),
       isDone: true,
     });
     expect(comparedBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, compared).take(30).toArray(),
+      futures: expectedFutures(compared),
       isDone: true,
     });
   });
@@ -451,11 +462,11 @@ describe("useFutures", () => {
       [10],
     ]);
     expect(householdBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, household).take(30).toArray(),
+      futures: expectedFutures(household),
       isDone: true,
     });
     expect(comparedBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, edited).take(30).toArray(),
+      futures: expectedFutures(edited),
       isDone: true,
     });
     rerender({ over: compared });
@@ -487,15 +498,15 @@ describe("useFutures", () => {
 
     expect(started).toHaveLength(6);
     expect(householdBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, household).take(30).toArray(),
+      futures: expectedFutures(household),
       isDone: true,
     });
     expect(comparedBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, compared).take(30).toArray(),
+      futures: expectedFutures(compared),
       isDone: true,
     });
     expect(thirdBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, third).take(30).toArray(),
+      futures: expectedFutures(third),
       isDone: true,
     });
   });
@@ -558,15 +569,11 @@ describe("useFutures", () => {
       vi.runAllTimers();
     });
     expect(householdBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, { ...household, seed: 7 })
-        .take(30)
-        .toArray(),
+      futures: expectedFutures({ ...household, seed: 7 }),
       isDone: true,
     });
     expect(comparedBoard.current).toStrictEqual({
-      futures: futuresOf(accounts, schedule, { ...compared, seed: 7 })
-        .take(30)
-        .toArray(),
+      futures: expectedFutures({ ...compared, seed: 7 }),
       isDone: true,
     });
   });
@@ -729,10 +736,21 @@ describe("useBreaks", () => {
 
   // Whether one of the run's futures lasts tried as given, on the test's
   // own thread.
+  const triedCache = new Map<string, boolean>();
   async function tried(trial: Trial, future: number): Promise<boolean> {
-    return Promise.resolve(
-      lastsTried(accounts, schedule, { ...run, future, trial }),
-    );
+    const key = `${JSON.stringify(trial)}:${String(future)}`;
+    let hasLasted = triedCache.get(key);
+    if (hasLasted === undefined) {
+      hasLasted = lastsTried(accounts, schedule, { ...run, future, trial });
+      triedCache.set(key, hasLasted);
+    }
+    return Promise.resolve(hasLasted);
+  }
+
+  let cachedOneLane: Breaks | undefined;
+  async function oneLaneBreaks(futures: readonly Future[]): Promise<Breaks> {
+    cachedOneLane ??= await breaksIn(futures, run.plan, { lanes: 1, tried });
+    return cachedOneLane;
   }
 
   // A worker taking the time given over what it is handed.
@@ -800,7 +818,7 @@ describe("useBreaks", () => {
     await act(async () => {
       await vi.runAllTimersAsync();
     });
-    const oneLane = await breaksIn(futures, run.plan, { lanes: 1, tried });
+    const oneLane = await oneLaneBreaks(futures);
     const countedAt = async (
       ages: Breaks["ages"],
       age: number,
@@ -943,7 +961,7 @@ describe("useBreaks", () => {
     await act(async () => {
       await vi.runAllTimersAsync();
     });
-    const oneLane = await breaksIn(first, run.plan, { lanes: 1, tried });
+    const oneLane = await oneLaneBreaks(first);
     expect({
       age: result.current.breaks?.age,
       cut: result.current.breaks?.cut,
@@ -991,16 +1009,40 @@ describe("useLastingAt", () => {
 
   // Where the run's ten futures break, searched a lane at a time on the
   // test's own thread, with the futures and how one is tried there.
+  let cachedSearch:
+    | undefined
+    | {
+        readonly breaks: Breaks;
+        readonly futures: readonly Future[];
+        readonly tried: (trial: Trial, future: number) => Promise<boolean>;
+      };
+  const cachedCounts = new Map<number, number>();
+
   async function searched(): Promise<{
     readonly breaks: Breaks;
     readonly futures: readonly Future[];
     readonly tried: (trial: Trial, future: number) => Promise<boolean>;
   }> {
-    const futures = futuresOf(accounts, earning, run).take(10).toArray();
-    const tried = async (trial: Trial, future: number): Promise<boolean> =>
-      Promise.resolve(lastsTried(accounts, earning, { ...run, future, trial }));
-    const breaks = await breaksIn(futures, run.plan, { lanes: 1, tried });
-    return { breaks, futures, tried };
+    if (cachedSearch === undefined) {
+      const futures = futuresOf(accounts, earning, run).take(10).toArray();
+      const memo = new Map<string, boolean>();
+      const tried = async (trial: Trial, future: number): Promise<boolean> => {
+        const key = `${JSON.stringify(trial)}:${String(future)}`;
+        let hasLasted = memo.get(key);
+        if (hasLasted === undefined) {
+          hasLasted = lastsTried(accounts, earning, { ...run, future, trial });
+          memo.set(key, hasLasted);
+        }
+        return Promise.resolve(hasLasted);
+      };
+      const breaks = await breaksIn(futures, run.plan, { lanes: 1, tried });
+      cachedSearch = { breaks, futures, tried };
+    }
+    return {
+      breaks: structuredClone(cachedSearch.breaks),
+      futures: cachedSearch.futures,
+      tried: cachedSearch.tried,
+    };
   }
 
   // The count at the age given off where the run breaks, as lastingAt
@@ -1009,8 +1051,13 @@ describe("useLastingAt", () => {
     { breaks, tried }: Awaited<ReturnType<typeof searched>>,
     age: number,
   ): Promise<number> {
-    return (await lastingAt(breaks.ages ?? [], age, { lanes: 1, tried }))
-      .lasted;
+    let count = cachedCounts.get(age);
+    if (count === undefined) {
+      count = (await lastingAt(breaks.ages ?? [], age, { lanes: 1, tried }))
+        .lasted;
+      cachedCounts.set(age, count);
+    }
+    return count;
   }
 
   // What the hook hands back over the breaks given, on a pool of the
@@ -1422,17 +1469,37 @@ describe("useLastingOn", () => {
 
   // The counts on each share over where the run breaks, as lastingOn
   // reads them a lane at a time on the test's own thread.
+  const countedOnCache = new Map<
+    number,
+    Awaited<ReturnType<typeof lastingOn>>
+  >();
   async function countedOn(
     breaks: Breaks | undefined,
     over: typeof run = run,
   ): Promise<Awaited<ReturnType<typeof lastingOn>>> {
-    return lastingOn(breaks ?? { cut: null, cuts: [] }, {
+    const cached = countedOnCache.get(over.plan.rate);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const memo = new Map<string, boolean>();
+    const result = await lastingOn(breaks ?? { cut: null, cuts: [] }, {
       lanes: 1,
-      tried: async (trial, future) =>
-        Promise.resolve(
-          lastsTried(accounts, schedule, { ...over, future, trial }),
-        ),
+      tried: async (trial, future) => {
+        const key = `${JSON.stringify(trial)}:${String(future)}`;
+        let hasLasted = memo.get(key);
+        if (hasLasted === undefined) {
+          hasLasted = lastsTried(accounts, schedule, {
+            ...over,
+            future,
+            trial,
+          });
+          memo.set(key, hasLasted);
+        }
+        return Promise.resolve(hasLasted);
+      },
     });
+    countedOnCache.set(over.plan.rate, result);
+    return result;
   }
 
   // Where the run of the futures given breaks and the counts on each
@@ -1751,6 +1818,7 @@ describe("useSensitivity", () => {
     return { breaks, lasting };
   }
 
+  const sensitivityCache = new Map<number, Sensitivity>();
   async function expectedSensitivity(
     futures: readonly Future[],
     {
@@ -1762,19 +1830,36 @@ describe("useSensitivity", () => {
     },
     over = run,
   ): Promise<Sensitivity> {
-    return sensitivityIn(
+    const cached = sensitivityCache.get(over.plan.rate);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const memo = new Map<string, boolean>();
+    const result = await sensitivityIn(
       futures,
       { accounts, breaks, lasting, plan: over.plan, schedule },
       {
         lanes: 1,
         triedBatch: async (trial, indices) =>
           Promise.resolve(
-            indices.map((future) =>
-              lastsTried(accounts, schedule, { ...over, future, trial }),
-            ),
+            indices.map((future) => {
+              const key = `${JSON.stringify(trial)}:${String(future)}`;
+              let hasLasted = memo.get(key);
+              if (hasLasted === undefined) {
+                hasLasted = lastsTried(accounts, schedule, {
+                  ...over,
+                  future,
+                  trial,
+                });
+                memo.set(key, hasLasted);
+              }
+              return hasLasted;
+            }),
           ),
       },
     );
+    sensitivityCache.set(over.plan.rate, result);
+    return result;
   }
 
   it("waits with no workers started while breaks or lasting are missing", async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Future } from "@/engine/futures";
@@ -160,6 +160,19 @@ function step(): HTMLElement {
   return screen.getByRole("img", {
     name: "How many futures have run out of money by each year's end",
   });
+}
+
+// Moves the crosshair by one arrow step and flushes Recharts's animation frame.
+async function stepChart(chart: HTMLElement): Promise<void> {
+  fireEvent.keyDown(chart, { key: "ArrowRight" });
+  await act(
+    async () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
 }
 
 describe("FuturesFan", () => {
@@ -353,9 +366,9 @@ describe("FuturesFan", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart);
 
-    expect(await screen.findByText("2027 · Age 35")).toHaveClass("font-medium");
+    expect(screen.getByText("2027 · Age 35")).toHaveClass("font-medium");
 
     const tooltip = screen.getByRole("status");
 
@@ -532,9 +545,9 @@ describe("FuturesFan", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart);
 
-    expect(await screen.findByText("2027 · Age 35")).toBeInTheDocument();
+    expect(screen.getByText("2027 · Age 35")).toBeInTheDocument();
     expect(drawn("recharts-tooltip-cursor", step())).toHaveLength(1);
     expect(drawn("recharts-active-dot", step())).toHaveLength(1);
     expect(screen.getAllByRole("status", { hidden: true })).toHaveLength(1);
