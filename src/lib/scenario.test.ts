@@ -1,30 +1,26 @@
 // @vitest-environment node
+import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { closeScenario, openedScenario, openScenario } from "./scenario";
 
+type CookieJar = Awaited<ReturnType<typeof cookies>>;
+
 // A request's cookie jar: what the browser sent, and what the server
 // writes back, kept apart so a test can see one without the other.
-// Hoisted because the module mock below is.
-const { jar, sent } = vi.hoisted(() => ({
-  jar: {
-    delete: vi.fn<(cookie: { name: string }) => void>(),
-    get: vi.fn<(name: string) => undefined | { name: string; value: string }>(),
-    set: vi.fn<(name: string, value: string, options: object) => void>(),
-  },
-  sent: new Map<string, string>(),
-}));
-
-const cookies = vi.hoisted(() => vi.fn<() => Promise<typeof jar>>());
-
-vi.mock("server-only", () => ({}));
-vi.mock("next/headers", () => ({ cookies }));
+const sent = new Map<string, string>();
+const jar = {
+  delete: vi.fn<CookieJar["delete"]>(),
+  get: vi.fn<CookieJar["get"]>(),
+  set: vi.fn<CookieJar["set"]>(),
+};
 
 describe("the scenario open", () => {
   beforeEach(() => {
     sent.clear();
-    cookies.mockResolvedValue(jar);
-    jar.get.mockImplementation((name) => {
+    vi.mocked(cookies, { partial: true }).mockResolvedValue(jar);
+    jar.get.mockImplementation((arg) => {
+      const name = typeof arg === "string" ? arg : arg.name;
       const value = sent.get(name);
       return value === undefined ? undefined : { name, value };
     });

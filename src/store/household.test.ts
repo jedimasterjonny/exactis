@@ -1,6 +1,7 @@
 // @vitest-environment node
+import type { redirect } from "next/navigation";
+
 import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
-import { redirect } from "next/navigation";
 import { describe, expect, it, vi } from "vitest";
 
 import type { DerivedSet } from "@/data/cma";
@@ -44,17 +45,6 @@ import {
   readHeld,
   readShown,
 } from "./household";
-
-vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({
-  cacheLife: vi.fn(),
-  cacheTag: vi.fn(),
-  refresh: vi.fn(),
-  updateTag: vi.fn(),
-}));
-vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
-vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
-vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 
 const memory = inMemory();
 const { db } = memory;
@@ -701,7 +691,10 @@ describe("the household store", () => {
   // The session's check redirecting to the login screen, as it does
   // without a session.
   it("throws on what Next throws to steer the render, a redirect among them", async () => {
-    vi.mocked(requireSession).mockImplementation(() => redirect("/login"));
+    const { redirect: realRedirect } = await vi.importActual<{
+      readonly redirect: typeof redirect;
+    }>("next/navigation");
+    vi.mocked(requireSession).mockImplementation(() => realRedirect("/login"));
 
     await expect(isCloseDue()).rejects.toThrow("NEXT_REDIRECT");
     expect(getDb).not.toHaveBeenCalled();

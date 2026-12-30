@@ -27,8 +27,6 @@ import { commit, field, openDialog } from "@/test/dom";
 
 import { CarDialog } from "./car-dialog";
 
-vi.mock("@/actions/accounts", () => ({ saveCar: vi.fn() }));
-
 // The Golf with the finance secured on it: £14,000 owed at 7.9%,
 // paying £290 a month towards a £6,000 balloon, which it reaches in
 // three years.

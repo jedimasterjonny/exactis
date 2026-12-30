@@ -36,15 +36,6 @@ import { FuturesWorker, stubWorkers } from "@/test/futures-worker";
 
 import { ProjectionBoard, settle } from "./projection-board";
 
-vi.mock("@/actions/plan", () => ({ saveAges: vi.fn() }));
-vi.mock("@/components/kit/toast", () => ({ toast: { add: vi.fn() } }));
-// The engine as it is, watched, so a test can tell when the board runs
-// it.
-vi.mock(import("@/engine/projection"), async (importOriginal) => {
-  const engine = await importOriginal();
-  return { ...engine, project: vi.fn(engine.project) };
-});
-
 const { milestones, schedule } = kept;
 const [, , , home, mortgage] = fixture;
 
@@ -210,6 +201,7 @@ describe("ProjectionBoard", () => {
   // Each test opens a page of its own, with no run kept from the last.
   beforeEach(() => {
     forget();
+    vi.spyOn(toast, "add").mockImplementation(() => "");
   });
 
   // Retirement is chosen to begin with: the tile reads the net worth the

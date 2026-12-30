@@ -19,8 +19,6 @@ import { refused, saved } from "@/lib/answer";
 
 import { TargetTable } from "./target-table";
 
-vi.mock("@/actions/targets", () => ({ mapCategory: vi.fn() }));
-
 // A category at the top of the taxonomy, beneath no class, that asks
 // for nothing and has nothing assigned to it.
 const cash: Target = {

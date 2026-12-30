@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { refresh, updateTag } from "next/cache";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 
 import type { Kept } from "@/data/household";
@@ -57,25 +57,6 @@ import {
   leaveScenario,
   rejectScenario,
 } from "./scenarios";
-
-vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({
-  cacheLife: vi.fn(),
-  cacheTag: vi.fn(),
-  refresh: vi.fn(),
-  updateTag: vi.fn(),
-}));
-vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
-vi.mock(import("@/lib/portfolio-file"), async (importOriginal) => {
-  const actual = await importOriginal();
-  return { ...actual, reweighted: vi.fn(actual.reweighted) };
-});
-vi.mock("@/lib/scenario", () => ({
-  closeScenario: vi.fn(),
-  openedScenario: vi.fn(),
-  openScenario: vi.fn(),
-}));
-vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 
 const memory = inMemory();
 const { db } = memory;
@@ -238,7 +219,14 @@ function spending(kept: Kept): Kept {
   };
 }
 
+function stubScenarioCookies(): void {
+  vi.mocked(closeScenario).mockResolvedValue(undefined);
+  vi.mocked(openScenario).mockResolvedValue(undefined);
+}
+
 describe("createScenario", () => {
+  beforeEach(stubScenarioCookies);
+
   it("writes nothing without a session", async () => {
     vi.mocked(requireSession).mockRejectedValue(new Error("redirected"));
 
@@ -455,6 +443,8 @@ describe("createScenario", () => {
 });
 
 describe("enterScenario", () => {
+  beforeEach(stubScenarioCookies);
+
   it("opens a scenario kept, and draws the page again", async () => {
     await keepFirst("Retire early", blank);
 
@@ -486,6 +476,8 @@ describe("enterScenario", () => {
 });
 
 describe("leaveScenario", () => {
+  beforeEach(stubScenarioCookies);
+
   it("closes the scenario open, and draws the page again", async () => {
     await leaveScenario();
 
@@ -503,6 +495,8 @@ describe("leaveScenario", () => {
 });
 
 describe("deleteScenario", () => {
+  beforeEach(stubScenarioCookies);
+
   it("drops every version of the scenario, its decision with them, closes it where it is open, and leaves the household and the rest", async () => {
     await keepFirst("", reference);
     await keepFirst("Retire early", blank);
@@ -558,6 +552,8 @@ describe("deleteScenario", () => {
 });
 
 describe("adoptScenario", () => {
+  beforeEach(stubScenarioCookies);
+
   // The household as it stood when the scenario was made from it, before
   // August's progress point was recorded; the household since, the point
   // recorded and the pension's balance set on the fifteenth; and the
@@ -1912,6 +1908,8 @@ describe("adoptScenario", () => {
 });
 
 describe("rejectScenario", () => {
+  beforeEach(stubScenarioCookies);
+
   it("keeps the scenario as decided against, with the reason given, closes it where it is open and leaves the household", async () => {
     await keepFirst("", reference);
     await keepFirst("Four-day week", { ...reference, ages: { ends: 97 } });
@@ -2065,6 +2063,8 @@ describe("rejectScenario", () => {
 });
 
 describe("a scenario made from the household or another", () => {
+  beforeEach(stubScenarioCookies);
+
   // A cash ISA opened in the household after a scenario was made from
   // it.
   it("refuses, in Compare and in making it the household, a scenario made from the household once the household opens an account", async () => {

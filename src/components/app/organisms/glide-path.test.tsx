@@ -17,11 +17,6 @@ import { commit, field } from "@/test/dom";
 
 import { GlidePath } from "./glide-path";
 
-vi.mock("@/actions/plan", () => ({
-  removeAnchor: vi.fn(),
-  saveAnchor: vi.fn(),
-}));
-
 // Fifteen points of bonds at 52, which falls in 2044, and 40 at 60, in 2052.
 const glide: readonly Anchor[] = [
   { age: 52, bonds: 0.15 },

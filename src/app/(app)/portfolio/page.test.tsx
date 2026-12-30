@@ -15,19 +15,6 @@ import { getPortfolio } from "@/store/portfolio";
 
 import Portfolio, { metadata } from "./page";
 
-vi.mock("@/actions/portfolio", () => ({
-  addPortfolioAccount: vi.fn(),
-  addPortfolioSecurity: vi.fn(),
-  addPortfolioTransaction: vi.fn(),
-  fetchPortfolioQuotes: vi.fn(),
-  updatePortfolioQuotes: vi.fn(),
-  uploadPortfolio: vi.fn(),
-}));
-vi.mock("@/components/app/organisms/performance-chart", { spy: true });
-vi.mock("@/store/household", () => ({ getOpened: vi.fn() }));
-vi.mock("@/store/portfolio", () => ({ getPortfolio: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: vi.fn() }));
-
 const routerReplace = vi.fn<ReturnType<typeof useRouter>["replace"]>();
 
 const sampleView = readPortfolioView(

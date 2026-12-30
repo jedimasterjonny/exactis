@@ -23,8 +23,6 @@ import { commit, field, openDialog } from "@/test/dom";
 
 import { AccountDialog } from "./account-dialog";
 
-vi.mock("@/actions/accounts", () => ({ saveAccount: vi.fn() }));
-
 const [pension, isa, cash] = accounts;
 
 // The fixture's salary, which feeds the workplace pension.

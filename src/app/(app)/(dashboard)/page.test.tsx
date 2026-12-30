@@ -22,21 +22,6 @@ import { stubWorkers } from "@/test/futures-worker";
 
 import Dashboard, { metadata } from "./page";
 
-vi.mock("@/actions/plan", () => ({ saveAges: vi.fn() }));
-vi.mock("@/actions/scenarios", () => ({
-  createScenario: vi.fn(),
-  deleteScenario: vi.fn(),
-  enterScenario: vi.fn(),
-  leaveScenario: vi.fn(),
-}));
-vi.mock("next/navigation", () => ({ useRouter: vi.fn() }));
-vi.mock("@/store/household", () => ({
-  getBaseline: vi.fn(),
-  getHousehold: vi.fn(),
-  getScenario: vi.fn(),
-  getScenarios: vi.fn(),
-}));
-
 // No scenario kept, open or decided.
 const none = { adopted: [], open: [], rejected: [] };
 

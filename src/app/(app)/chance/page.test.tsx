@@ -10,12 +10,6 @@ import { stubWorkers } from "@/test/futures-worker";
 
 import Chance, { metadata } from "./page";
 
-vi.mock("@/actions/milestones", () => ({
-  removeMilestone: vi.fn(),
-  saveMilestone: vi.fn(),
-}));
-vi.mock("@/store/household", () => ({ getHousehold: vi.fn() }));
-
 // The household before anything is saved, as the store reads it, for
 // each test to lay what the page reads over.
 const { household } = soundKept(blank);

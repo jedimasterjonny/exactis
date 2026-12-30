@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import { usePathname } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getOpened, isCloseDue } from "@/store/household";
@@ -6,15 +7,6 @@ import { stubViewport } from "@/test/dom";
 
 import { takeConsoleOutput } from "../../../vitest.setup";
 import AppLayout from "./layout";
-
-vi.mock("next/navigation", () => ({ usePathname: (): string => "/" }));
-vi.mock("@/actions/auth", () => ({ signOut: vi.fn() }));
-vi.mock("@/actions/household", () => ({ importHousehold: vi.fn() }));
-vi.mock("@/actions/scenarios", () => ({ leaveScenario: vi.fn() }));
-vi.mock("@/store/household", () => ({
-  getOpened: vi.fn(),
-  isCloseDue: vi.fn(),
-}));
 
 // The scenario open as reads already answered: the household, and a
 // scenario. Each is marked the way React marks a promise it has seen
@@ -63,6 +55,7 @@ function renderLayout(): void {
 describe("AppLayout", () => {
   beforeEach(() => {
     vi.mocked(isCloseDue).mockReturnValue(closed);
+    vi.mocked(usePathname).mockReturnValue("/");
   });
 
   afterEach(() => {

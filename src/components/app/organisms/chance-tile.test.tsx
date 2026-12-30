@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Milestone } from "@/data/milestones";
 import type { Future } from "@/engine/futures";
@@ -11,8 +11,6 @@ import { working } from "@/data/owners.fixture";
 import { drawAgain } from "@/hooks/use-futures";
 
 import { ChanceTile } from "./chance-tile";
-
-vi.mock("@/hooks/use-futures", () => ({ drawAgain: vi.fn() }));
 
 // Born in 1992, from January 2026 over three years, so the plan runs to
 // 37.
@@ -70,6 +68,10 @@ const milestones: readonly Milestone[] = [
 ];
 
 describe("ChanceTile", () => {
+  beforeEach(() => {
+    vi.mocked(drawAgain).mockImplementation(() => undefined);
+  });
+
   // Eight in ten last.
   it("shows the share of the futures that last once the run is drawn, with how many and to what age", () => {
     render(

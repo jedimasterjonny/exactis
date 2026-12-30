@@ -11,8 +11,6 @@ import { refused, saved } from "@/lib/answer";
 
 import { CmaPullMenu } from "./cma-pull-menu";
 
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-
 describe("CmaPullMenu", () => {
   it("lists both houses with their current vintage dates or not-pulled state", async () => {
     const { rerender } = render(<CmaPullMenu bny={null} cma={null} />, {

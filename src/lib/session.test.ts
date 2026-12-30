@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { sealData } from "iron-session";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,39 +11,34 @@ import {
   startSession,
 } from "./session";
 
+type CookieJar = Awaited<ReturnType<typeof cookies>>;
+
 const password = "a session password of at least thirty-two characters";
 
 // A request's cookie jar: what the browser sent, and what the server
-// writes back, kept apart so a test can see one without the other. Hoisted
-// because the module mock below is, and reads it when the session module
-// is first imported.
-const { jar, sent } = vi.hoisted(() => ({
-  jar: {
-    delete: vi.fn<(cookie: { name: string }) => void>(),
-    get: vi.fn<(name: string) => undefined | { name: string; value: string }>(),
-    set: vi.fn<(name: string, value: string, options: object) => void>(),
-  },
-  sent: new Map<string, string>(),
-}));
-
-const cookies = vi.hoisted(() => vi.fn<() => Promise<typeof jar>>());
-
-vi.mock("server-only", () => ({}));
-vi.mock("next/headers", () => ({ cookies }));
-vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+// writes back, kept apart so a test can see one without the other.
+const sent = new Map<string, string>();
+const jar = {
+  delete: vi.fn<CookieJar["delete"]>(),
+  get: vi.fn<CookieJar["get"]>(),
+  set: vi.fn<CookieJar["set"]>(),
+};
 
 // Starts a session, and sends its seal back as the browser would.
 async function signIn(): Promise<void> {
   await startSession();
-  const [name = "", seal = ""] = jar.set.mock.lastCall ?? [];
-  sent.set(name, seal);
+  const [name, seal] = jar.set.mock.lastCall ?? [];
+  if (typeof name === "string" && typeof seal === "string") {
+    sent.set(name, seal);
+  }
 }
 
 describe("session", () => {
   beforeEach(() => {
     sent.clear();
-    cookies.mockResolvedValue(jar);
-    jar.get.mockImplementation((name) => {
+    vi.mocked(cookies, { partial: true }).mockResolvedValue(jar);
+    jar.get.mockImplementation((arg) => {
+      const name = typeof arg === "string" ? arg : arg.name;
       const value = sent.get(name);
       return value === undefined ? undefined : { name, value };
     });

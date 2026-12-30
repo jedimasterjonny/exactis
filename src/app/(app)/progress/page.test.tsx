@@ -12,12 +12,6 @@ import { getHousehold, getOpened } from "@/store/household";
 
 import Progress, { metadata } from "./page";
 
-vi.mock("@/store/household", () => ({
-  getHousehold: vi.fn(),
-  getOpened: vi.fn(),
-}));
-vi.mock("@/actions/house-prices", () => ({ pullHousePrices: vi.fn() }));
-
 // The page over the blank household, as the store reads it, with the
 // points a test gives and the index pulled, or none, and no scenario
 // open.

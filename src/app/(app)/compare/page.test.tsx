@@ -19,14 +19,6 @@ import { getCompared } from "@/store/household";
 
 import Compare, { metadata } from "./page";
 
-vi.mock("@/store/household", () => ({ getCompared: vi.fn() }));
-vi.mock("@/actions/scenarios", () => ({
-  adoptScenario: vi.fn(),
-  enterScenario: vi.fn(),
-  rejectScenario: vi.fn(),
-}));
-vi.mock("next/navigation", () => ({ useRouter: vi.fn() }));
-
 // What the reference household's owner, born in 1992 and retiring at
 // 61, retires on in a scenario, each invented: at 58, at 62, or once
 // the plan is worth a trillion pounds, which it never is.

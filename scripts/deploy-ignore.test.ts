@@ -161,6 +161,14 @@ describe("the deploy scope gate", () => {
     expect(
       verdict(
         commit({
+          "vitest.mocks.dom.ts": "export {};\n",
+          "vitest.mocks.node.ts": "export {};\n",
+        }),
+      ),
+    ).toBe(0);
+    expect(
+      verdict(
+        commit({
           "bun.lock": "lock 2\n",
           "package.json": moved({ eslint: "10.17.0" }),
         }),

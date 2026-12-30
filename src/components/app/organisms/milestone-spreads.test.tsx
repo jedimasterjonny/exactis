@@ -33,11 +33,6 @@ import {
 
 import { MilestoneSpreads } from "./milestone-spreads";
 
-vi.mock("@/actions/milestones", () => ({
-  removeMilestone: vi.fn(),
-  saveMilestone: vi.fn(),
-}));
-
 const [kidsLeave, , firstMillion] = milestones;
 const [, childcare] = expenseLines;
 

@@ -1,15 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { usePathname } from "next/navigation";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { signOut } from "@/actions/auth";
 import { SidebarProvider } from "@/components/kit/sidebar";
 import { bySlot, stubViewport } from "@/test/dom";
 
 import { AppSidebar } from "./app-sidebar";
-
-vi.mock("next/navigation", () => ({ usePathname: (): string => "/" }));
-vi.mock("@/actions/auth", () => ({ signOut: vi.fn() }));
-vi.mock("@/actions/household", () => ({ importHousehold: vi.fn() }));
 
 // The sidebar's contents in the provider the frame gives them, last
 // month closed, as a read already answered and marked the way React
@@ -29,6 +26,10 @@ function renderSidebar(): void {
 }
 
 describe("AppSidebar", () => {
+  beforeEach(() => {
+    vi.mocked(usePathname).mockReturnValue("/");
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });

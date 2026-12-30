@@ -30,33 +30,6 @@ import { worksheet } from "@/test/dom";
 
 import Assumptions, { metadata } from "./page";
 
-vi.mock("@/store/household", () => ({
-  getHousehold: vi.fn(),
-  getOpened: vi.fn(),
-  getSourcesDaysAgo: vi.fn(),
-}));
-vi.mock("@/store/portfolio", () => ({ getPortfolioFeed: vi.fn() }));
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-vi.mock("@/actions/inflation", () => ({ pullCurve: vi.fn() }));
-vi.mock("@/actions/lifestrategy", () => ({
-  retargetFromLifeStrategy: vi.fn(),
-}));
-vi.mock("@/actions/owners", () => ({ saveQualifyingYears: vi.fn() }));
-vi.mock("@/actions/targets", () => ({
-  mapByName: vi.fn(),
-  mapCategory: vi.fn(),
-  syncTargetsFromPortfolio: vi.fn(),
-}));
-vi.mock("@/actions/plan", () => ({
-  removeAnchor: vi.fn(),
-  saveAllocation: vi.fn(),
-  saveAnchor: vi.fn(),
-  saveCmaMode: vi.fn(),
-  saveDeductions: vi.fn(),
-  saveRates: vi.fn(),
-  saveRateSet: vi.fn(),
-}));
-
 const syncedTargets: Targets = { ...targets, portfolios: [] };
 
 // The fixtures' August vintage and the reference's mappings onto it,

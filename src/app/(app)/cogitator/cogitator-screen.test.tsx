@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { PortfolioHandoff } from "@/data/portfolio";
 import type { Target, Targets } from "@/data/targets";
@@ -9,8 +9,6 @@ import { commit, field } from "@/test/dom";
 import type { CogitatorPortfolio } from "./cogitator-screen";
 
 import { CogitatorScreen } from "./cogitator-screen";
-
-vi.mock("@/actions/targets", () => ({ syncTargetsFromPortfolio: vi.fn() }));
 
 // An allocation of the categories given, synced on the seventh of
 // September 2026.

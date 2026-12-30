@@ -21,21 +21,6 @@ import { getPortfolioFeed } from "@/store/portfolio";
 
 import Accounts, { metadata } from "./page";
 
-vi.mock("@/store/household", () => ({ getHousehold: vi.fn() }));
-vi.mock("@/store/portfolio", () => ({ getPortfolioFeed: vi.fn() }));
-vi.mock("@/actions/accounts", () => ({
-  removeAccount: vi.fn(),
-  saveAccount: vi.fn(),
-}));
-vi.mock("@/actions/children", () => ({
-  removeChild: vi.fn(),
-  saveChild: vi.fn(),
-}));
-vi.mock("@/actions/owners", () => ({
-  removeOwner: vi.fn(),
-  saveOwner: vi.fn(),
-}));
-
 // The page over the fixture's household, as the store reads it, with
 // the accounts and expense lines a test gives.
 async function renderAccounts({

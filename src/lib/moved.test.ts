@@ -30,10 +30,6 @@ import {
 
 // The household's rules as they are, watched, so a test can have them
 // refuse a state the walk takes.
-vi.mock(import("@/data/household"), async (importOriginal) => {
-  const household = await importOriginal();
-  return { ...household, soundKept: vi.fn(household.soundKept) };
-});
 
 // The accounts given with one of them, by its id, changed as given.
 function changed(

@@ -11,8 +11,6 @@ import { PerformanceChart } from "@/components/app/organisms/performance-chart";
 
 import { PortfolioPerformance } from "./portfolio-performance";
 
-vi.mock("@/components/app/organisms/performance-chart", { spy: true });
-
 const readyGbpIrr: PortfolioIrr = {
   currency: "GBP",
   kind: "ready",

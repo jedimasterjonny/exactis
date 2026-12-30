@@ -12,8 +12,6 @@ import { samplePortfolioFile } from "@/lib/portfolio-file.fixture";
 
 import { PortfolioUpload } from "./portfolio-upload";
 
-vi.mock("@/actions/portfolio", () => ({ uploadPortfolio: vi.fn() }));
-
 const sampleBytes = samplePortfolioFile();
 
 function choose(files: null | readonly File[]): HTMLInputElement {

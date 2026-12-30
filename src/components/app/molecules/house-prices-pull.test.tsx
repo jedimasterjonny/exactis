@@ -10,8 +10,6 @@ import { refused, saved } from "@/lib/answer";
 
 import { HousePricesPull } from "./house-prices-pull";
 
-vi.mock("@/actions/house-prices", () => ({ pullHousePrices: vi.fn() }));
-
 // The button as the header mounts it, in the household unless said
 // otherwise. A pull reports through the toast manager, which needs its
 // Toaster mounted.

@@ -13,11 +13,6 @@ import { commit, field, openDialog } from "@/test/dom";
 
 import { PortfolioSecurityDialog } from "./portfolio-security-dialog";
 
-vi.mock("@/actions/portfolio", () => ({
-  addPortfolioSecurity: vi.fn(),
-  editPortfolioSecurity: vi.fn(),
-}));
-
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();

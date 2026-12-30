@@ -14,8 +14,6 @@ import { commit, field } from "@/test/dom";
 
 import { StatePension } from "./state-pension";
 
-vi.mock("@/actions/owners", () => ({ saveQualifyingYears: vi.fn() }));
-
 // The owners fixture's one, born in 1992 and retiring at 61 in 2053,
 // with six qualifying years typed through 2024/25, so 2025/26 to 2052/53
 // count on to 34, and Sam, born in 1995, with none, on the plan whose

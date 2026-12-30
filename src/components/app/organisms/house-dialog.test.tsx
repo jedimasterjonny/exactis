@@ -27,8 +27,6 @@ import { commit, field, openDialog } from "@/test/dom";
 
 import { HouseDialog } from "./house-dialog";
 
-vi.mock("@/actions/accounts", () => ({ saveHouse: vi.fn() }));
-
 const [, , , home] = accounts;
 
 // The fixture's home as a house, with its mortgage secured on it: worth

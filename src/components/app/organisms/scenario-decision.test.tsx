@@ -5,7 +5,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { useRouter } from "next/navigation";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Decision } from "@/store/household";
 
@@ -20,16 +21,7 @@ import { field, openDialog } from "@/test/dom";
 
 import { ScenarioDecision } from "./scenario-decision";
 
-const push = vi.hoisted(() => vi.fn());
-
-vi.mock("@/actions/scenarios", () => ({
-  adoptScenario: vi.fn(),
-  enterScenario: vi.fn(),
-  rejectScenario: vi.fn(),
-}));
-vi.mock("next/navigation", () => ({
-  useRouter: (): { readonly push: typeof push } => ({ push }),
-}));
+const push = vi.fn<ReturnType<typeof useRouter>["push"]>();
 
 // The versions the page deciding was drawn from, invented.
 const shown = { household: 4, scenario: 2 };
@@ -71,6 +63,18 @@ async function toasted(title: string, description: string): Promise<void> {
 }
 
 describe("ScenarioDecision", () => {
+  beforeEach(() => {
+    vi.mocked(useRouter).mockReturnValue({
+      back: vi.fn<() => void>(),
+      bfcacheId: "",
+      forward: vi.fn<() => void>(),
+      prefetch: vi.fn<() => void>(),
+      push,
+      refresh: vi.fn<() => void>(),
+      replace: vi.fn<() => void>(),
+    });
+  });
+
   it.each<[Decision["kind"] | null, boolean, readonly string[]]>([
     [null, true, ["Make this the household…", "Decide against…"]],
     [null, false, ["Decide against…"]],

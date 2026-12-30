@@ -11,8 +11,6 @@ import { formatDay } from "@/lib/months";
 
 import { CurvePull } from "./curve-pull";
 
-vi.mock("@/actions/inflation", () => ({ pullCurve: vi.fn() }));
-
 describe("CurvePull", () => {
   // The page is drawn again from the store's curve, which the toast
   // reads: 3.459% at 20 years on 24 September, less 0.109 of the wedge

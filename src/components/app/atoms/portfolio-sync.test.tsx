@@ -11,8 +11,6 @@ import { refused, saved } from "@/lib/answer";
 
 import { PortfolioSync } from "./portfolio-sync";
 
-vi.mock("@/actions/targets", () => ({ syncTargetsFromPortfolio: vi.fn() }));
-
 describe("PortfolioSync", () => {
   it("renders an enabled outline button by default without aria-describedby", () => {
     render(<PortfolioSync branch={null} describedBy="sync-note" />);

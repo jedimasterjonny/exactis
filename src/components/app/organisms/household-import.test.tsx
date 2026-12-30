@@ -9,8 +9,6 @@ import { stubViewport } from "@/test/dom";
 
 import { HouseholdImport } from "./household-import";
 
-vi.mock("@/actions/household", () => ({ importHousehold: vi.fn() }));
-
 // A household file chosen on the device.
 const chosen = new File(['{"shape":1}'], "exactis-household-2026-09-15.json");
 

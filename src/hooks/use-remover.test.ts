@@ -1,7 +1,7 @@
 import type { Mock } from "vitest";
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Answer } from "@/lib/answer";
 
@@ -9,12 +9,6 @@ import { toast } from "@/components/kit/toast";
 import { refused, saved } from "@/lib/answer";
 
 import { useRemover } from "./use-remover";
-
-// The toast is the hook's one output that is not the doomed record, and a
-// manager mounted for a hook with no tree of its own would be a Toaster
-// rendered to read one call. The organisms mount it and read the toast
-// as a dialog; here the call is the assertion.
-vi.mock("@/components/kit/toast", () => ({ toast: { add: vi.fn() } }));
 
 // A record of the shape every doomed one is: carrying the id the store is
 // sent, with whatever the toast is to describe it by beside it.
@@ -28,6 +22,14 @@ type Store = (id: number) => Promise<Answer<undefined>>;
 const doomed: Doomed = { id: 6, name: "Lifetime ISA" };
 
 describe("useRemover", () => {
+  // The toast is the hook's one output that is not the doomed record, and a
+  // manager mounted for a hook with no tree of its own would be a Toaster
+  // rendered to read one call. The organisms mount it and read the toast
+  // as a dialog; here the call is the assertion.
+  beforeEach(() => {
+    vi.spyOn(toast, "add").mockImplementation(() => "");
+  });
+
   it("holds nothing until it is asked, and drops the question on cancel", () => {
     const store = vi.fn<Store>();
     const { result } = renderHook(() =>

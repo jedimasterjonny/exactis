@@ -13,22 +13,6 @@ import { FuturesWorker, stubWorkers } from "@/test/futures-worker";
 
 import { ChanceScreen } from "./chance-screen";
 
-vi.mock("@/actions/milestones", () => ({
-  removeMilestone: vi.fn(),
-  saveMilestone: vi.fn(),
-}));
-
-// The wall has its own test, over futures of its own. Drawn here it adds
-// a thousand cells to every look at the screen once a run lands, which
-// took this file's slowest test from about 1.1s to 2s locally, past the
-// 5s limit on a slow runner; so the screen is read without it, and only
-// what the board hands it is.
-/* eslint-disable @typescript-eslint/naming-convention -- mock factory keys must mirror the exported names, which are a component's */
-vi.mock("@/components/app/organisms/futures-wall", () => ({
-  FuturesWall: vi.fn((): null => null),
-}));
-/* eslint-enable @typescript-eslint/naming-convention -- the exported names end with the factory */
-
 // Born in 1992, from January 2026 over three years, so the plan runs to
 // 37 and every future is drawn in a moment; no inflation, so every
 // figure is the pounds it states.
@@ -94,6 +78,7 @@ describe("ChanceScreen", () => {
     stubWorkers();
     // Each test opens a page of its own, with no run kept from the last.
     forget();
+    vi.mocked(FuturesWall).mockReturnValue(<></>);
   });
 
   it("says there is nothing to draw the futures at while the plan has no spread", () => {

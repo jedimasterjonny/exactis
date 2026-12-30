@@ -7,18 +7,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { usePathname } from "next/navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Sidebar, SidebarProvider, useSidebar } from "@/components/kit/sidebar";
 import { stubViewport } from "@/test/dom";
 
 import { AppNav } from "./app-nav";
-
-const pathname = vi.hoisted(() => ({ current: "/" }));
-
-vi.mock("next/navigation", () => ({
-  usePathname: (): string => pathname.current,
-}));
 
 // Whether last month is still to be closed, as reads already answered,
 // each marked the way React marks a promise it has seen settle, so the
@@ -51,7 +46,7 @@ function Opener(): JSX.Element {
 // screen given, with last month to be closed or not.
 function renderNav(current: string, isDue: Promise<boolean>): void {
   stubViewport(1024);
-  pathname.current = current;
+  vi.mocked(usePathname).mockReturnValue(current);
   render(
     <SidebarProvider>
       <AppNav isDue={isDue} />
@@ -212,7 +207,7 @@ describe("AppNav", () => {
 
   it("closes the phone's sheet when a screen is chosen in it", async () => {
     stubViewport(390);
-    pathname.current = "/";
+    vi.mocked(usePathname).mockReturnValue("/");
     render(
       <SidebarProvider>
         <Sidebar>

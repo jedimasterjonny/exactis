@@ -8,13 +8,6 @@ import { endSession, startSession } from "@/lib/session";
 
 import { signIn, signOut } from "./auth";
 
-vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
-vi.mock("@/lib/scenario", () => ({ closeScenario: vi.fn() }));
-vi.mock("@/lib/session", () => ({
-  endSession: vi.fn(),
-  startSession: vi.fn(),
-}));
-
 // Made once, since a derivation takes a good part of a second.
 const hash = await hashPassword("correct horse");
 
@@ -29,6 +22,7 @@ function form(password?: string): FormData {
 describe("signIn", () => {
   beforeEach(() => {
     vi.stubEnv("APP_PASSWORD_HASH", hash);
+    vi.mocked(startSession).mockResolvedValue(undefined);
     vi.mocked(redirect).mockImplementation(() => {
       throw new Error("redirected");
     });
@@ -56,6 +50,8 @@ describe("signIn", () => {
 
 describe("signOut", () => {
   it("ends the session, closes any scenario open and goes to the login screen", async () => {
+    vi.mocked(closeScenario).mockResolvedValue(undefined);
+    vi.mocked(endSession).mockResolvedValue(undefined);
     vi.mocked(redirect).mockImplementation(() => {
       throw new Error("redirected");
     });

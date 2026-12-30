@@ -22,11 +22,6 @@ import { commit, field } from "@/test/dom";
 
 import { OwnerList } from "./owner-list";
 
-vi.mock("@/actions/owners", () => ({
-  removeOwner: vi.fn(),
-  saveOwner: vi.fn(),
-}));
-
 const [me] = owners;
 
 // Save and delete report through the toast manager, which needs its

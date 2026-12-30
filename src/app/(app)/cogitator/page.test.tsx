@@ -19,13 +19,6 @@ import { field } from "@/test/dom";
 
 import Cogitator, { metadata } from "./page";
 
-vi.mock("@/actions/targets", () => ({ syncTargetsFromPortfolio: vi.fn() }));
-vi.mock("@/store/household", () => ({
-  getHousehold: vi.fn(),
-  getOpened: vi.fn(),
-}));
-vi.mock("@/store/portfolio", () => ({ getPortfolioFeed: vi.fn() }));
-
 type OwnedFeed = NonNullable<Awaited<ReturnType<typeof getPortfolioFeed>>>;
 
 const syncedTargets: Targets = { ...targets, portfolios: [] };

@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { accounts } from "@/data/accounts.fixture";
 import { bnyCma, cma } from "@/data/cma.fixture";
@@ -12,11 +12,6 @@ import { curve } from "@/data/inflation.fixture";
 import type { PortfolioSource } from "./source-pulls";
 
 import { SourcePulls } from "./source-pulls";
-
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-vi.mock("@/actions/inflation", () => ({ pullCurve: vi.fn() }));
-vi.mock("@/actions/house-prices", () => ({ pullHousePrices: vi.fn() }));
-vi.mock("@/actions/targets", () => ({ syncTargetsFromPortfolio: vi.fn() }));
 
 // The reference household on the CMA's rates, its home the house it is,
 // with its mortgage against it, read at October 2026's close on the

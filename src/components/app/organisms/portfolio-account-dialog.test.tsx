@@ -12,11 +12,6 @@ import { field, openDialog } from "@/test/dom";
 
 import { PortfolioAccountDialog } from "./portfolio-account-dialog";
 
-vi.mock("@/actions/portfolio", () => ({
-  addPortfolioAccount: vi.fn(),
-  editPortfolioAccount: vi.fn(),
-}));
-
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
