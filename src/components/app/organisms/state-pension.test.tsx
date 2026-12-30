@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Owner } from "@/data/owners";
@@ -26,6 +26,12 @@ const years = (name: string): HTMLElement =>
   field(`Qualifying years for ${name}`);
 const through = (name: string): HTMLElement =>
   field(`Tax year the qualifying years for ${name} run through`);
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 function renderTab(): void {
   render(<StatePension owners={[me, sam]} plan={retiring} />, {
@@ -73,13 +79,15 @@ describe("StatePension", () => {
     const answer = Promise.withResolvers<Answer<Owner>>();
     vi.mocked(saveQualifyingYears).mockReturnValue(answer.promise);
     renderTab();
+    const samYears = years("Sam");
 
-    commit(years("Sam"), "35");
+    commit(samYears, "35");
 
+    await flush();
     expect(
-      await screen.findByRole("cell", { name: "£12,548 from 2063" }),
+      screen.getByRole("cell", { name: "£12,548 from 2063" }),
     ).toBeInTheDocument();
-    expect(years("Sam")).toHaveValue("35");
+    expect(samYears).toHaveValue("35");
     expect(saveQualifyingYears).toHaveBeenCalledExactlyOnceWith(
       sam.id,
       35,
@@ -88,14 +96,11 @@ describe("StatePension", () => {
 
     answer.resolve(saved({ ...sam, qualifyingYears: 35 }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "National Insurance record saved" }),
-      ).toHaveAccessibleDescription("Sam · £12,548 from 2063");
-    });
-    await waitFor(() => {
-      expect(years("Sam")).toHaveValue("");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "National Insurance record saved" }),
+    ).toHaveAccessibleDescription("Sam · £12,548 from 2063");
+    expect(samYears).toHaveValue("");
   });
 
   // Twelve years written under 2024/25 would count 2025/26 twice, so
@@ -107,13 +112,15 @@ describe("StatePension", () => {
     const answer = Promise.withResolvers<Answer<Owner>>();
     vi.mocked(saveQualifyingYears).mockReturnValue(answer.promise);
     renderTab();
+    const meThrough = through("Me");
 
     commit(years("Me"), "12");
 
+    await flush();
     expect(
-      await screen.findByRole("cell", { name: "£4,302 from 2060" }),
+      screen.getByRole("cell", { name: "£4,302 from 2060" }),
     ).toBeInTheDocument();
-    expect(through("Me")).toHaveValue("");
+    expect(meThrough).toHaveValue("");
     expect(saveQualifyingYears).toHaveBeenCalledExactlyOnceWith(
       me.id,
       12,
@@ -122,9 +129,8 @@ describe("StatePension", () => {
 
     answer.resolve(saved({ ...me, qualifyingYears: 12 }));
 
-    await waitFor(() => {
-      expect(through("Me")).toHaveValue("2024");
-    });
+    await flush();
+    expect(meThrough).toHaveValue("2024");
   });
 
   // Sam has none typed, which the field shows as nothing, so nothing
@@ -142,11 +148,10 @@ describe("StatePension", () => {
       0,
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "National Insurance record saved" }),
-      ).toHaveAccessibleDescription("Sam · None");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "National Insurance record saved" }),
+    ).toHaveAccessibleDescription("Sam · None");
   });
 
   it("sends nothing for a figure typed back to what it was, or a tax year left empty", () => {
@@ -165,16 +170,18 @@ describe("StatePension", () => {
     const answer = Promise.withResolvers<Answer<Owner>>();
     vi.mocked(saveQualifyingYears).mockReturnValue(answer.promise);
     renderTab();
+    const meThrough = through("Me");
 
-    commit(through("Me"), "2025");
+    commit(meThrough, "2025");
 
+    await flush();
     expect(
-      await screen.findByRole("cell", { name: "£11,831 from 2060" }),
+      screen.getByRole("cell", { name: "£11,831 from 2060" }),
     ).toBeInTheDocument();
 
     commit(through("Sam"), "2025");
 
-    expect(through("Me")).toHaveValue("2025");
+    expect(meThrough).toHaveValue("2025");
     expect(vi.mocked(saveQualifyingYears).mock.calls).toStrictEqual([
       [me.id, 6, 2025],
       [sam.id, 0, 2025],
@@ -182,30 +189,29 @@ describe("StatePension", () => {
 
     answer.resolve(saved({ ...me, qualifiedThrough: 2025 }));
 
-    await waitFor(() => {
-      expect(
-        screen.getAllByRole("dialog", {
-          name: "National Insurance record saved",
-        }),
-      ).toHaveLength(2);
-    });
+    await flush();
+    expect(
+      screen.getAllByRole("dialog", {
+        name: "National Insurance record saved",
+      }),
+    ).toHaveLength(2);
   });
 
   it("saves a tax year cleared as none, the years then taken as they stand", async () => {
     const answer = Promise.withResolvers<Answer<Owner>>();
     vi.mocked(saveQualifyingYears).mockReturnValue(answer.promise);
     renderTab();
+    const meThrough = through("Me");
 
-    commit(through("Me"), "");
+    commit(meThrough, "");
 
-    expect(through("Me")).toHaveValue("");
+    expect(meThrough).toHaveValue("");
     expect(saveQualifyingYears).toHaveBeenCalledExactlyOnceWith(me.id, 6, null);
 
     answer.resolve(saved({ ...owners[0], qualifyingYears: 6 }));
 
-    await waitFor(() => {
-      expect(through("Me")).toHaveValue("2024");
-    });
+    await flush();
+    expect(meThrough).toHaveValue("2024");
   });
 
   it("holds the years to fifty at most", async () => {
@@ -221,11 +227,10 @@ describe("StatePension", () => {
       50,
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "National Insurance record saved" }),
-      ).toHaveAccessibleDescription("Me · £12,548 from 2060");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "National Insurance record saved" }),
+    ).toHaveAccessibleDescription("Me · £12,548 from 2060");
   });
 
   // The years typed afresh cleared the tax year shown, and both come
@@ -235,20 +240,18 @@ describe("StatePension", () => {
       refused("No owner has the id"),
     );
     renderTab();
+    const meYears = years("Me");
 
-    commit(years("Me"), "9");
+    commit(meYears, "9");
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", {
-          name: "National Insurance record not saved",
-        }),
-      ).toHaveAccessibleDescription("No owner has the id");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", {
+        name: "National Insurance record not saved",
+      }),
+    ).toHaveAccessibleDescription("No owner has the id");
     expect(saveQualifyingYears).toHaveBeenCalledExactlyOnceWith(me.id, 9, null);
-    await waitFor(() => {
-      expect(years("Me")).toHaveValue("6");
-    });
+    expect(meYears).toHaveValue("6");
     expect(through("Me")).toHaveValue("2024");
   });
 

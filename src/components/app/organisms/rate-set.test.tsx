@@ -1,12 +1,6 @@
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Cma, CmaMode, Deductions } from "@/data/cma";
@@ -44,6 +38,12 @@ const may = shifted(0.001, 4);
 // The card, as a region named by the title it has under the set given.
 function cardOf(title: string): HTMLElement {
   return screen.getByRole("region", { name: title });
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
 }
 
 // The set given over the rates and the split the design shows typed by
@@ -137,13 +137,12 @@ describe("RateSet", () => {
     expect(field("Dividend yield", aside)).toHaveValue("2.00%");
 
     commit(field("Fee drag", aside), "0.25");
+    await flush();
 
     expect(saveDeductions).toHaveBeenCalledExactlyOnceWith({ fees: 0.0025 });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Deductions saved" }),
-      ).toBeInTheDocument();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Deductions saved" }),
+    ).toBeInTheDocument();
   });
 
   // May priced every class a tenth of a point higher, so August moved
@@ -222,24 +221,20 @@ describe("RateSet", () => {
     renderSet();
 
     fireEvent.click(screen.getByRole("radio", { name: "From CMA" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(screen.getByRole("radio", { name: "From CMA" })).toBeChecked();
-    });
+    expect(screen.getByRole("radio", { name: "From CMA" })).toBeChecked();
     expect(cardOf("CMA-derived rates")).toBeInTheDocument();
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
     expect(saveRateSet).toHaveBeenCalledExactlyOnceWith("cma");
 
     answer.resolve(saved("cma"));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Rate set chosen" }),
-      ).toHaveAccessibleDescription("The plan runs on the CMA-derived rates");
-    });
-    await waitFor(() => {
-      expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Rate set chosen" }),
+    ).toHaveAccessibleDescription("The plan runs on the CMA-derived rates");
+    expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
   });
 
   it("chooses the rates typed by hand back", async () => {
@@ -247,13 +242,12 @@ describe("RateSet", () => {
     renderSet("cma");
 
     fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+    await flush();
 
     expect(saveRateSet).toHaveBeenCalledExactlyOnceWith("custom");
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Rate set chosen" }),
-      ).toHaveAccessibleDescription("The plan runs on the custom rates");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Rate set chosen" }),
+    ).toHaveAccessibleDescription("The plan runs on the custom rates");
   });
 
   it("puts the set back and says why when the store refuses it", async () => {
@@ -265,17 +259,14 @@ describe("RateSet", () => {
     renderSet();
 
     fireEvent.click(screen.getByRole("radio", { name: "From CMA" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Rate set not changed" }),
-      ).toHaveAccessibleDescription(
-        "UK equity has no CMA class, so the plan cannot run on the CMA's rates",
-      );
-    });
-    await waitFor(() => {
-      expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Rate set not changed" }),
+    ).toHaveAccessibleDescription(
+      "UK equity has no CMA class, so the plan cannot run on the CMA's rates",
+    );
+    expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
   });
 
   it("types the deductions at the head of the worksheet under the CMA's rates, each with what it is", () => {
@@ -298,27 +289,23 @@ describe("RateSet", () => {
     renderSet("cma");
 
     commit(field("Fee drag"), "0.25");
+    await flush();
 
-    await waitFor(() => {
-      expect(worksheet(derived)[5]).toStrictEqual([
-        "Return",
-        "7.79%",
-        "4.20%",
-        "7.47%",
-      ]);
-    });
+    expect(worksheet(derived)[5]).toStrictEqual([
+      "Return",
+      "7.79%",
+      "4.20%",
+      "7.47%",
+    ]);
     expect(saveDeductions).toHaveBeenCalledExactlyOnceWith({ fees: 0.0025 });
 
     answer.resolve(saved({ dividends: 0.02, fees: 0.0025 }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Deductions saved" }),
-      ).toHaveAccessibleDescription("Fees 0.25% · dividend yield 2.00%");
-    });
-    await waitFor(() => {
-      expect(worksheet(derived)[5]?.[1]).toBe("7.84%");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Deductions saved" }),
+    ).toHaveAccessibleDescription("Fees 0.25% · dividend yield 2.00%");
+    expect(worksheet(derived)[5]?.[1]).toBe("7.84%");
   });
 
   // A yield of 2.5% moves half a point of stocks' return from growth to
@@ -333,25 +320,23 @@ describe("RateSet", () => {
     expect(saveDeductions).not.toHaveBeenCalled();
 
     commit(field("Dividend yield"), "2.5");
+    await flush();
 
     expect(saveDeductions).toHaveBeenCalledExactlyOnceWith({
       dividends: 0.025,
     });
-    await waitFor(() => {
-      expect(worksheet(derived).slice(5, 8)).toStrictEqual([
-        ["Return", "7.84%", "4.25%", "7.52%"],
-        ["Growth", "5.34%", "4.25%", "5.52%"],
-        ["Dividend yield", "2.50%", "—", "2.00%"],
-      ]);
-    });
+    expect(worksheet(derived).slice(5, 8)).toStrictEqual([
+      ["Return", "7.84%", "4.25%", "7.52%"],
+      ["Growth", "5.34%", "4.25%", "5.52%"],
+      ["Dividend yield", "2.50%", "—", "2.00%"],
+    ]);
 
     answer.resolve(saved({ dividends: 0.025, fees: 0.002 }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Deductions saved" }),
-      ).toBeInTheDocument();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Deductions saved" }),
+    ).toBeInTheDocument();
   });
 
   it("puts a deduction back and says why when the store refuses it", async () => {
@@ -361,15 +346,12 @@ describe("RateSet", () => {
     renderSet("cma");
 
     commit(field("Fee drag"), "150");
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Deductions not saved" }),
-      ).toHaveAccessibleDescription("A rate loses no more than everything");
-    });
-    await waitFor(() => {
-      expect(field("Fee drag")).toHaveValue("0.20%");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Deductions not saved" }),
+    ).toHaveAccessibleDescription("A rate loses no more than everything");
+    expect(field("Fee drag")).toHaveValue("0.20%");
   });
 
   it("says when the deductions were last set", () => {
@@ -399,24 +381,20 @@ describe("RateSet", () => {
     const confirm = screen.getByRole("button", { name: "Still right" });
 
     fireEvent.click(confirm);
+    await flush();
 
     expect(saveDeductions).toHaveBeenCalledExactlyOnceWith({});
-    await waitFor(() => {
-      expect(confirm).toBeDisabled();
-    });
+    expect(confirm).toBeDisabled();
 
     answer.resolve(
       saved({ dividends: 0.02, fees: 0.002, setOn: "2026-10-03" }),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Deductions confirmed" }),
-      ).toHaveAccessibleDescription("Fees 0.20% · dividend yield 2.00%");
-    });
-    await waitFor(() => {
-      expect(confirm).toBeEnabled();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Deductions confirmed" }),
+    ).toHaveAccessibleDescription("Fees 0.20% · dividend yield 2.00%");
+    expect(confirm).toBeEnabled();
   });
 
   it("exposes the four-mode CMA source selector under CMA and Custom rates with prerequisite states and saves changes", async () => {
@@ -425,49 +403,43 @@ describe("RateSet", () => {
     renderSet("cma", { bny: { latest: bnyCma, previous: null }, bnyMappings });
 
     const sourceGroup = screen.getByRole("radiogroup", { name: "CMA source" });
+    const bnyRadio = within(sourceGroup).getByRole("radio", { name: "BNY" });
     expect(
       within(sourceGroup).getByRole("radio", { name: "BlackRock" }),
     ).toBeChecked();
 
-    fireEvent.click(within(sourceGroup).getByRole("radio", { name: "BNY" }));
+    fireEvent.click(bnyRadio);
+    await flush();
     expect(saveCmaMode).toHaveBeenCalledExactlyOnceWith("bny");
-    await waitFor(() => {
-      expect(
-        within(sourceGroup).getByRole("radio", { name: "BNY" }),
-      ).toBeChecked();
-    });
+    expect(bnyRadio).toBeChecked();
     answer.resolve(saved("bny"));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "CMA source chosen" }),
-      ).toHaveAccessibleDescription("The CMA rates run on BNY");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "CMA source chosen" }),
+    ).toHaveAccessibleDescription("The CMA rates run on BNY");
 
     vi.mocked(saveCmaMode).mockResolvedValueOnce(saved("average"));
     fireEvent.click(
       within(sourceGroup).getByRole("radio", { name: "Average" }),
     );
-    await waitFor(() => {
-      expect(saveCmaMode).toHaveBeenCalledWith("average");
-    });
+    await flush();
+    expect(saveCmaMode).toHaveBeenCalledWith("average");
 
     vi.mocked(saveCmaMode).mockResolvedValueOnce(saved("lower"));
     fireEvent.click(
       within(sourceGroup).getByRole("radio", { name: "Lower of the two" }),
     );
-    await waitFor(() => {
-      expect(saveCmaMode).toHaveBeenCalledWith("lower");
-    });
+    await flush();
+    expect(saveCmaMode).toHaveBeenCalledWith("lower");
 
     vi.mocked(saveCmaMode).mockResolvedValueOnce(
       refused("No BNY CMA is pulled"),
     );
-    fireEvent.click(within(sourceGroup).getByRole("radio", { name: "BNY" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "CMA source not changed" }),
-      ).toHaveAccessibleDescription("No BNY CMA is pulled");
-    });
+    fireEvent.click(bnyRadio);
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "CMA source not changed" }),
+    ).toHaveAccessibleDescription("No BNY CMA is pulled");
   });
 
   it("shows compact readiness summaries, exempts all four modes from curve under Custom, disables unready modes under From CMA, and saves back to BlackRock", async () => {
@@ -545,9 +517,8 @@ describe("RateSet", () => {
     fireEvent.click(
       within(customGroup).getByRole("radio", { name: "BlackRock" }),
     );
-    await waitFor(() => {
-      expect(saveCmaMode).toHaveBeenCalledWith("blackrock");
-    });
+    await flush();
+    expect(saveCmaMode).toHaveBeenCalledWith("blackrock");
 
     // Under Custom with no curve, ALL four modes (single and dual) report
     // ready without requiring a BoE curve once mapped and conflict-free.
