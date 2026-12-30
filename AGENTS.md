@@ -121,14 +121,28 @@ imported. A test that asserts nothing fails, and test order is shuffled.
   method is detected and reported as tampering.
 - To assert on console output, call `takeConsoleOutput()` from
   `vitest.setup.ts`. It returns the running test's lines and clears them.
-- jsdom is the default, and a test that touches no DOM opens with
-  `// @vitest-environment node`. Standing one up costs about 0.8s a file, which
-  is most of what the suite spends, so the directive is why the pure-logic tests
-  do not pay for a document they never read. The same setup file runs either
-  way. Forgetting it costs that 0.8s and nothing else, which is why this is a
-  habit rather than a gate: `renderHook` needs a document, so `src/hooks` does
-  not carry the directive, and a test that does render without one fails plainly
-  on a missing `document` rather than misreporting.
+- Unit tests run under `pool: "threads"` with `isolate: false` across three
+  `sequence.groupOrder`-separated projects in `vitest.config.mts`: `node`
+  (`*.test.ts`, `environment: "node"`), `node-isolated` (the two files that mock
+  GCP SDKs directly or call `vi.resetModules()`, `isolate: true`), and `dom`
+  (`*.test.tsx` plus the `renderHook` suites
+  `src/hooks/use-{editor,remover,sender}.test.ts`, `environment: "jsdom"`).
+  Separating `node` and `dom` by `groupOrder` keeps workers from tearing down
+  and rebuilding `jsdom` whenever `sequence.shuffle` interleaves files across
+  environments.
+- Under `isolate: false`, Vitest resets its mock registry between files while
+  keeping evaluated importers cached, so per-file `vi.mock()` factories split
+  spy identity across files. Shared framework mocks and `{ spy: true }` module
+  spies live as worker-cached singletons in `vitest.mocks.node.ts` and
+  `vitest.mocks.dom.ts` (`restoreMocks: true` restores spied exports to their
+  real implementations after each test). Add new action/store stubs or shared
+  spies there rather than writing per-file `vi.mock()` factories, and use
+  `vi.spyOn` for object methods such as `toast.add`.
+- `vitest.setup.ts` lazy-loads `@testing-library/*` only when `document` exists,
+  clears `localStorage` and `sessionStorage` in `beforeEach`, re-arms the
+  console guard in `beforeAll`, and fast-paths `window.getComputedStyle` when
+  stylesheets contain only custom properties (falling back to `jsdom` for
+  pseudo-elements, `[popover]`, and author CSS rules).
 
 `e2e/` is a second suite, run by `bun run test:e2e`. It serves the last
 `bun run build` directly via `.next/standalone/server.js` (with every GCP
