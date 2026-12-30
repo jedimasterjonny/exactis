@@ -171,11 +171,11 @@ describe("late", () => {
   it("schedules output for later", () => {
     setTimeout(() => {
       console.log("late");
-    }, 50);
+    }, 10);
     expect(true).toBe(true);
   });
   it("is failed by the output the first test scheduled", async () => {
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise((resolve) => setTimeout(resolve, 40));
     expect(true).toBe(true);
   });
 });
@@ -215,7 +215,7 @@ export default defineConfig({
   // outside the root unless told to.
   server: { fs: { allow: [${JSON.stringify(repoRoot)}] } },
   test: {
-    environment: "jsdom",
+    environment: "node",
     // Off, because the cache would be the parent run's own: vitest keeps
     // transformed modules at the workspace root's node_modules/.vitest-cache,
     // which the symlink makes this project's, and a child that finds no
