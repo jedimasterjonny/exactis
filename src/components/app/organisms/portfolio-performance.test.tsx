@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   PortfolioIrr,
@@ -7,7 +7,11 @@ import type {
   PortfolioPerformance as PortfolioPerformanceData,
 } from "@/data/portfolio";
 
+import { PerformanceChart } from "@/components/app/organisms/performance-chart";
+
 import { PortfolioPerformance } from "./portfolio-performance";
+
+vi.mock("@/components/app/organisms/performance-chart", { spy: true });
 
 const readyGbpIrr: PortfolioIrr = {
   currency: "GBP",
@@ -48,6 +52,10 @@ const twoMonthPerformance: PortfolioPerformanceData = {
 };
 
 describe("PortfolioPerformance", () => {
+  beforeEach(() => {
+    vi.mocked(PerformanceChart).mockReturnValue(<></>);
+  });
+
   it("renders the empty state without KPI tiles or provenance footer when no points exist", () => {
     render(
       <PortfolioPerformance
@@ -120,6 +128,7 @@ describe("PortfolioPerformance", () => {
   });
 
   it("renders KPI tiles (including negative growth and return), linked monthly chart, ECB provenance, and truncation note with zero cautions when healthy", () => {
+    vi.mocked(PerformanceChart).mockRestore();
     const { rerender } = render(
       <PortfolioPerformance
         irr={readyGbpIrr}
@@ -193,17 +202,34 @@ describe("PortfolioPerformance", () => {
   });
 
   it("formats extreme, boundary, and every unavailable IRR state in the Return (IRR) tile", () => {
-    const rateCases: readonly (readonly [number, string])[] = [
+    const [firstRate, ...restRates] = [
       [0, "0.00%"],
       [-0.000_04, "0.00%"],
       [-1, "−100.00%"],
       [15.4089, "1,540.89%"],
       [99.9999, "9,999.99%"],
       [150, ">9,999.99%"],
-    ];
+    ] as const;
 
-    for (const [rate, expected] of rateCases) {
-      const { unmount } = render(
+    const { rerender } = render(
+      <PortfolioPerformance
+        irr={{
+          currency: "GBP",
+          kind: "ready",
+          rate: firstRate[0],
+          since: "2026-09-10",
+        }}
+        label="Sect. IX.ii"
+        performance={twoMonthPerformance}
+      />,
+    );
+    expect(screen.getByText(firstRate[1])).toBeInTheDocument();
+    expect(
+      screen.getByText("Annualised since 10 Sep 2026"),
+    ).toBeInTheDocument();
+
+    for (const [rate, expected] of restRates) {
+      rerender(
         <PortfolioPerformance
           irr={{ currency: "GBP", kind: "ready", rate, since: "2026-09-10" }}
           label="Sect. IX.ii"
@@ -214,7 +240,6 @@ describe("PortfolioPerformance", () => {
       expect(
         screen.getByText("Annualised since 10 Sep 2026"),
       ).toBeInTheDocument();
-      unmount();
     }
 
     const unavailableCases: readonly (readonly [
@@ -229,7 +254,7 @@ describe("PortfolioPerformance", () => {
     ];
 
     for (const [reason, expectedCaption] of unavailableCases) {
-      const { unmount } = render(
+      rerender(
         <PortfolioPerformance
           irr={{ kind: "unavailable", reason }}
           label="Sect. IX.ii"
@@ -238,7 +263,6 @@ describe("PortfolioPerformance", () => {
       );
       expect(screen.getByText("—")).toBeInTheDocument();
       expect(screen.getByText(expectedCaption)).toBeInTheDocument();
-      unmount();
     }
   });
 

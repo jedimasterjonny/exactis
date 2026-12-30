@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Holding } from "@/data/portfolio";
@@ -9,7 +9,7 @@ import {
 } from "@/actions/portfolio";
 import { Toaster } from "@/components/kit/toast";
 import { refused, saved } from "@/lib/answer";
-import { commit } from "@/test/dom";
+import { commit, field, openDialog } from "@/test/dom";
 
 import { PortfolioSecurityDialog } from "./portfolio-security-dialog";
 
@@ -17,6 +17,12 @@ vi.mock("@/actions/portfolio", () => ({
   addPortfolioSecurity: vi.fn(),
   editPortfolioSecurity: vi.fn(),
 }));
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 describe("PortfolioSecurityDialog", () => {
   it("saves trimmed security metadata and GBX pence quote dated to today", async () => {
@@ -45,60 +51,59 @@ describe("PortfolioSecurityDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     expect(
-      screen.getByRole("heading", { name: "Untitled security" }),
+      within(dialog).getByRole("heading", { name: "Untitled security" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
     expect(
-      screen
+      within(dialog)
         .getAllByRole("paragraph")
         .map((paragraph) => paragraph.textContent),
     ).toContain(
       "Creates the security in the catalogue. Record a purchase or inbound delivery to add shares.",
     );
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Security name" }), {
+    fireEvent.change(field("Security name", dialog), {
       target: { value: "  UK Gilts Fund  " },
     });
     expect(
-      screen.getByRole("heading", { name: "UK Gilts Fund" }),
+      within(dialog).getByRole("heading", { name: "UK Gilts Fund" }),
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Currency" }), {
-      target: { value: "GBX" },
-    });
+    fireEvent.change(
+      within(dialog).getByRole("combobox", { name: "Currency" }),
+      { target: { value: "GBX" } },
+    );
 
-    const priceInput = screen.getByRole("textbox", {
-      name: "Latest price (pence)",
-    });
+    const priceInput = field("Latest price (pence)", dialog);
     expect(priceInput).toHaveAccessibleDescription(
       "Optional quote in pence, dated 25 Sep 2026",
     );
     // Live typing updates state without requiring a separate blur before Save.
     fireEvent.change(priceInput, { target: { value: "214.015" } });
 
-    fireEvent.change(screen.getByRole("textbox", { name: "ISIN" }), {
+    fireEvent.change(field("ISIN", dialog), {
       target: { value: "  GB00TEST0002  " },
     });
-    fireEvent.change(screen.getByRole("textbox", { name: "Ticker" }), {
+    fireEvent.change(field("Ticker", dialog), {
       target: { value: "  UKGF  " },
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "Asset class" }), {
-      target: { value: "aa-bonds" },
-    });
-    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), {
+    fireEvent.change(
+      within(dialog).getByRole("combobox", { name: "Asset class" }),
+      { target: { value: "aa-bonds" } },
+    );
+    fireEvent.change(field("Note", dialog), {
       target: { value: "  Short duration  " },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Security saved" }),
-      ).toHaveAccessibleDescription(
-        "UK Gilts Fund (GBX) added to the catalogue",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Security saved" }),
+    ).toHaveAccessibleDescription("UK Gilts Fund (GBX) added to the catalogue");
     expect(addPortfolioSecurity).toHaveBeenCalledExactlyOnceWith(1, {
       categoryId: "aa-bonds",
       currency: "GBX",
@@ -139,30 +144,31 @@ describe("PortfolioSecurityDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Security name" }), {
+    fireEvent.change(field("Security name", dialog), {
       target: { value: "Global Bond Index" },
     });
-    const priceInput = screen.getByRole("textbox", { name: "Latest price" });
+    const priceInput = field("Latest price", dialog);
     expect(priceInput).toHaveAccessibleDescription(
       "Optional quote dated 25 Sep 2026",
     );
 
     commit(priceInput, "98.5");
     commit(priceInput, "");
-    const categorySelect = screen.getByRole("combobox", {
+    const categorySelect = within(dialog).getByRole("combobox", {
       name: "Asset class",
     });
     fireEvent.change(categorySelect, { target: { value: "aa-bonds" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Security not saved" }),
-      ).toHaveAccessibleDescription(
-        "The portfolio file changed while this was being saved",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Security not saved" }),
+    ).toHaveAccessibleDescription(
+      "The portfolio file changed while this was being saved",
+    );
     expect(onSaved).not.toHaveBeenCalled();
 
     // Refresh drops aa-bonds and advances version to 2; category clears to Unassigned ("").
@@ -176,19 +182,15 @@ describe("PortfolioSecurityDialog", () => {
       />,
     );
     expect(categorySelect).toHaveValue("");
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith({
-        id: "sec-new",
-        isRetired: false,
-        shouldRecordOpening: false,
-        version: 3,
-      });
+    await flush();
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith({
+      id: "sec-new",
+      isRetired: false,
+      shouldRecordOpening: false,
+      version: 3,
     });
     expect(addPortfolioSecurity).toHaveBeenLastCalledWith(2, {
       currency: "GBP",
@@ -196,7 +198,7 @@ describe("PortfolioSecurityDialog", () => {
       name: "Global Bond Index",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onDismiss).toHaveBeenCalledOnce();
   });
 
@@ -224,23 +226,23 @@ describe("PortfolioSecurityDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
 
-    expect(screen.getByRole("combobox", { name: "Currency" })).toHaveValue(
-      "USD",
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Security name" }), {
+    expect(
+      within(dialog).getByRole("combobox", { name: "Currency" }),
+    ).toHaveValue("USD");
+    fireEvent.change(field("Security name", dialog), {
       target: { value: "Zero Quote ETF" },
     });
-    commit(screen.getByRole("textbox", { name: "Latest price" }), "0");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    commit(field("Latest price", dialog), "0");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith({
-        id: "sec-zero",
-        isRetired: false,
-        shouldRecordOpening: false,
-        version: 2,
-      });
+    await flush();
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith({
+      id: "sec-zero",
+      isRetired: false,
+      shouldRecordOpening: false,
+      version: 2,
     });
 
     rerender(
@@ -254,9 +256,11 @@ describe("PortfolioSecurityDialog", () => {
         version={1}
       />,
     );
-    expect(screen.getByRole("combobox", { name: "Currency" })).toHaveValue(
-      "GBP",
-    );
+    expect(
+      within(
+        screen.getByRole("dialog", { name: "Untitled security" }),
+      ).getByRole("combobox", { name: "Currency" }),
+    ).toHaveValue("GBP");
   });
 
   it("appends syncWarning to the success toast and still completes onSaved", async () => {
@@ -287,19 +291,19 @@ describe("PortfolioSecurityDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Security name" }), {
+    fireEvent.change(field("Security name", dialog), {
       target: { value: "Sterling Index" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Security saved" }),
-      ).toHaveAccessibleDescription(
-        "Sterling Index (GBP) added to the catalogue. Targets not synced: The household target allocation could not be synced yet",
-      );
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Security saved" }),
+    ).toHaveAccessibleDescription(
+      "Sterling Index (GBP) added to the catalogue. Targets not synced: The household target allocation could not be synced yet",
+    );
     expect(onSaved).toHaveBeenCalledExactlyOnceWith({
       id: "sec-warn",
       isRetired: false,
@@ -337,30 +341,34 @@ describe("PortfolioSecurityDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const dialog = openDialog();
 
     expect(
-      screen.queryByText(/Creates the security in the catalogue/u),
+      within(dialog).queryByText(/Creates the security in the catalogue/u),
     ).not.toBeInTheDocument();
-    const openingSwitch = screen.getByRole("switch", {
+    const openingSwitch = within(dialog).getByRole("switch", {
       name: "Record opening trade",
     });
     expect(openingSwitch).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Save" }),
+    ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Security name" }), {
+    fireEvent.change(field("Security name", dialog), {
       target: { value: "Opening Equity Index" },
     });
     fireEvent.click(openingSwitch);
     expect(openingSwitch).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Save & add trade" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save & add trade" }),
+    );
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith({
-        id: "sec-open-1",
-        isRetired: false,
-        shouldRecordOpening: true,
-        version: 2,
-      });
+    await flush();
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith({
+      id: "sec-open-1",
+      isRetired: false,
+      shouldRecordOpening: true,
+      version: 2,
     });
 
     // If canRecordOpening drops true -> false while the dialog stays open, revert label and suppress handoff.
@@ -375,26 +383,24 @@ describe("PortfolioSecurityDialog", () => {
       />,
     );
     expect(
-      screen.queryByRole("switch", { name: "Record opening trade" }),
+      within(dialog).queryByRole("switch", { name: "Record opening trade" }),
     ).not.toBeInTheDocument();
     expect(
-      screen
+      within(dialog)
         .getAllByRole("paragraph")
         .map((paragraph) => paragraph.textContent),
     ).toContain(
       "Creates the security in the catalogue. Record a purchase or inbound delivery to add shares.",
     );
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenLastCalledWith({
-        id: "sec-open-2",
-        isRetired: false,
-        shouldRecordOpening: false,
-        version: 3,
-      });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await flush();
+    expect(onSaved).toHaveBeenLastCalledWith({
+      id: "sec-open-2",
+      isRetired: false,
+      shouldRecordOpening: false,
+      version: 3,
     });
 
     // Edit mode never offers Record opening trade even when canRecordOpening is true.
@@ -423,7 +429,10 @@ describe("PortfolioSecurityDialog", () => {
       />,
     );
     expect(
-      screen.queryByRole("switch", { name: "Record opening trade" }),
+      within(screen.getByRole("dialog", { name: "Existing Fund" })).queryByRole(
+        "switch",
+        { name: "Record opening trade" },
+      ),
     ).not.toBeInTheDocument();
   });
 
@@ -497,28 +506,32 @@ describe("PortfolioSecurityDialog", () => {
       />,
       { wrapper: Toaster },
     );
+    const editDialog = openDialog();
+    const currency = within(editDialog).getByRole("combobox", {
+      name: "Currency",
+    });
 
-    expect(screen.getByRole("combobox", { name: "Currency" })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Currency" })).toHaveValue(
-      "JPY",
-    );
+    expect(currency).toBeDisabled();
+    expect(currency).toHaveValue("JPY");
     expect(
-      screen.queryByRole("textbox", { name: /Latest price/u }),
+      within(editDialog).queryByRole("textbox", { name: /Latest price/u }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledOnce();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Asset class" }), {
-      target: { value: "aa-bonds" },
-    });
-    fireEvent.click(screen.getByRole("switch", { name: "Retired" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Security retired" }),
-      ).toHaveAccessibleDescription("Tokyo Tracker marked as retired");
-    });
+    fireEvent.change(
+      within(editDialog).getByRole("combobox", { name: "Asset class" }),
+      { target: { value: "aa-bonds" } },
+    );
+    fireEvent.click(
+      within(editDialog).getByRole("switch", { name: "Retired" }),
+    );
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Security retired" }),
+    ).toHaveAccessibleDescription("Tokyo Tracker marked as retired");
     expect(editPortfolioSecurity).toHaveBeenCalledWith(1, {
       categoryId: "aa-bonds",
       id: "sec-1",
@@ -542,15 +555,19 @@ describe("PortfolioSecurityDialog", () => {
         version={2}
       />,
     );
-    fireEvent.click(screen.getByRole("switch", { name: "Retired" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Security restored" }),
-      ).toHaveAccessibleDescription(
-        "Tokyo Tracker restored to active securities",
-      );
-    });
+    const restoreDialog = screen.getByRole("dialog", { name: "Tokyo Tracker" });
+    fireEvent.click(
+      within(restoreDialog).getByRole("switch", { name: "Retired" }),
+    );
+    fireEvent.click(
+      within(restoreDialog).getByRole("button", { name: "Save" }),
+    );
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Security restored" }),
+    ).toHaveAccessibleDescription(
+      "Tokyo Tracker restored to active securities",
+    );
 
     // Split security locks Asset class, omits categoryId, shows blank currency as None, and shows transaction lock note.
     rerender(
@@ -565,28 +582,32 @@ describe("PortfolioSecurityDialog", () => {
         version={3}
       />,
     );
+    const splitDialog = screen.getByRole("dialog", {
+      name: "Multi Asset Trust",
+    });
     expect(
-      screen.getByRole("combobox", { name: "Asset class" }),
+      within(splitDialog).getByRole("combobox", { name: "Asset class" }),
     ).toBeDisabled();
     expect(
-      screen.getByRole("option", { name: "Split allocation" }),
+      within(splitDialog).getByRole("option", { name: "Split allocation" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "None" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Delete" }),
+      within(splitDialog).getByRole("option", { name: "None" }),
+    ).toBeInTheDocument();
+    expect(
+      within(splitDialog).queryByRole("button", { name: "Delete" }),
     ).not.toBeInTheDocument();
     expect(
-      screen
+      within(splitDialog)
         .getAllByRole("paragraph")
         .map((paragraph) => paragraph.textContent),
     ).toContain("Used by 2 transactions — retire it instead");
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Security saved" }),
-      ).toHaveAccessibleDescription("Multi Asset Trust updated");
-    });
+    fireEvent.click(within(splitDialog).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Security saved" }),
+    ).toHaveAccessibleDescription("Multi Asset Trust updated");
     expect(editPortfolioSecurity).toHaveBeenLastCalledWith(3, {
       id: "sec-split",
       isRetired: false,

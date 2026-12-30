@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
@@ -131,6 +125,12 @@ const holdings: readonly Holding[] = [
   },
 ];
 
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 describe("PortfolioTransactionDialog", () => {
   it("auto-selects reference cash, validates calendar dates and fee/tax bounds inline, and saves via live numeric changes", async () => {
     vi.mocked(addPortfolioTransaction).mockResolvedValue(
@@ -151,87 +151,84 @@ describe("PortfolioTransactionDialog", () => {
       { wrapper: Toaster },
     );
 
+    const dialog = screen.getByRole("dialog");
+    const cashSelect = within(dialog).getByRole("combobox", {
+      name: "Cash account",
+    });
     expect(
-      screen.getByRole("heading", { name: "Purchase · Global Equity Index" }),
+      within(dialog).getByRole("heading", {
+        name: "Purchase · Global Equity Index",
+      }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Cash account" })).toHaveValue(
-      "cash-isa",
-    );
+    expect(cashSelect).toHaveValue("cash-isa");
     expect(
-      screen.queryByRole("option", { name: "Delisted Trust" }),
+      within(dialog).queryByRole("option", { name: "Delisted Trust" }),
     ).not.toBeInTheDocument();
 
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Securities account" }),
+      within(dialog).getByRole("combobox", { name: "Securities account" }),
       { target: { value: "port-gia" } },
     );
-    expect(screen.getByRole("combobox", { name: "Cash account" })).toHaveValue(
-      "cash-usd",
-    );
+    expect(cashSelect).toHaveValue("cash-usd");
 
-    const save = screen.getByRole("button", { name: "Save" });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    const sharesInput = within(dialog).getByRole("textbox", { name: "Shares" });
+    const totalPaidInput = within(dialog).getByRole("textbox", {
+      name: "Total paid",
+    });
+    const feesInput = within(dialog).getByRole("textbox", { name: "Fees" });
+    const taxesInput = within(dialog).getByRole("textbox", { name: "Taxes" });
+    const grossValueInput = within(dialog).getByRole("textbox", {
+      name: "Gross value (GBP)",
+    });
+    const dateInput = within(dialog).getByLabelText("Date");
     expect(save).toBeDisabled();
 
     // Live typing updates state before blur; cross-currency USD cash + GBP security also requires Gross value (GBP).
-    fireEvent.change(screen.getByRole("textbox", { name: "Shares" }), {
-      target: { value: "4.5" },
-    });
-    fireEvent.change(screen.getByRole("textbox", { name: "Total paid" }), {
-      target: { value: "10" },
-    });
+    fireEvent.change(sharesInput, { target: { value: "4.5" } });
+    fireEvent.change(totalPaidInput, { target: { value: "10" } });
     expect(save).toBeDisabled();
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Gross value (GBP)" }),
-      { target: { value: "8" } },
-    );
+    fireEvent.change(grossValueInput, { target: { value: "8" } });
     expect(save).toBeEnabled();
 
     // Rollover calendar date (2026-02-31) disables Save cleanly.
-    fireEvent.change(screen.getByLabelText("Date"), {
-      target: { value: "2026-02-31" },
-    });
+    fireEvent.change(dateInput, { target: { value: "2026-02-31" } });
     expect(save).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Date"), {
-      target: { value: "2026-09-24" },
-    });
+    fireEvent.change(dateInput, { target: { value: "2026-09-24" } });
     expect(save).toBeEnabled();
 
     // Fees + taxes reaching total paid on a cross-currency purchase shows strict inline Field error and locks Save.
-    commit(screen.getByRole("textbox", { name: "Fees" }), "6");
-    commit(screen.getByRole("textbox", { name: "Taxes" }), "4");
-    expect(screen.getByRole("textbox", { name: "Total paid" })).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    );
+    commit(feesInput, "6");
+    commit(taxesInput, "4");
+    expect(totalPaidInput).toHaveAttribute("aria-invalid", "true");
     expect(
-      screen.getByText("Fees and taxes must be less than total paid"),
+      within(dialog).getByText("Fees and taxes must be less than total paid"),
     ).toBeInTheDocument();
     expect(save).toBeDisabled();
 
-    commit(screen.getByRole("textbox", { name: "Fees" }), "");
-    commit(screen.getByRole("textbox", { name: "Fees" }), "2");
-    commit(screen.getByRole("textbox", { name: "Taxes" }), "");
-    commit(screen.getByRole("textbox", { name: "Taxes" }), "3");
-    commit(screen.getByRole("textbox", { name: "Shares" }), "");
+    commit(feesInput, "");
+    commit(feesInput, "2");
+    commit(taxesInput, "");
+    commit(taxesInput, "3");
+    commit(sharesInput, "");
     expect(save).toBeDisabled();
-    commit(screen.getByRole("textbox", { name: "Shares" }), "4.5");
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "");
+    commit(sharesInput, "4.5");
+    commit(totalPaidInput, "");
     expect(save).toBeDisabled();
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "500");
-    commit(screen.getByRole("textbox", { name: "Gross value (GBP)" }), "390");
-    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), {
+    commit(totalPaidInput, "500");
+    commit(grossValueInput, "390");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Note" }), {
       target: { value: "  Dollar buy  " },
     });
 
     fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Transaction saved" }),
-      ).toHaveAccessibleDescription(
-        "Purchase · Global Equity Index · 24 Sep 2026",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Transaction saved" }),
+    ).toHaveAccessibleDescription(
+      "Purchase · Global Equity Index · 24 Sep 2026",
+    );
     expect(addPortfolioTransaction).toHaveBeenCalledExactlyOnceWith(1, {
       accountId: "cash-usd",
       amount: 500,
@@ -268,171 +265,168 @@ describe("PortfolioTransactionDialog", () => {
       { wrapper: Toaster },
     );
 
-    const typeSelect = screen.getByRole("combobox", { name: "Type" });
+    const dialog = screen.getByRole("dialog");
+    const typeSelect = within(dialog).getByRole("combobox", { name: "Type" });
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     // Same-currency purchase checks non-strict cost bound copy.
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "20");
-    commit(screen.getByRole("textbox", { name: "Fees" }), "25");
+    commit(within(dialog).getByRole("textbox", { name: "Total paid" }), "20");
+    commit(within(dialog).getByRole("textbox", { name: "Fees" }), "25");
     expect(
-      screen.getByText("Fees and taxes cannot exceed total paid"),
+      within(dialog).getByText("Fees and taxes cannot exceed total paid"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
     // Sale
     fireEvent.change(typeSelect, { target: { value: "sale" } });
     expect(
-      screen.getByRole("textbox", { name: "Net proceeds" }),
+      within(dialog).getByRole("textbox", { name: "Net proceeds" }),
     ).toBeInTheDocument();
 
     // Inbound delivery validates same-currency and cross-currency cost bounds with distinct copy.
     fireEvent.change(typeSelect, { target: { value: "inbound-delivery" } });
-    const currencySelect = screen.getByRole("combobox", { name: "Currency" });
+    const currencySelect = within(dialog).getByRole("combobox", {
+      name: "Currency",
+    });
     expect(currencySelect).toHaveValue("GBP");
-    commit(screen.getByRole("textbox", { name: "Total value" }), "20");
-    commit(screen.getByRole("textbox", { name: "Fees" }), "25");
-    commit(screen.getByRole("textbox", { name: "Shares" }), "3");
+    commit(within(dialog).getByRole("textbox", { name: "Total value" }), "20");
+    commit(within(dialog).getByRole("textbox", { name: "Fees" }), "25");
+    commit(within(dialog).getByRole("textbox", { name: "Shares" }), "3");
     expect(
-      screen.getByText("Fees and taxes cannot exceed total value"),
+      within(dialog).getByText("Fees and taxes cannot exceed total value"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
     fireEvent.change(currencySelect, { target: { value: "EUR" } });
     expect(
-      screen.getByText("Fees and taxes must be less than total value"),
+      within(dialog).getByText("Fees and taxes must be less than total value"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
     fireEvent.change(typeSelect, { target: { value: "outbound-delivery" } });
-    expect(
-      screen.getByRole("textbox", { name: "Total value" }),
-    ).toHaveAccessibleDescription("After fees and taxes");
-    expect(screen.getByRole("textbox", { name: "Total value" })).toHaveValue(
-      "",
-    );
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    const outboundTotal = within(dialog).getByRole("textbox", {
+      name: "Total value",
+    });
+    expect(outboundTotal).toHaveAccessibleDescription("After fees and taxes");
+    expect(outboundTotal).toHaveValue("");
+    expect(save).toBeDisabled();
 
     // Dividend then cash transfer: prefers same-currency destination and supports cross-currency transfers.
     fireEvent.change(typeSelect, { target: { value: "dividend" } });
     expect(
-      screen.getByRole("heading", { name: "Dividend · Global Equity Index" }),
+      within(dialog).getByRole("heading", {
+        name: "Dividend · Global Equity Index",
+      }),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Cash account" }), {
-      target: { value: "cash-reserve" },
-    });
+    fireEvent.change(
+      within(dialog).getByRole("combobox", { name: "Cash account" }),
+      { target: { value: "cash-reserve" } },
+    );
 
     fireEvent.change(typeSelect, { target: { value: "cash-transfer" } });
-    const toCashSelect = screen.getByRole("combobox", {
+    const toCashSelect = within(dialog).getByRole("combobox", {
       name: "To cash account",
     });
     expect(toCashSelect).toHaveValue("cash-isa");
-    commit(screen.getByRole("textbox", { name: "Amount" }), "150");
+    commit(within(dialog).getByRole("textbox", { name: "Amount" }), "150");
 
     // Cross-currency destination switches to Amount sent / Amount received and disables Save until Amount received is entered.
     fireEvent.change(toCashSelect, { target: { value: "cash-usd" } });
     expect(
-      screen.getByRole("textbox", { name: "Amount sent (GBP)" }),
+      within(dialog).getByRole("textbox", { name: "Amount sent (GBP)" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("textbox", { name: "Amount received (USD)" }),
+      within(dialog).getByRole("textbox", { name: "Amount received (USD)" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
     // Same account destination hints and disables Save.
     fireEvent.change(toCashSelect, { target: { value: "cash-reserve" } });
     expect(toCashSelect).toHaveAccessibleDescription(
       "Choose a different destination account",
     );
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
     fireEvent.change(toCashSelect, { target: { value: "cash-isa" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenLastCalledWith(
-        {
-          accountId: "cash-reserve",
-          amount: 150,
-          currency: "GBP",
-          date: "2026-09-25",
-          fees: 0,
-          otherAccountId: "cash-isa",
-          shares: 0,
-          taxes: 0,
-          type: "cash-transfer",
-        },
-        2,
-      );
-    });
+    fireEvent.click(save);
+    await flush();
+    expect(onSaved).toHaveBeenLastCalledWith(
+      {
+        accountId: "cash-reserve",
+        amount: 150,
+        currency: "GBP",
+        date: "2026-09-25",
+        fees: 0,
+        otherAccountId: "cash-isa",
+        shares: 0,
+        taxes: 0,
+        type: "cash-transfer",
+      },
+      2,
+    );
 
     // Security transfer with optional valuation cleared to 0.
     fireEvent.change(typeSelect, { target: { value: "purchase" } });
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Securities account" }),
+      within(dialog).getByRole("combobox", { name: "Securities account" }),
       { target: { value: "port-gia" } },
     );
     fireEvent.change(typeSelect, { target: { value: "security-transfer" } });
-    expect(
-      screen.getByRole("combobox", { name: "To securities account" }),
-    ).toHaveValue("port-isa");
-    commit(screen.getByRole("textbox", { name: "Valuation" }), "100");
-    commit(screen.getByRole("textbox", { name: "Valuation" }), "");
-    commit(screen.getByRole("textbox", { name: "Shares" }), "2");
-    fireEvent.change(
-      screen.getByRole("combobox", { name: "To securities account" }),
-      { target: { value: "port-gia" } },
+    const toPortfolioSelect = within(dialog).getByRole("combobox", {
+      name: "To securities account",
+    });
+    expect(toPortfolioSelect).toHaveValue("port-isa");
+    const valuationInput = within(dialog).getByRole("textbox", {
+      name: "Valuation",
+    });
+    commit(valuationInput, "100");
+    commit(valuationInput, "");
+    commit(within(dialog).getByRole("textbox", { name: "Shares" }), "2");
+    fireEvent.change(toPortfolioSelect, { target: { value: "port-gia" } });
+    expect(toPortfolioSelect).toHaveAccessibleDescription(
+      "Choose a different destination account",
     );
-    expect(
-      screen.getByRole("combobox", { name: "To securities account" }),
-    ).toHaveAccessibleDescription("Choose a different destination account");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
-    fireEvent.change(
-      screen.getByRole("combobox", { name: "To securities account" }),
-      { target: { value: "port-isa" } },
+    fireEvent.change(toPortfolioSelect, { target: { value: "port-isa" } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await flush();
+    expect(onSaved).toHaveBeenLastCalledWith(
+      {
+        amount: 0,
+        currency: "CHF",
+        date: "2026-09-25",
+        fees: 0,
+        otherPortfolioId: "port-isa",
+        portfolioId: "port-gia",
+        securityId: "sec-world",
+        shares: 2,
+        taxes: 0,
+        type: "security-transfer",
+      },
+      2,
     );
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenLastCalledWith(
-        {
-          amount: 0,
-          currency: "CHF",
-          date: "2026-09-25",
-          fees: 0,
-          otherPortfolioId: "port-isa",
-          portfolioId: "port-gia",
-          securityId: "sec-world",
-          shares: 2,
-          taxes: 0,
-          type: "security-transfer",
-        },
-        2,
-      );
-    });
 
     // Deposit strips security, shares, fees, and taxes and names cash account in toast.
     fireEvent.change(typeSelect, { target: { value: "deposit" } });
-    commit(screen.getByRole("textbox", { name: "Amount" }), "400");
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenLastCalledWith(
-        {
-          accountId: "cash-usd",
-          amount: 400,
-          currency: "USD",
-          date: "2026-09-25",
-          fees: 0,
-          shares: 0,
-          taxes: 0,
-          type: "deposit",
-        },
-        2,
-      );
-    });
+    commit(within(dialog).getByRole("textbox", { name: "Amount" }), "400");
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await flush();
+    expect(onSaved).toHaveBeenLastCalledWith(
+      {
+        accountId: "cash-usd",
+        amount: 400,
+        currency: "USD",
+        date: "2026-09-25",
+        fees: 0,
+        shares: 0,
+        taxes: 0,
+        type: "deposit",
+      },
+      2,
+    );
   });
 
   it("resets vanished required accounts and securities to empty with explicit hints on stale refresh without falling back to another account", async () => {
@@ -470,14 +464,15 @@ describe("PortfolioTransactionDialog", () => {
       { wrapper: Toaster },
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Transaction not saved" }),
-      ).toHaveAccessibleDescription(
-        "The portfolio file changed while this was being saved",
-      );
-    });
+    const dialog = screen.getByRole("dialog");
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Transaction not saved" }),
+    ).toHaveAccessibleDescription(
+      "The portfolio file changed while this was being saved",
+    );
     expect(onSaved).not.toHaveBeenCalled();
 
     // Refresh drops port-isa, cash-isa, and sec-world while keeping port-gia, cash-reserve, cash-usd, and sec-gilts.
@@ -500,11 +495,15 @@ describe("PortfolioTransactionDialog", () => {
       />,
     );
 
-    const portSelect = screen.getByRole("combobox", {
+    const portSelect = within(dialog).getByRole("combobox", {
       name: "Securities account",
     });
-    const cashSelect = screen.getByRole("combobox", { name: "Cash account" });
-    const secSelect = screen.getByRole("combobox", { name: "Security" });
+    const cashSelect = within(dialog).getByRole("combobox", {
+      name: "Cash account",
+    });
+    const secSelect = within(dialog).getByRole("combobox", {
+      name: "Security",
+    });
 
     expect(portSelect).toHaveValue("");
     expect(cashSelect).toHaveValue("");
@@ -518,45 +517,44 @@ describe("PortfolioTransactionDialog", () => {
     expect(secSelect).toHaveAccessibleDescription(
       "Selected security is no longer available",
     );
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
 
     // Also verify missing-source & missing-destination hints on cash-transfer and security-transfer.
-    const typeSelect = screen.getByRole("combobox", { name: "Type" });
+    const typeSelect = within(dialog).getByRole("combobox", { name: "Type" });
     fireEvent.change(typeSelect, { target: { value: "cash-transfer" } });
     expect(
-      screen.getByRole("combobox", { name: "From cash account" }),
+      within(dialog).getByRole("combobox", { name: "From cash account" }),
     ).toHaveAccessibleDescription("Selected account is no longer available");
 
     // Re-pick port-gia, cash-reserve, sec-gilts on purchase and succeed with live version 2.
     fireEvent.change(typeSelect, { target: { value: "purchase" } });
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Securities account" }),
+      within(dialog).getByRole("combobox", { name: "Securities account" }),
       { target: { value: "port-gia" } },
     );
-    fireEvent.change(screen.getByRole("combobox", { name: "Cash account" }), {
-      target: { value: "cash-reserve" },
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "Security" }), {
-      target: { value: "sec-gilts" },
-    });
-    commit(screen.getByRole("textbox", { name: "Shares" }), "5");
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "250");
+    fireEvent.change(
+      within(dialog).getByRole("combobox", { name: "Cash account" }),
+      { target: { value: "cash-reserve" } },
+    );
+    fireEvent.change(
+      within(dialog).getByRole("combobox", { name: "Security" }),
+      { target: { value: "sec-gilts" } },
+    );
+    commit(within(dialog).getByRole("textbox", { name: "Shares" }), "5");
+    commit(within(dialog).getByRole("textbox", { name: "Total paid" }), "250");
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(addPortfolioTransaction).toHaveBeenLastCalledWith(
-        2,
-        expect.objectContaining({
-          accountId: "cash-reserve",
-          portfolioId: "port-gia",
-          securityId: "sec-gilts",
-        }),
-      );
-    });
+    expect(addPortfolioTransaction).toHaveBeenLastCalledWith(
+      2,
+      expect.objectContaining({
+        accountId: "cash-reserve",
+        portfolioId: "port-gia",
+        securityId: "sec-gilts",
+      }),
+    );
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
@@ -898,10 +896,9 @@ describe("PortfolioTransactionDialog", () => {
     commit(screen.getByRole("textbox", { name: "Shares" }), "2");
     commit(screen.getByRole("textbox", { name: "Total paid" }), "250");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(addPortfolioTransaction).toHaveBeenCalledWith(2, {
       accountId: "cash-isa",
       amount: 250,
@@ -953,14 +950,13 @@ describe("PortfolioTransactionDialog", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Transaction saved" }),
-      ).toHaveAccessibleDescription(
-        "Purchase · Global Equity Index · 20 Sep 2026. Targets not synced: The portfolio file has no Asset Allocation taxonomy",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Transaction saved" }),
+    ).toHaveAccessibleDescription(
+      "Purchase · Global Equity Index · 20 Sep 2026. Targets not synced: The portfolio file has no Asset Allocation taxonomy",
+    );
     expect(onSaved).toHaveBeenCalledExactlyOnceWith(
       {
         accountId: "cash-isa",
@@ -1448,22 +1444,27 @@ describe("PortfolioTransactionDialog", () => {
       { wrapper: Toaster },
     );
 
-    const rateInput = screen.getByRole("textbox", {
+    const dialog = screen.getByRole("dialog");
+    const rateInput = within(dialog).getByRole("textbox", {
       name: "Exchange rate (GBP per USD)",
     });
-    const fxAmountInput = screen.getByRole("textbox", {
+    const fxAmountInput = within(dialog).getByRole("textbox", {
       name: "Gross value (USD)",
     });
-    const save = screen.getByRole("button", { name: "Save" });
+    const totalPaidInput = within(dialog).getByRole("textbox", {
+      name: "Total paid",
+    });
+    const feesInput = within(dialog).getByRole("textbox", { name: "Fees" });
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     // Before entering FX values, shows last known rate from gbpRates.
     expect(rateInput).toHaveAccessibleDescription(
       "Last known rate: 1 USD = £0.7874",
     );
 
-    commit(screen.getByRole("textbox", { name: "Shares" }), "10");
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "800");
-    commit(screen.getByRole("textbox", { name: "Fees" }), "12.6");
+    commit(within(dialog).getByRole("textbox", { name: "Shares" }), "10");
+    commit(totalPaidInput, "800");
+    commit(feesInput, "12.6");
     // Gross settlement hint shows Total paid minus fees/taxes.
     expect(fxAmountInput).toHaveAccessibleDescription(
       "Gross settlement £787.40",
@@ -1478,7 +1479,7 @@ describe("PortfolioTransactionDialog", () => {
     expect(save).toBeEnabled();
 
     // Changing Total paid while rate is the driver keeps rate fixed and updates Gross value.
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "1587.4");
+    commit(totalPaidInput, "1587.4");
     expect(rateInput).toHaveValue("0.7874");
     expect(fxAmountInput).toHaveValue("US$2,000.00");
 
@@ -1487,7 +1488,7 @@ describe("PortfolioTransactionDialog", () => {
     expect(fxAmountInput).toHaveValue("");
     expect(fxAmountInput).toHaveAttribute("aria-invalid", "true");
     expect(
-      screen.getByText("Exchange rate produces an out-of-range amount"),
+      within(dialog).getByText("Exchange rate produces an out-of-range amount"),
     ).toBeInTheDocument();
     expect(save).toBeDisabled();
 
@@ -1498,26 +1499,26 @@ describe("PortfolioTransactionDialog", () => {
     expect(save).toBeDisabled();
 
     // Switching driver to Gross value derives Exchange rate (rounded to 6dp) and tabbing past Exchange rate does not flip fxDriver.
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "10012.6");
+    commit(totalPaidInput, "10012.6");
     commit(fxAmountInput, "12700");
     expect(rateInput).toHaveValue("0.787402");
     fireEvent.focus(rateInput);
     fireEvent.blur(rateInput);
     expect(fxAmountInput).toHaveValue("US$12,700.00");
     // Changing Total paid while Gross value is still the driver updates Exchange rate rather than rewriting Gross value.
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "800");
+    commit(totalPaidInput, "800");
     expect(fxAmountInput).toHaveValue("US$12,700.00");
     expect(rateInput).toHaveValue("0.062");
 
     // Tiny derived rate that rounds to 0 at 6dp leaves Exchange rate blank rather than showing 0.00.
-    commit(screen.getByRole("textbox", { name: "Fees" }), "");
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "0.01");
+    commit(feesInput, "");
+    commit(totalPaidInput, "0.01");
     commit(fxAmountInput, "1000000");
     expect(rateInput).toHaveValue("");
 
     // Restore normal trade and clear Gross value.
-    commit(screen.getByRole("textbox", { name: "Total paid" }), "800");
-    commit(screen.getByRole("textbox", { name: "Fees" }), "12.6");
+    commit(totalPaidInput, "800");
+    commit(feesInput, "12.6");
     commit(fxAmountInput, "1000");
     expect(rateInput).toHaveValue("0.7874");
     expect(save).toBeEnabled();
@@ -1529,81 +1530,81 @@ describe("PortfolioTransactionDialog", () => {
 
     // Switching security currency pair resets FX state cleanly.
     commit(fxAmountInput, "1000");
-    fireEvent.change(screen.getByRole("combobox", { name: "Security" }), {
-      target: { value: "sec-eu" },
+    const securitySelect = within(dialog).getByRole("combobox", {
+      name: "Security",
     });
+    fireEvent.change(securitySelect, { target: { value: "sec-eu" } });
     expect(
-      screen.getByRole("textbox", { name: "Gross value (EUR)" }),
+      within(dialog).getByRole("textbox", { name: "Gross value (EUR)" }),
     ).toHaveValue("");
 
     // Switching to GBX security under GBP cash shows automatic conversion note and saves without fxAmount.
-    fireEvent.change(screen.getByRole("combobox", { name: "Security" }), {
-      target: { value: "sec-uk-pence" },
-    });
-    expect(screen.getByRole("dialog")).toHaveTextContent(
+    fireEvent.change(securitySelect, { target: { value: "sec-uk-pence" } });
+    expect(dialog).toHaveTextContent(
       "Converted automatically between GBP and GBX (pence).",
     );
     expect(
-      screen.queryByRole("textbox", { name: /Gross value/ }),
+      within(dialog).queryByRole("textbox", { name: /Gross value/ }),
     ).not.toBeInTheDocument();
     expect(save).toBeEnabled();
     fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledWith(
-        {
-          accountId: "cash-isa",
-          amount: 800,
-          currency: "GBP",
-          date: "2026-09-25",
-          fees: 12.6,
-          portfolioId: "port-isa",
-          securityId: "sec-uk-pence",
-          shares: 10,
-          taxes: 0,
-          type: "purchase",
-        },
-        2,
-      );
-    });
+    expect(onSaved).toHaveBeenCalledWith(
+      {
+        accountId: "cash-isa",
+        amount: 800,
+        currency: "GBP",
+        date: "2026-09-25",
+        fees: 12.6,
+        portfolioId: "port-isa",
+        securityId: "sec-uk-pence",
+        shares: 10,
+        taxes: 0,
+        type: "purchase",
+      },
+      2,
+    );
 
     // Save a cross-currency sale (where gross = amount + fees + taxes) driven by Exchange rate.
-    fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Type" }), {
       target: { value: "sale" },
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "Security" }), {
-      target: { value: "sec-us" },
-    });
-    commit(screen.getByRole("textbox", { name: "Shares" }), "10");
-    commit(screen.getByRole("textbox", { name: "Net proceeds" }), "780");
-    commit(screen.getByRole("textbox", { name: "Fees" }), "7.4");
+    fireEvent.change(securitySelect, { target: { value: "sec-us" } });
+    commit(within(dialog).getByRole("textbox", { name: "Shares" }), "10");
+    commit(
+      within(dialog).getByRole("textbox", { name: "Net proceeds" }),
+      "780",
+    );
+    commit(within(dialog).getByRole("textbox", { name: "Fees" }), "7.4");
     expect(
-      screen.getByRole("textbox", { name: "Gross value (USD)" }),
+      within(dialog).getByRole("textbox", { name: "Gross value (USD)" }),
     ).toHaveAccessibleDescription("Gross settlement £787.40");
     commit(
-      screen.getByRole("textbox", { name: "Exchange rate (GBP per USD)" }),
+      within(dialog).getByRole("textbox", {
+        name: "Exchange rate (GBP per USD)",
+      }),
       "0.7874",
     );
     fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenLastCalledWith(
-        {
-          accountId: "cash-isa",
-          amount: 780,
-          currency: "GBP",
-          date: "2026-09-25",
-          fees: 7.4,
-          fxAmount: 1000,
-          portfolioId: "port-isa",
-          securityId: "sec-us",
-          shares: 10,
-          taxes: 0,
-          type: "sale",
-        },
-        2,
-      );
-    });
+    expect(onSaved).toHaveBeenLastCalledWith(
+      {
+        accountId: "cash-isa",
+        amount: 780,
+        currency: "GBP",
+        date: "2026-09-25",
+        fees: 7.4,
+        fxAmount: 1000,
+        portfolioId: "port-isa",
+        securityId: "sec-us",
+        shares: 10,
+        taxes: 0,
+        type: "sale",
+      },
+      2,
+    );
   });
 
   it("supports cross-currency cash transfers, dividends, non-GBP cross-rates, and manual USD-to-GBX trades", async () => {
@@ -1687,23 +1688,22 @@ describe("PortfolioTransactionDialog", () => {
     expect(save).toBeEnabled();
 
     fireEvent.click(save);
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith(
-        {
-          accountId: "cash-isa",
-          amount: 800,
-          currency: "GBP",
-          date: "2026-09-25",
-          fees: 0,
-          fxAmount: 1000,
-          otherAccountId: "cash-usd",
-          shares: 0,
-          taxes: 0,
-          type: "cash-transfer",
-        },
-        2,
-      );
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(
+      {
+        accountId: "cash-isa",
+        amount: 800,
+        currency: "GBP",
+        date: "2026-09-25",
+        fees: 0,
+        fxAmount: 1000,
+        otherAccountId: "cash-usd",
+        shares: 0,
+        taxes: 0,
+        type: "cash-transfer",
+      },
+      2,
+    );
 
     // Cross-currency dividend settled in USD for a EUR security uses non-GBP cross-rate (0.85 / 0.80 = 1.0625).
     fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
@@ -1726,24 +1726,23 @@ describe("PortfolioTransactionDialog", () => {
     commit(screen.getByRole("textbox", { name: "Gross value (EUR)" }), "40");
     expect(divRateInput).toHaveValue("1.0625");
     fireEvent.click(save);
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenLastCalledWith(
-        {
-          accountId: "cash-usd",
-          amount: 40,
-          currency: "USD",
-          date: "2026-09-25",
-          fees: 0,
-          fxAmount: 40,
-          securityId: "sec-eu",
-          shares: 0,
-          taxes: 2.5,
-          type: "dividend",
-        },
-        2,
-      );
-    });
+    expect(onSaved).toHaveBeenLastCalledWith(
+      {
+        accountId: "cash-usd",
+        amount: 40,
+        currency: "USD",
+        date: "2026-09-25",
+        fees: 0,
+        fxAmount: 40,
+        securityId: "sec-eu",
+        shares: 0,
+        taxes: 2.5,
+        type: "dividend",
+      },
+      2,
+    );
 
     // Non-GBP cash (USD) + GBX security requires manual FX (never automatic GBP-to-GBX note).
     fireEvent.change(screen.getByRole("combobox", { name: "Security" }), {
@@ -1973,32 +1972,35 @@ describe("PortfolioTransactionDialog", () => {
       { wrapper: Toaster },
     );
 
+    const dialog = screen.getByRole("dialog");
     expect(
-      screen.getByRole("heading", { name: "Purchase · Legacy US Fund" }),
+      within(dialog).getByRole("heading", {
+        name: "Purchase · Legacy US Fund",
+      }),
     ).toBeInTheDocument();
-    const typeSelect = screen.getByRole("combobox", { name: "Type" });
+    const typeSelect = within(dialog).getByRole("combobox", { name: "Type" });
     expect(typeSelect).toBeDisabled();
     expect(typeSelect).toHaveAccessibleDescription(
       "Transaction type cannot be changed",
     );
     expect(
-      screen.getByRole("combobox", { name: "Securities account" }),
+      within(dialog).getByRole("combobox", { name: "Securities account" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("option", { name: "Old Brokerage (retired)" }),
+      within(dialog).getByRole("option", { name: "Old Brokerage (retired)" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("option", {
+      within(dialog).getByRole("option", {
         name: "Old Settlement Cash (GBP, retired)",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("option", { name: "Legacy US Fund (retired)" }),
+      within(dialog).getByRole("option", { name: "Legacy US Fund (retired)" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("textbox", { name: "Gross value (USD)" }),
+      within(dialog).getByRole("textbox", { name: "Gross value (USD)" }),
     ).toHaveValue("US$300.00");
-    const rateInput = screen.getByRole("textbox", {
+    const rateInput = within(dialog).getByRole("textbox", {
       name: "Exchange rate (GBP per USD)",
     });
     expect(rateInput).toHaveValue("3.333333");
@@ -2006,15 +2008,14 @@ describe("PortfolioTransactionDialog", () => {
     fireEvent.focus(rateInput);
     fireEvent.blur(rateInput);
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Transaction saved" }),
-      ).toHaveAccessibleDescription("Purchase · Legacy US Fund · 20 Sep 2026");
-    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Transaction saved" }),
+    ).toHaveAccessibleDescription("Purchase · Legacy US Fund · 20 Sep 2026");
     expect(editPortfolioTransaction).toHaveBeenCalledWith(4, {
       accountId: "cash-retired",
       amount: 1010,
@@ -2161,16 +2162,15 @@ describe("PortfolioTransactionDialog", () => {
     );
     expect(screen.getByRole("textbox", { name: "Valuation" })).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(editPortfolioTransaction).toHaveBeenLastCalledWith(
-        5,
-        expect.objectContaining({
-          currency: "USD",
-          id: "tx-sec-xfer-usd",
-          type: "security-transfer",
-        }),
-      );
-    });
+    await flush();
+    expect(editPortfolioTransaction).toHaveBeenLastCalledWith(
+      5,
+      expect.objectContaining({
+        currency: "USD",
+        id: "tx-sec-xfer-usd",
+        type: "security-transfer",
+      }),
+    );
 
     // Cash-only edit titles with the cash account name; orphan deposit falls back to type label and leaves Amount blank when zero.
     const cashDeposit: PortfolioTransaction = {
