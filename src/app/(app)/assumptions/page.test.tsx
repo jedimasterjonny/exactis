@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Cma, Mapping } from "@/data/cma";
 import type { Household } from "@/data/household";
 import type { PortfolioFeed } from "@/data/portfolio";
 import type { Targets } from "@/data/targets";
@@ -14,8 +16,10 @@ import type { Answer } from "@/lib/answer";
 
 import { retargetFromLifeStrategy } from "@/actions/lifestrategy";
 import { syncTargetsFromPortfolio } from "@/actions/targets";
+import { CurveChart } from "@/components/app/organisms/curve-chart";
+import { GlideChart } from "@/components/app/organisms/glide-chart";
 import { Toaster } from "@/components/kit/toast";
-import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
+import { cma, mappings } from "@/data/cma.fixture";
 import { soundKept } from "@/data/household";
 import { blank } from "@/data/household.fixture";
 import { retiring } from "@/data/income.fixture";
@@ -31,6 +35,85 @@ import { worksheet } from "@/test/dom";
 import Assumptions, { metadata } from "./page";
 
 const syncedTargets: Targets = { ...targets, portfolios: [] };
+
+const slimBlackRock: Cma = {
+  asOf: "2026-06-30",
+  assets: [
+    {
+      name: "UK large cap equities",
+      rate: 0.075,
+      risk: { volatility: 0.16 },
+      sleeve: "stocks",
+    },
+    {
+      name: "Global aggregate bonds (GBP hedged)",
+      rate: 0.042,
+      risk: { volatility: 0.05 },
+      sleeve: "bonds",
+    },
+  ],
+  correlations: [
+    [1, 0.2],
+    [0.2, 1],
+  ],
+  vintage: { month: 7, year: 2026 },
+};
+
+const slimBny: Cma = {
+  asOf: "2026-01-27",
+  assets: [
+    {
+      name: "UK Equity",
+      rate: 0.072,
+      risk: { volatility: 0.14 },
+      sleeve: "stocks",
+    },
+    {
+      name: "Global Aggregate (Hedged)",
+      rate: 0.041,
+      risk: { volatility: 0.045 },
+      sleeve: "bonds",
+    },
+  ],
+  correlations: [
+    [1, 0.12],
+    [0.12, 1],
+  ],
+  vintage: { month: 0, year: 2026 },
+};
+
+const slimTargets: Targets = {
+  categories: [
+    {
+      classes: ["Equity"],
+      id: "equity",
+      isImplemented: true,
+      name: "UK equity",
+      share: 0.8,
+      value: 80_000,
+    },
+    {
+      classes: ["Bonds"],
+      id: "bonds",
+      isImplemented: true,
+      name: "Global bonds, hedged",
+      share: 0.2,
+      value: 20_000,
+    },
+  ],
+  importedOn: "2026-09-07",
+  portfolios: [],
+};
+
+const slimMappings: readonly Mapping[] = [
+  { asset: "UK large cap equities", category: "equity" },
+  { asset: "Global aggregate bonds (GBP hedged)", category: "bonds" },
+];
+
+const slimBnyMappings: readonly Mapping[] = [
+  { asset: "UK Equity", category: "equity" },
+  { asset: "Global Aggregate (Hedged)", category: "bonds" },
+];
 
 // The fixtures' August vintage and the reference's mappings onto it,
 // 0.20% of fees and a 2% yield, the rates typed by hand live, the
@@ -48,6 +131,27 @@ const household: Household = {
   rates,
   rateSet: "custom",
   targets: syncedTargets,
+};
+
+// Lightweight custom-rate variants for tests that do not assert on the
+// 9-category reference target table or 40-class BlackRock CMA catalog.
+const householdWithoutTargets: Household = {
+  ...household,
+  cma: null,
+  mappings: [],
+  targets: null,
+};
+const householdWithSlimTargets: Household = {
+  ...household,
+  cma: null,
+  mappings: [],
+  targets: slimTargets,
+};
+const householdWithSlimCma: Household = {
+  ...household,
+  cma: { latest: slimBlackRock, previous: null },
+  mappings: slimMappings,
+  targets: slimTargets,
 };
 
 // A stored portfolio feed carrying the given target answer, defaulting
@@ -79,8 +183,20 @@ async function page(
   return Assumptions({ searchParams: Promise.resolve(searchParams) });
 }
 
+// The active tabpanel, scoping queries away from hidden keepMounted tabs.
+function panel(): HTMLElement {
+  return screen.getByRole("tabpanel");
+}
+
+// The tab strip, scoping tab lookups away from panel controls.
+function tablist(): HTMLElement {
+  return screen.getByRole("tablist");
+}
+
 describe("Assumptions", () => {
   beforeEach(() => {
+    vi.mocked(CurveChart).mockReturnValue(<></>);
+    vi.mocked(GlideChart).mockReturnValue(<></>);
     vi.mocked(getHousehold).mockResolvedValue(household);
     vi.mocked(getOpened).mockResolvedValue(null);
     vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
@@ -95,19 +211,22 @@ describe("Assumptions", () => {
   // a year in today's money, the worksheet's real return beneath.
   it("opens on the plan rate in today's money under the set's name, and hands the store's rates, split and curve to their cards", async () => {
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
+      ...householdWithoutTargets,
       plan: { ...retiring, inflation: 0.0295, rate: 0.0725 },
     });
 
     render(await page());
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    const banner = screen.getByRole("banner");
+    const ratesPanel = panel();
+
+    expect(within(banner).getByRole("heading", { level: 1 })).toHaveTextContent(
       "Plan assumptions",
     );
-    expect(screen.getByText("Sect. VI · Assumptions")).toHaveClass("label");
-    expect(
-      within(screen.getByRole("banner")).getByText("Custom rates"),
-    ).toBeInTheDocument();
+    expect(within(banner).getByText("Sect. VI · Assumptions")).toHaveClass(
+      "label",
+    );
+    expect(within(banner).getByText("Custom rates")).toBeInTheDocument();
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
     ).toStrictEqual([
@@ -115,25 +234,23 @@ describe("Assumptions", () => {
       "Custom rates",
       "Inflation source",
     ]);
-    expect(screen.getByRole("textbox", { name: "Stocks growth" })).toHaveValue(
-      "5.95%",
-    );
-    expect(screen.getByRole("textbox", { name: "Stocks share" })).toHaveValue(
-      "80.00%",
-    );
-    expect(worksheet("Custom rates, worked out").at(-1)).toStrictEqual([
-      "Real return",
-      "4.86%",
-      "1.46%",
-      "4.18%",
-    ]);
     expect(
-      screen.getByRole("region", { name: "Curve, by maturity" }),
+      within(ratesPanel).getByRole("textbox", { name: "Stocks growth" }),
+    ).toHaveValue("5.95%");
+    expect(
+      within(ratesPanel).getByRole("textbox", { name: "Stocks share" }),
+    ).toHaveValue("80.00%");
+    expect(
+      worksheet("Custom rates, worked out", ratesPanel).at(-1),
+    ).toStrictEqual(["Real return", "4.86%", "1.46%", "4.18%"]);
+    expect(
+      within(ratesPanel).getByRole("region", { name: "Curve, by maturity" }),
     ).toBeInTheDocument();
   });
 
   // The page reads the day from the clock, so the ages are left unread.
   it("says above the tabs when each source was brought in, from the store's sources", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimCma);
     render(await page());
 
     const [vintage, curveDay, synced, deductions] =
@@ -156,20 +273,32 @@ describe("Assumptions", () => {
 
     expect(screen.getByText("No curve pulled yet")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Target allocation" }));
+    fireEvent.click(
+      within(tablist()).getByRole("tab", { name: "Target allocation" }),
+    );
+
+    const targetsPanel = panel();
 
     // A row a category, one for the group of them none of which is
     // blended before a CMA is pulled, and the header.
-    expect(screen.getAllByRole("row")).toHaveLength(
+    expect(within(targetsPanel).getAllByRole("row")).toHaveLength(
       syncedTargets.categories.length + 1 + 1,
     );
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(
+      within(targetsPanel).queryByRole("combobox"),
+    ).not.toBeInTheDocument();
   });
 
   it("opens on the rates, and hands the store's target allocation, the latest CMA and the mappings to its card in the tab beside them", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimCma);
+    vi.mocked(getPortfolioFeed).mockResolvedValue(
+      feedOf(saved({ categories: slimTargets.categories, portfolios: [] })),
+    );
     render(await page());
 
-    expect(screen.getByRole("tab", { name: "Rates" })).toHaveAttribute(
+    const tabs = tablist();
+
+    expect(within(tabs).getByRole("tab", { name: "Rates" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -177,13 +306,17 @@ describe("Assumptions", () => {
       screen.queryByRole("region", { name: "Target allocation" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Target allocation" }));
+    fireEvent.click(
+      within(tabs).getByRole("tab", { name: "Target allocation" }),
+    );
+
+    const targetsPanel = panel();
 
     expect(
-      screen.getByRole("region", { name: "Target allocation" }),
+      within(targetsPanel).getByRole("region", { name: "Target allocation" }),
     ).toHaveTextContent("Read from northstar.portfolio on Portfolio.");
     expect(
-      screen.getAllByRole("combobox", {
+      within(targetsPanel).getAllByRole("combobox", {
         name: "BlackRock CMA class for UK equity",
       })[0],
     ).toHaveValue("UK large cap equities");
@@ -200,7 +333,7 @@ describe("Assumptions", () => {
   // grows at now.
   it("hands the glide path to its card in the third tab, and the split it holds now to the rates typed, read-only, and says the plan rate is the one it holds now", async () => {
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
+      ...householdWithoutTargets,
       glide: [
         { age: 52, bonds: 0.15 },
         { age: 60, bonds: 0.4 },
@@ -210,20 +343,21 @@ describe("Assumptions", () => {
 
     render(await page());
 
+    const ratesPanel = panel();
+    const stocksShare = within(ratesPanel).getByRole("textbox", {
+      name: "Stocks share",
+    });
+
     expect(screen.getAllByRole("heading", { level: 2 })[0]?.textContent).toBe(
       "The plan rate is 5.00% a\u00a0year now, 5.00% in today's\u00a0money at 0.00% inflation.",
     );
-    expect(screen.getByRole("textbox", { name: "Stocks share" })).toHaveValue(
-      "90.00%",
-    );
-    expect(
-      screen.getByRole("textbox", { name: "Stocks share" }),
-    ).toHaveAttribute("readonly");
+    expect(stocksShare).toHaveValue("90.00%");
+    expect(stocksShare).toHaveAttribute("readonly");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Glide path" }));
+    fireEvent.click(within(tablist()).getByRole("tab", { name: "Glide path" }));
 
     expect(
-      screen.getByRole("row", { name: "60 2052 40.00%" }),
+      within(panel()).getByRole("row", { name: "60 2052 40.00%" }),
     ).toBeInTheDocument();
   });
 
@@ -231,7 +365,7 @@ describe("Assumptions", () => {
   // less in today's money, signed as the worksheet signs it.
   it("says a real return below nothing as its signed figure", async () => {
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
+      ...householdWithoutTargets,
       plan: { ...retiring, inflation: 0.03, rate: 0.01 },
     });
 
@@ -245,12 +379,13 @@ describe("Assumptions", () => {
   // A link to the glide path names its tab in the address, and the
   // screen opens on it rather than on the rates, under the same sentence.
   it("opens on the tab the address names", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithoutTargets);
+
     render(await page({ tab: "glide-path" }));
 
-    expect(screen.getByRole("tab", { name: "Glide path" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      within(tablist()).getByRole("tab", { name: "Glide path" }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent(
       /^The plan rate is .+ inflation\.$/,
     );
@@ -261,17 +396,21 @@ describe("Assumptions", () => {
   // in the address.
   it("hands the owners to the State Pension in the fourth tab, which the address opens", async () => {
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
+      ...householdWithoutTargets,
       owners: [{ ...owners[0], qualifyingYears: 30 }],
     });
 
     render(await page({ tab: "state-pension" }));
 
+    const pensionPanel = panel();
+
     expect(
-      screen.getByRole("textbox", { name: "Qualifying years for Me" }),
+      within(pensionPanel).getByRole("textbox", {
+        name: "Qualifying years for Me",
+      }),
     ).toHaveValue("30");
     expect(
-      screen.getByRole("cell", { name: "£10,755 from 2060" }),
+      within(pensionPanel).getByRole("cell", { name: "£10,755 from 2060" }),
     ).toBeInTheDocument();
   });
 
@@ -298,19 +437,21 @@ describe("Assumptions", () => {
     render(await page({ tab: "state-pension" }));
 
     expect(
-      screen.getByRole("cell", { name: "£4,661 from 2060" }),
+      within(panel()).getByRole("cell", { name: "£4,661 from 2060" }),
     ).toBeInTheDocument();
   });
 
   it("hands the rates typed the split typed while there is no glide path", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithoutTargets);
+
     render(await page());
 
-    expect(screen.getByRole("textbox", { name: "Stocks share" })).toHaveValue(
-      "80.00%",
-    );
-    expect(
-      screen.getByRole("textbox", { name: "Stocks share" }),
-    ).not.toHaveAttribute("readonly");
+    const stocksShare = within(panel()).getByRole("textbox", {
+      name: "Stocks share",
+    });
+
+    expect(stocksShare).toHaveValue("80.00%");
+    expect(stocksShare).not.toHaveAttribute("readonly");
   });
 
   // A tab left is kept rather than drawn afresh, so a sync in flight is
@@ -318,11 +459,12 @@ describe("Assumptions", () => {
   // started over it.
   it("keeps a sync held while the rates are open", async () => {
     const answer = Promise.withResolvers<Answer<Targets>>();
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimTargets);
     vi.mocked(syncTargetsFromPortfolio).mockReturnValue(answer.promise);
     vi.mocked(getPortfolioFeed).mockResolvedValue(
       feedOf(
         saved({
-          categories: syncedTargets.categories.map((category, index) =>
+          categories: slimTargets.categories.map((category, index) =>
             index === 0
               ? { ...category, value: category.value + 500 }
               : category,
@@ -333,54 +475,62 @@ describe("Assumptions", () => {
     );
     render(await page(), { wrapper: Toaster });
 
-    fireEvent.click(screen.getByRole("tab", { name: "Target allocation" }));
+    const tabs = tablist();
     fireEvent.click(
-      screen.getByRole("button", { name: "Sync from Portfolio" }),
+      within(tabs).getByRole("tab", { name: "Target allocation" }),
     );
+    const button = within(panel()).getByRole("button", {
+      name: "Sync from Portfolio",
+    });
+    fireEvent.click(button);
     await waitFor(() => {
       expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Rates" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Target allocation" }));
-
-    const button = screen.getByRole("button", { name: "Sync from Portfolio" });
+    fireEvent.click(within(tabs).getByRole("tab", { name: "Rates" }));
+    fireEvent.click(
+      within(tabs).getByRole("tab", { name: "Target allocation" }),
+    );
 
     expect(button).toHaveAttribute("aria-busy", "true");
 
-    answer.resolve(saved(syncedTargets));
-
-    await waitFor(() => {
-      expect(button).not.toHaveAttribute("aria-busy");
+    await act(async () => {
+      answer.resolve(saved(slimTargets));
+      await Promise.resolve();
     });
+
+    expect(button).not.toHaveAttribute("aria-busy");
   });
 
   it("shows missing status when no portfolio file has been uploaded", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimTargets);
     vi.mocked(getPortfolioFeed).mockResolvedValue(null);
 
     render(await page({ tab: "target-allocation" }));
 
-    expect(screen.getByRole("note")).toHaveTextContent(
+    expect(within(panel()).getByRole("note")).toHaveTextContent(
       "No portfolio file uploaded yet",
     );
   });
 
   it("shows refused status when the owned portfolio file's targets cannot be read", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimTargets);
     vi.mocked(getPortfolioFeed).mockResolvedValue(
       feedOf(refused("The file has no Asset Allocation taxonomy, only none")),
     );
 
     render(await page({ tab: "target-allocation" }));
 
-    expect(screen.getByRole("note")).toHaveTextContent(
-      "Portfolio file could not be synced",
-    );
-    expect(screen.getByRole("note")).toHaveTextContent(
+    const note = within(panel()).getByRole("note");
+
+    expect(note).toHaveTextContent("Portfolio file could not be synced");
+    expect(note).toHaveTextContent(
       "The file has no Asset Allocation taxonomy, only none",
     );
   });
 
   it("treats share-only divergence in a scenario as intentionally retargeted with no caution", async () => {
-    const [first, second, ...rest] = syncedTargets.categories;
+    const [first, second, ...rest] = slimTargets.categories;
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimTargets);
     vi.mocked(getOpened).mockResolvedValue({
       isKept: true,
       name: "Retire early",
@@ -395,7 +545,7 @@ describe("Assumptions", () => {
                   { ...second, share: second.share - 0.05 },
                   ...rest,
                 ]
-              : syncedTargets.categories,
+              : slimTargets.categories,
           portfolios: [],
         }),
       ),
@@ -403,18 +553,26 @@ describe("Assumptions", () => {
 
     render(await page({ tab: "target-allocation" }));
 
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    const targetsPanel = panel();
+
+    expect(within(targetsPanel).queryByRole("note")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Sync from Portfolio" }),
+      within(targetsPanel).queryByRole("button", {
+        name: "Sync from Portfolio",
+      }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("region", { name: "Target allocation" }),
+      within(targetsPanel).getByRole("region", { name: "Target allocation" }),
     ).toHaveTextContent(
       "Read from northstar.portfolio on Portfolio. Retargeting updates this scenario only; making it the household updates the portfolio file.",
     );
   });
 
   it("wires Retarget from LifeStrategy with the portfolio version in the household and the scenario name in a kept scenario", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimTargets);
+    vi.mocked(getPortfolioFeed).mockResolvedValue(
+      feedOf(saved({ categories: slimTargets.categories, portfolios: [] })),
+    );
     vi.mocked(retargetFromLifeStrategy).mockResolvedValue(
       saved({
         asOf: "2026-08-31",
@@ -430,7 +588,9 @@ describe("Assumptions", () => {
     });
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Retarget from LifeStrategy" }),
+      within(panel()).getByRole("button", {
+        name: "Retarget from LifeStrategy",
+      }),
     );
     fireEvent.click(
       await screen.findByRole("menuitem", {
@@ -438,11 +598,12 @@ describe("Assumptions", () => {
       }),
     );
 
-    await waitFor(() => {
-      expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
-        afterVersion: 3,
-        on: null,
-      });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
+      afterVersion: 3,
+      on: null,
     });
     unmount();
 
@@ -465,7 +626,9 @@ describe("Assumptions", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Retarget from LifeStrategy" }),
+      within(panel()).getByRole("button", {
+        name: "Retarget from LifeStrategy",
+      }),
     );
     fireEvent.click(
       await screen.findByRole("menuitem", {
@@ -473,10 +636,11 @@ describe("Assumptions", () => {
       }),
     );
 
-    await waitFor(() => {
-      expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
-        on: "Retire early",
-      });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
+      on: "Retire early",
     });
     unmountScenario();
 
@@ -484,13 +648,14 @@ describe("Assumptions", () => {
     render(await page({ tab: "target-allocation" }));
 
     expect(
-      screen.getByRole("region", { name: "Target allocation" }),
+      within(panel()).getByRole("region", { name: "Target allocation" }),
     ).toHaveTextContent(
       "Read from northstar.portfolio on Portfolio. Retargeting updates its Asset Allocation weights in place.",
     );
   });
 
   it("flags unsynced changes in a scenario when bookkeeping differs or targets are not synced yet", async () => {
+    vi.mocked(getHousehold).mockResolvedValue(householdWithSlimTargets);
     vi.mocked(getOpened).mockResolvedValue({
       isKept: true,
       name: "Retire early",
@@ -498,7 +663,7 @@ describe("Assumptions", () => {
     vi.mocked(getPortfolioFeed).mockResolvedValue(
       feedOf(
         saved({
-          categories: syncedTargets.categories.map((category, index) =>
+          categories: slimTargets.categories.map((category, index) =>
             index === 0
               ? { ...category, value: category.value + 100 }
               : category,
@@ -510,23 +675,30 @@ describe("Assumptions", () => {
 
     const { unmount } = render(await page({ tab: "target-allocation" }));
 
-    expect(screen.getByRole("note")).toHaveTextContent(
+    expect(within(panel()).getByRole("note")).toHaveTextContent(
       "Portfolio file has newer holdings or categories",
     );
     unmount();
 
-    vi.mocked(getHousehold).mockResolvedValue({ ...household, targets: null });
+    vi.mocked(getHousehold).mockResolvedValue(householdWithoutTargets);
     render(await page({ tab: "target-allocation" }));
 
-    expect(screen.getByText("No allocation synced yet")).toBeInTheDocument();
+    const emptyPanel = panel();
+
     expect(
-      screen.getByRole("button", { name: "Sync from Portfolio" }),
+      within(emptyPanel).getByText("No allocation synced yet"),
+    ).toBeInTheDocument();
+    expect(
+      within(emptyPanel).getByRole("button", { name: "Sync from Portfolio" }),
     ).toBeEnabled();
   });
 
   it("evaluates live-CMA blockers when unsynced targets introduce an unmapped category", async () => {
-    const [first, ...rest] = syncedTargets.categories;
-    vi.mocked(getHousehold).mockResolvedValue({ ...household, rateSet: "cma" });
+    const [first, ...rest] = slimTargets.categories;
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...householdWithSlimCma,
+      rateSet: "cma",
+    });
     vi.mocked(getPortfolioFeed).mockResolvedValue(
       feedOf(
         saved({
@@ -544,7 +716,7 @@ describe("Assumptions", () => {
                     value: 1000,
                   },
                 ]
-              : syncedTargets.categories,
+              : slimTargets.categories,
           portfolios: [],
         }),
       ),
@@ -552,9 +724,12 @@ describe("Assumptions", () => {
 
     render(await page({ tab: "target-allocation" }));
 
-    const button = screen.getByRole("button", { name: "Sync from Portfolio" });
+    const targetsPanel = panel();
+    const button = within(targetsPanel).getByRole("button", {
+      name: "Sync from Portfolio",
+    });
 
-    expect(screen.getByRole("note")).toHaveTextContent(
+    expect(within(targetsPanel).getByRole("note")).toHaveTextContent(
       "Portfolio file has unsynced changes",
     );
     expect(button).toBeDisabled();
@@ -577,6 +752,9 @@ describe("Assumptions", () => {
 
     render(await page());
 
+    const ratesPanel = panel();
+    const derived = worksheet("CMA-derived rates, worked out", ratesPanel);
+
     expect(
       within(screen.getByRole("banner")).getByText(
         "CMA-derived rates · BlackRock",
@@ -585,48 +763,48 @@ describe("Assumptions", () => {
     expect(screen.getAllByRole("heading", { level: 2 })[0]?.textContent).toBe(
       "The plan rate is 7.52% a\u00a0year, 4.44% in today's\u00a0money at 2.95% inflation.",
     );
-    expect(screen.getByRole("radio", { name: "From CMA" })).toBeChecked();
     expect(
-      screen.getByRole("region", { name: "CMA-derived rates" }),
+      within(ratesPanel).getByRole("radio", { name: "From CMA" }),
+    ).toBeChecked();
+    expect(
+      within(ratesPanel).getByRole("region", { name: "CMA-derived rates" }),
     ).toHaveTextContent("August 2026 CMA, data as of 30 Jun 2026");
-    expect(screen.getByRole("textbox", { name: "Fee drag" })).toHaveValue(
-      "0.20%",
-    );
-    expect(worksheet("CMA-derived rates, worked out")[0]).toStrictEqual([
+    expect(
+      within(ratesPanel).getByRole("textbox", { name: "Fee drag" }),
+    ).toHaveValue("0.20%");
+    expect(derived[0]).toStrictEqual([
       "Target weight",
       "80.00%",
       "20.00%",
       "100.00%",
     ]);
-    expect(worksheet("CMA-derived rates, worked out")[5]).toStrictEqual([
-      "Return",
-      "7.84%",
-      "4.25%",
-      "7.52%",
-    ]);
+    expect(derived[5]).toStrictEqual(["Return", "7.84%", "4.25%", "7.52%"]);
     expect(
-      screen.queryByRole("textbox", { name: "Stocks share" }),
+      within(ratesPanel).queryByRole("textbox", { name: "Stocks share" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("region", { name: "Inflation source" }),
+      within(ratesPanel).getByRole("region", { name: "Inflation source" }),
     ).toHaveTextContent("Sect. VI.ii");
   });
 
   // The household thirty days ago, with the same sources, so nothing has
   // moved the rates since.
   it("sets the CMA's rates beside the household's sources as they stood thirty days before", async () => {
-    vi.mocked(getHousehold).mockResolvedValue({ ...household, rateSet: "cma" });
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...householdWithSlimCma,
+      rateSet: "cma",
+    });
     vi.mocked(getSourcesDaysAgo).mockResolvedValue({
       savedOn: "2026-09-07",
       sources: {
         bny: null,
         bnyMappings: [],
-        cma: household.cma,
+        cma: householdWithSlimCma.cma,
         cmaMode: "blackrock",
         curve,
-        deductions: household.deductions,
-        mappings,
-        targets: syncedTargets,
+        deductions: householdWithSlimCma.deductions,
+        mappings: slimMappings,
+        targets: slimTargets,
       },
     });
 
@@ -634,15 +812,17 @@ describe("Assumptions", () => {
 
     expect(getSourcesDaysAgo).toHaveBeenCalledExactlyOnceWith(30);
     expect(
-      screen.getByRole("region", { name: "What moved since 7 Sep 2026" }),
+      within(panel()).getByRole("region", {
+        name: "What moved since 7 Sep 2026",
+      }),
     ).toHaveTextContent("Nothing has moved the rates since 7 Sep 2026.");
   });
 
   it("shows the active multi-house CMA mode in the header meta and passes BNY to SourceDates and the screen", async () => {
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
-      bny: { latest: bnyCma, previous: null },
-      bnyMappings,
+      ...householdWithSlimCma,
+      bny: { latest: slimBny, previous: null },
+      bnyMappings: slimBnyMappings,
       cmaMode: "average",
       rateSet: "cma",
     });
@@ -655,7 +835,7 @@ describe("Assumptions", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("region", { name: "Sources compared" }),
+      within(panel()).getByRole("region", { name: "Sources compared" }),
     ).toBeInTheDocument();
     expect(
       screen.getAllByRole("term").map((term) => term.textContent),

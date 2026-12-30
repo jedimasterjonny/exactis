@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Cma, CmaHouse, Mapping } from "@/data/cma";
@@ -32,6 +26,12 @@ const cash: Target = {
 
 // UK equity, which the reference maps onto UK large cap equities.
 const ukEquity = targets.categories[2];
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 // Each group of rows as read down: its row, its name, what its return
 // is, the return and its share,
@@ -189,17 +189,17 @@ describe("TargetTable", () => {
     fireEvent.change(selectOf("Short-dated gilts"), {
       target: { value: "UK large cap equities" },
     });
+    await flush();
 
-    await waitFor(() => {
-      expect(groups()[0]?.[0]).toStrictEqual([
-        "Stocks",
-        "Blended by target",
-        "8.047%",
-        "82.00%",
-      ]);
-    });
-    expect(groups()[0]?.at(-1)?.[0]).toBe("Short-dated gilts");
-    expect(groups()[1]?.[0]).toStrictEqual([
+    const movedGroups = groups();
+    expect(movedGroups[0]?.[0]).toStrictEqual([
+      "Stocks",
+      "Blended by target",
+      "8.047%",
+      "82.00%",
+    ]);
+    expect(movedGroups[0]?.at(-1)?.[0]).toBe("Short-dated gilts");
+    expect(movedGroups[1]?.[0]).toStrictEqual([
       "Bonds",
       "Blended by target",
       "4.548%",
@@ -207,12 +207,11 @@ describe("TargetTable", () => {
     ]);
 
     answer.resolve(saved(mappings));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
-      ).toBeInTheDocument();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
+    ).toBeInTheDocument();
   });
 
   it("leaves out a group with nothing in it, and gives a group asking for nothing no return", () => {
@@ -267,7 +266,7 @@ describe("TargetTable", () => {
   // A class carried into sterling from another currency says which, and
   // is chosen by its name alone.
   it("offers no class, then the latest vintage's classes under their sleeves' headings", () => {
-    renderTable();
+    renderTable({ categories: ukEquity === undefined ? [] : [ukEquity] });
 
     const select = selectOf("UK equity");
 
@@ -319,19 +318,15 @@ describe("TargetTable", () => {
   it("maps a category onto the class chosen, showing it and its return at once, and says so under a toast", async () => {
     const answer = Promise.withResolvers<Answer<readonly Mapping[]>>();
     vi.mocked(mapCategory).mockReturnValue(answer.promise);
-    renderTable();
-    // Held rather than found again at each look: finding it reads every
-    // row's role, which costs more than the slice React gives the redraw
-    // between looks, and so held the class back past the second.
+    renderTable({ categories: ukEquity === undefined ? [] : [ukEquity] });
     const select = selectOf("UK equity");
 
     fireEvent.change(select, {
       target: { value: "Global small cap equities" },
     });
+    await flush();
 
-    await waitFor(() => {
-      expect(select).toHaveValue("Global small cap equities");
-    });
+    expect(select).toHaveValue("Global small cap equities");
     expect(rowOf("UK equity")[3]).toHaveTextContent("7.991%");
     expect(mapCategory).toHaveBeenCalledExactlyOnceWith({
       asset: "Global small cap equities",
@@ -340,29 +335,26 @@ describe("TargetTable", () => {
     });
 
     answer.resolve(saved(mappings));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
-      ).toHaveAccessibleDescription("UK equity onto Global small cap equities");
-    });
-    await waitFor(() => {
-      expect(select).toHaveValue("UK large cap equities");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
+    ).toHaveAccessibleDescription("UK equity onto Global small cap equities");
+    expect(select).toHaveValue("UK large cap equities");
   });
 
   it("maps a category onto no class, flagging one that asks for a share", async () => {
     const answer = Promise.withResolvers<Answer<readonly Mapping[]>>();
     vi.mocked(mapCategory).mockReturnValue(answer.promise);
-    renderTable();
+    renderTable({ categories: ukEquity === undefined ? [] : [ukEquity] });
 
     fireEvent.change(selectOf("UK equity"), { target: { value: "" } });
+    await flush();
 
-    await waitFor(() => {
-      expect(selectOf("UK equity")).toHaveValue("");
-    });
-    expect(rowOf("UK equity")[3]).toHaveTextContent("—");
-    expect(rowOf("UK equity")[1]).toHaveTextContent("UK equityNo CMA class");
+    expect(selectOf("UK equity")).toHaveValue("");
+    const cells = rowOf("UK equity");
+    expect(cells[3]).toHaveTextContent("—");
+    expect(cells[1]).toHaveTextContent("UK equityNo CMA class");
     expect(mapCategory).toHaveBeenCalledExactlyOnceWith({
       asset: null,
       category: ukEquity?.id,
@@ -370,44 +362,38 @@ describe("TargetTable", () => {
     });
 
     answer.resolve(saved(mappings));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
-      ).toHaveAccessibleDescription("UK equity onto no class");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock CMA class saved" }),
+    ).toHaveAccessibleDescription("UK equity onto no class");
   });
 
   it("puts the class back and says why when the store refuses", async () => {
     vi.mocked(mapCategory).mockResolvedValue(
       refused("The latest CMA prices no UK cash"),
     );
-    renderTable();
+    renderTable({ categories: ukEquity === undefined ? [] : [ukEquity] });
 
     fireEvent.change(selectOf("UK equity"), { target: { value: "UK cash" } });
 
-    // Chosen, the row is drawn again in the bonds group with its class;
-    // refused, that row goes as the stocks group has it back. The row
-    // drawn is held and watched for going, since finding the row at
-    // each look reads every row's role, which costs more than the slice
-    // React gives the redraw between looks, and so held the class back
-    // past the second.
     const chosen = selectOf("UK equity");
 
     expect(chosen).toHaveValue("UK cash");
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BlackRock CMA class not saved" }),
-      ).toHaveAccessibleDescription("The latest CMA prices no UK cash");
-    });
-    await waitFor(() => {
-      expect(chosen).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock CMA class not saved" }),
+    ).toHaveAccessibleDescription("The latest CMA prices no UK cash");
+    expect(chosen).not.toBeInTheDocument();
     expect(selectOf("UK equity")).toHaveValue("UK large cap equities");
   });
 
   it("flags a category asking for a share with no class, in the caution tone", () => {
+    const shortGilts = targets.categories.find(
+      ({ name }) => name === "Short-dated gilts",
+    );
     renderTable({
+      categories: shortGilts === undefined ? [] : [shortGilts],
       mapped: mappings.filter(({ asset }) => asset !== "UK cash"),
     });
 
@@ -425,7 +411,8 @@ describe("TargetTable", () => {
   // nothing in the blend; it is flagged all the same, muted, since it
   // would keep the rates from being derived once it were given a share.
   it("flags a category asking for nothing with no class, muted", () => {
-    renderTable();
+    const ftseUsa = targets.categories.find(({ name }) => name === "FTSE USA");
+    renderTable({ categories: ftseUsa === undefined ? [] : [ftseUsa] });
 
     const [folded, name] = rowOf("FTSE USA");
     const badge = within(name ?? document.body).getByText("No CMA class");
@@ -441,16 +428,17 @@ describe("TargetTable", () => {
 
   it("keeps a class the vintage no longer prices, offered on its own, flagged and with no return", () => {
     renderTable({
+      categories: ukEquity === undefined ? [] : [ukEquity],
       mapped: [
-        ...mappings.filter(({ category }) => category !== ukEquity?.id),
         { asset: "Canada large cap equities", category: ukEquity?.id ?? "" },
       ],
     });
 
     const [, name, , rate] = rowOf("UK equity");
-    const [stale] = within(selectOf("UK equity")).getAllByRole("group");
+    const select = selectOf("UK equity");
+    const [stale] = within(select).getAllByRole("group");
 
-    expect(selectOf("UK equity")).toHaveValue("Canada large cap equities");
+    expect(select).toHaveValue("Canada large cap equities");
     expect(stale).toHaveAttribute("label", "Not in the August 2026 CMA");
     expect(within(stale ?? document.body).getAllByRole("option")).toHaveLength(
       1,
@@ -463,7 +451,10 @@ describe("TargetTable", () => {
   // Nothing can be chosen before a CMA is pulled, so nothing is flagged
   // for want of a class either.
   it("dashes the class and its return before a CMA is pulled", () => {
-    renderTable({ latest: null });
+    renderTable({
+      categories: ukEquity === undefined ? [] : [ukEquity],
+      latest: null,
+    });
 
     const [, name, mapped, rate] = rowOf("UK equity");
 
@@ -478,7 +469,10 @@ describe("TargetTable", () => {
   // so the flag is muted rather than in the caution tone that keeps the
   // rates from being derived.
   it("flags a category asking for something that no fund is assigned to, muted", () => {
-    renderTable();
+    const indexLinked = targets.categories.find(
+      ({ name }) => name === "Index-linked gilts",
+    );
+    renderTable({ categories: indexLinked === undefined ? [] : [indexLinked] });
 
     const [folded, name] = rowOf("Index-linked gilts");
     const flag = within(name ?? document.body).getByText("No fund assigned");
@@ -492,7 +486,16 @@ describe("TargetTable", () => {
   });
 
   it("mutes a target of nothing, and flags one that asks for nothing for its class alone", () => {
-    renderTable({ categories: [...targets.categories, cash] });
+    const ftseAllShare = targets.categories.find(
+      ({ name }) => name === "FTSE All-Share",
+    );
+    renderTable({
+      categories: [
+        ...(ftseAllShare === undefined ? [] : [ftseAllShare]),
+        ...(ukEquity === undefined ? [] : [ukEquity]),
+        cash,
+      ],
+    });
 
     const [foldedZero, , , , zero] = rowOf("FTSE All-Share");
     const [foldedHeld, , , , held] = rowOf("UK equity");
@@ -521,7 +524,10 @@ describe("TargetTable", () => {
   // The folded cell is drawn only while the table is narrow, and the
   // columns only while it is wide, so either reads the row once.
   it("folds each row into one cell with the name and target on its first line, and the class beneath", () => {
-    renderTable();
+    const globalAllCap = targets.categories[0];
+    renderTable({
+      categories: globalAllCap === undefined ? [] : [globalAllCap],
+    });
 
     const [folded, ...columns] = rowOf("FTSE Global All Cap ex-UK");
 
@@ -550,15 +556,14 @@ describe("TargetTable", () => {
       ({ name }) => name === "Short-dated gilts",
     );
     renderTable({
+      categories: [
+        ...(ukEquity === undefined ? [] : [ukEquity]),
+        ...(ftseAllShare === undefined ? [] : [ftseAllShare]),
+        ...(shortGilts === undefined ? [] : [shortGilts]),
+      ],
       house: "bny",
       latest: bnyCma,
       mapped: [
-        ...bnyMappings.filter(
-          ({ category }) =>
-            category !== ukEquity?.id &&
-            category !== ftseAllShare?.id &&
-            category !== shortGilts?.id,
-        ),
         { asset: "Retired BNY Class", category: ukEquity?.id ?? "" },
         // Positive-share conflict: BlackRock maps Short-dated gilts to
         // bonds while BNY maps it to stocks.
@@ -603,10 +608,9 @@ describe("TargetTable", () => {
       category: shortGilts?.id,
       house: "bny",
     });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BNY CMA class saved" }),
-      ).toHaveAccessibleDescription("Short-dated gilts onto UK Gilt 3-5 Year");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "BNY CMA class saved" }),
+    ).toHaveAccessibleDescription("Short-dated gilts onto UK Gilt 3-5 Year");
   });
 });

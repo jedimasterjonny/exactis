@@ -1,12 +1,6 @@
 import type { RenderResult } from "@testing-library/react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Cma, CmaHouse, CmaMode, Mapping } from "@/data/cma";
@@ -37,6 +31,20 @@ const syncedStatus: PortfolioTargetStatus = {
   kind: "synced",
   version: 3,
 };
+
+// A minimal 1-category target set for tests that exercise card chrome,
+// cautions, sync, or retargeting without inspecting the full 9-category
+// fixture table.
+const compactTargets: Targets = {
+  ...targets,
+  categories: targets.categories.slice(2, 3),
+};
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 // The card over the props given, defaulting to synced household targets
 // with August's CMA and the reference's mappings.
@@ -97,7 +105,7 @@ async function retargetWith(fund = "LifeStrategy 80% Equity"): Promise<void> {
 
 describe("TargetAllocation", () => {
   it("heads the card as the screen's third section, shows the synced provenance footer, and renders no file picker, download link, caution, or sync button when synced", () => {
-    renderCard();
+    renderCard({ targets: compactTargets });
 
     const card = screen.getByRole("region", { name: "Target allocation" });
     const provenance = within(card).getByRole("paragraph");
@@ -150,6 +158,7 @@ describe("TargetAllocation", () => {
         kind: "retargeted",
         version: 4,
       },
+      targets: compactTargets,
     });
 
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
@@ -194,7 +203,10 @@ describe("TargetAllocation", () => {
   });
 
   it("shows a legacy upload caution above the card and ties disabled Retarget to it when household targets exist without an uploaded file", () => {
-    renderCard({ portfolioStatus: { kind: "missing" } });
+    renderCard({
+      portfolioStatus: { kind: "missing" },
+      targets: compactTargets,
+    });
 
     const note = screen.getByRole("note");
     const retarget = screen.getByRole("button", {
@@ -222,6 +234,7 @@ describe("TargetAllocation", () => {
     renderCard({
       branch: "Retire early",
       portfolioStatus: { kind: "missing" },
+      targets: compactTargets,
     });
 
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
@@ -231,11 +244,10 @@ describe("TargetAllocation", () => {
     ).toBeEnabled();
 
     await retargetWith();
+    await flush();
 
-    await waitFor(() => {
-      expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
-        on: "Retire early",
-      });
+    expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
+      on: "Retire early",
     });
   });
 
@@ -246,6 +258,7 @@ describe("TargetAllocation", () => {
         kind: "refused",
         reason: "The file has no Asset Allocation taxonomy, only none",
       },
+      targets: compactTargets,
     });
 
     const note = screen.getByRole("note");
@@ -418,6 +431,7 @@ describe("TargetAllocation", () => {
         kind: "unsynced",
         version: 4,
       },
+      targets: compactTargets,
     });
 
     const note = screen.getByRole("note");
@@ -431,10 +445,9 @@ describe("TargetAllocation", () => {
     expect(button).toHaveClass("border-border");
 
     fireEvent.click(button);
+    await flush();
 
-    await waitFor(() => {
-      expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
-    });
+    expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
   });
 
   it("shows scenario-specific copy and passes the scenario branch when syncing in a scenario", async () => {
@@ -448,6 +461,7 @@ describe("TargetAllocation", () => {
         kind: "unsynced",
         version: 4,
       },
+      targets: compactTargets,
     });
 
     const note = screen.getByRole("note");
@@ -462,12 +476,11 @@ describe("TargetAllocation", () => {
     expect(button).toBeEnabled();
 
     fireEvent.click(button);
+    await flush();
 
-    await waitFor(() => {
-      expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(
-        "Retire early",
-      );
-    });
+    expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(
+      "Retire early",
+    );
   });
 
   it("disables Sync from Portfolio and ties it to the blocker caution when live CMA rates prevent syncing", () => {
@@ -480,6 +493,7 @@ describe("TargetAllocation", () => {
         kind: "unsynced",
         version: 4,
       },
+      targets: compactTargets,
     });
 
     const note = screen.getByRole("note");
@@ -496,18 +510,17 @@ describe("TargetAllocation", () => {
   it("retargets the household portfolio file in place on the server, holds busy while running, and reports the effective split", async () => {
     const answer = Promise.withResolvers<RetargetAnswer>();
     vi.mocked(retargetFromLifeStrategy).mockReturnValue(answer.promise);
-    renderCard();
+    renderCard({ targets: compactTargets });
     const button = screen.getByRole("button", {
       name: "Retarget from LifeStrategy",
     });
 
     await retargetWith();
+    await flush();
 
-    await waitFor(() => {
-      expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
-        afterVersion: 3,
-        on: null,
-      });
+    expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
+      afterVersion: 3,
+      on: null,
     });
     expect(button).toHaveAttribute("aria-busy", "true");
 
@@ -520,14 +533,13 @@ describe("TargetAllocation", () => {
         version: 4,
       }),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Target allocation retargeted" }),
-      ).toHaveAccessibleDescription(
-        "LifeStrategy 80% Equity as at 31 Aug 2026, at 70% equity and 30% bonds",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Target allocation retargeted" }),
+    ).toHaveAccessibleDescription(
+      "LifeStrategy 80% Equity as at 31 Aug 2026, at 70% equity and 30% bonds",
+    );
   });
 
   it("surfaces syncWarning when retargeting saves the portfolio file but household auto-sync warns", async () => {
@@ -542,17 +554,16 @@ describe("TargetAllocation", () => {
         version: 4,
       }),
     );
-    renderCard({ split: null });
+    renderCard({ split: null, targets: compactTargets });
 
     await retargetWith();
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Target allocation retargeted" }),
-      ).toHaveAccessibleDescription(
-        "LifeStrategy 80% Equity as at 31 Aug 2026, at 80% equity and 20% bonds. Targets not synced: The household changed while this was being saved, so nothing was",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Target allocation retargeted" }),
+    ).toHaveAccessibleDescription(
+      "LifeStrategy 80% Equity as at 31 Aug 2026, at 80% equity and 20% bonds. Targets not synced: The household changed while this was being saved, so nothing was",
+    );
   });
 
   it("retargets in a scenario without sending afterVersion and notes that it applies to the scenario only", async () => {
@@ -563,14 +574,17 @@ describe("TargetAllocation", () => {
         split: { stocks: 0.7 },
       }),
     );
-    renderCard({ branch: "Retire early", portfolioStatus: syncedStatus });
+    renderCard({
+      branch: "Retire early",
+      portfolioStatus: syncedStatus,
+      targets: compactTargets,
+    });
 
     await retargetWith();
+    await flush();
 
-    await waitFor(() => {
-      expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
-        on: "Retire early",
-      });
+    expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9244", {
+      on: "Retire early",
     });
     expect(
       screen.getByRole("dialog", { name: "Target allocation retargeted" }),
@@ -583,7 +597,7 @@ describe("TargetAllocation", () => {
   // plan's split, and LifeStrategy 100% Equity, holding no bonds, says
   // it sets aside the 30% the plan holds in them.
   it("offers each fund of the range, saying the split it would be laid at, and flags one holding no bonds while the plan holds some", async () => {
-    renderCard();
+    renderCard({ targets: compactTargets });
 
     fireEvent.click(
       screen.getByRole("button", { name: "Retarget from LifeStrategy" }),
@@ -607,7 +621,7 @@ describe("TargetAllocation", () => {
   // laid at its own, and retargeting moves the plan with it, so there is
   // nothing to flag.
   it("offers each fund at its own split, flagging nothing, while the plan's split is the target allocation's own", async () => {
-    renderCard({ split: null });
+    renderCard({ split: null, targets: compactTargets });
 
     fireEvent.click(
       screen.getByRole("button", { name: "Retarget from LifeStrategy" }),
@@ -622,7 +636,7 @@ describe("TargetAllocation", () => {
   });
 
   it("flags nothing while the plan holds no bonds either", async () => {
-    renderCard({ split: { stocks: 1 } });
+    renderCard({ split: { stocks: 1 }, targets: compactTargets });
 
     fireEvent.click(
       screen.getByRole("button", { name: "Retarget from LifeStrategy" }),
@@ -646,17 +660,16 @@ describe("TargetAllocation", () => {
         version: 4,
       }),
     );
-    renderCard();
+    renderCard({ targets: compactTargets });
 
     await retargetWith("LifeStrategy 100% Equity");
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Target allocation retargeted" }),
-      ).toHaveAccessibleDescription(
-        "LifeStrategy 100% Equity as at 31 Aug 2026, at 100% equity and 0% bonds. Holds no bonds; the plan holds 30% now",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Target allocation retargeted" }),
+    ).toHaveAccessibleDescription(
+      "LifeStrategy 100% Equity as at 31 Aug 2026, at 100% equity and 0% bonds. Holds no bonds; the plan holds 30% now",
+    );
     expect(retargetFromLifeStrategy).toHaveBeenCalledExactlyOnceWith("9232", {
       afterVersion: 3,
       on: null,
@@ -667,17 +680,16 @@ describe("TargetAllocation", () => {
     vi.mocked(retargetFromLifeStrategy).mockResolvedValue(
       refused("Vanguard did not send what LifeStrategy 80% Equity holds"),
     );
-    renderCard();
+    renderCard({ targets: compactTargets });
 
     await retargetWith();
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Allocation not retargeted" }),
-      ).toHaveAccessibleDescription(
-        "Vanguard did not send what LifeStrategy 80% Equity holds",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "Allocation not retargeted" }),
+    ).toHaveAccessibleDescription(
+      "Vanguard did not send what LifeStrategy 80% Equity holds",
+    );
   });
 
   // FTSE USA has no class in the reference, and its name
@@ -685,27 +697,29 @@ describe("TargetAllocation", () => {
   it("offers to map by name the categories it has a class for, holding while it maps, and says how many it mapped", async () => {
     const answer = Promise.withResolvers<Answer<readonly Mapping[]>>();
     vi.mocked(mapByName).mockReturnValue(answer.promise);
-    renderCard();
+    const ftseUsa = targets.categories.find(({ name }) => name === "FTSE USA");
+    renderCard({
+      targets: {
+        ...targets,
+        categories: ftseUsa === undefined ? [] : [ftseUsa],
+      },
+    });
     const map = screen.getByRole("button", { name: "Map 1 by name" });
 
     fireEvent.click(map);
+    await flush();
 
     expect(mapByName).toHaveBeenCalledExactlyOnceWith("blackrock");
-    await waitFor(() => {
-      expect(map).toHaveAttribute("aria-busy", "true");
-    });
+    expect(map).toHaveAttribute("aria-busy", "true");
 
     answer.resolve(
       saved([{ asset: "US large cap equities", category: "north-america" }]),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", {
-          name: "BlackRock classes mapped by name",
-        }),
-      ).toHaveAccessibleDescription("1 category mapped");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock classes mapped by name" }),
+    ).toHaveAccessibleDescription("1 category mapped");
   });
 
   // Short-dated gilts is the one category of the reference the table
@@ -715,41 +729,37 @@ describe("TargetAllocation", () => {
     renderCard({ mappings: [] });
 
     fireEvent.click(screen.getByRole("button", { name: "Map 8 by name" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", {
-          name: "BlackRock classes mapped by name",
-        }),
-      ).toHaveAccessibleDescription("8 categories mapped");
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock classes mapped by name" }),
+    ).toHaveAccessibleDescription("8 categories mapped");
   });
 
   it("says why when mapping by name is refused", async () => {
     vi.mocked(mapByName).mockResolvedValue(
       refused("No category without a class has one suggested"),
     );
-    renderCard();
+    const ftseUsa = targets.categories.find(({ name }) => name === "FTSE USA");
+    renderCard({
+      targets: {
+        ...targets,
+        categories: ftseUsa === undefined ? [] : [ftseUsa],
+      },
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Map 1 by name" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BlackRock classes not mapped" }),
-      ).toHaveAccessibleDescription(
-        "No category without a class has one suggested",
-      );
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BlackRock classes not mapped" }),
+    ).toHaveAccessibleDescription(
+      "No category without a class has one suggested",
+    );
   });
 
   it("offers no mapping by name with nothing to map, no CMA or no allocation", () => {
-    const ftseUsa = targets.categories.find(({ name }) => name === "FTSE USA");
-    const { rerender } = renderCard({
-      mappings: [
-        ...mappings,
-        { asset: "US large cap equities", category: ftseUsa?.id ?? "" },
-      ],
-    });
+    const { rerender } = renderCard({ targets: compactTargets });
 
     expect(
       screen.queryByRole("button", { name: /by name$/ }),
@@ -763,7 +773,7 @@ describe("TargetAllocation", () => {
         onPickHouse={vi.fn<(house: CmaHouse) => void>()}
         portfolioStatus={syncedStatus}
         split={split}
-        targets={targets}
+        targets={compactTargets}
       />,
     );
 
@@ -833,12 +843,11 @@ describe("TargetAllocation", () => {
 
     // Map by name targets BNY and raises a BNY toast.
     fireEvent.click(screen.getByRole("button", { name: /^Map \d+ by name$/ }));
+    await flush();
     expect(mapByName).toHaveBeenCalledExactlyOnceWith("bny");
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "BNY classes mapped by name" }),
-      ).toBeInTheDocument();
-    });
+    expect(
+      screen.getByRole("dialog", { name: "BNY classes mapped by name" }),
+    ).toBeInTheDocument();
 
     // Clicking BlackRock delegates to onPickHouse.
     fireEvent.click(

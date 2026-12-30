@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Allocation, Rates } from "@/data/rates";
@@ -16,6 +16,12 @@ import { CustomRates } from "./custom-rates";
 
 // The worksheet's name.
 const sheet = "Custom rates, worked out";
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 // The design's rates typed by hand and four fifths in stocks, with what
 // is given in their place. A save reports through the toast manager,
@@ -41,23 +47,22 @@ describe("CustomRates", () => {
   // would give 5.00%, 1.50% and 4.30%.
   it("shows each rate and the split as typed, and works them out as the CMA's are", () => {
     renderRates();
+    const stocksGrowth = field("Stocks growth");
+    const dividendYield = field("Dividend yield");
+    const bondsGrowth = field("Bonds growth");
+    const inflation = field("Inflation");
+    const stocksShare = field("Stocks share");
 
-    expect(field("Stocks growth")).toHaveValue("5.95%");
-    expect(field("Dividend yield")).toHaveValue("2.00%");
-    expect(field("Bonds growth")).toHaveValue("4.45%");
-    expect(field("Inflation")).toHaveValue("2.95%");
-    expect(field("Stocks share")).toHaveValue("80.00%");
-    expect(field("Stocks growth")).toHaveAccessibleDescription("After fees");
-    expect(field("Bonds growth")).toHaveAccessibleDescription("After fees");
-    expect(field("Dividend yield")).toHaveAccessibleDescription(
-      "Added to growth",
-    );
-    expect(field("Inflation")).toHaveAccessibleDescription(
-      "Overrides the BoE curve",
-    );
-    expect(field("Stocks share")).toHaveAccessibleDescription(
-      "The rest in bonds",
-    );
+    expect(stocksGrowth).toHaveValue("5.95%");
+    expect(dividendYield).toHaveValue("2.00%");
+    expect(bondsGrowth).toHaveValue("4.45%");
+    expect(inflation).toHaveValue("2.95%");
+    expect(stocksShare).toHaveValue("80.00%");
+    expect(stocksGrowth).toHaveAccessibleDescription("After fees");
+    expect(bondsGrowth).toHaveAccessibleDescription("After fees");
+    expect(dividendYield).toHaveAccessibleDescription("Added to growth");
+    expect(inflation).toHaveAccessibleDescription("Overrides the BoE curve");
+    expect(stocksShare).toHaveAccessibleDescription("The rest in bonds");
     expect(worksheet(sheet)).toStrictEqual([
       ["Weight", "80.00%", "20.00%", "100.00%"],
       ["Return", "7.95%", "4.45%", "7.25%"],
@@ -78,38 +83,31 @@ describe("CustomRates", () => {
     const answer = Promise.withResolvers<Answer<Rates>>();
     vi.mocked(saveRates).mockReturnValue(answer.promise);
     renderRates();
+    const stocksGrowth = field("Stocks growth");
 
-    commit(field("Stocks growth"), "6.45");
+    commit(stocksGrowth, "6.45");
 
-    await waitFor(() => {
-      expect(worksheet(sheet)[1]).toStrictEqual([
-        "Return",
-        "8.45%",
-        "4.45%",
-        "7.65%",
-      ]);
-    });
-    expect(worksheet(sheet)[4]).toStrictEqual([
+    await flush();
+    const updated = worksheet(sheet);
+    expect(updated[1]).toStrictEqual(["Return", "8.45%", "4.45%", "7.65%"]);
+    expect(updated[4]).toStrictEqual([
       "Real return",
       "5.34%",
       "1.46%",
       "4.57%",
     ]);
-    expect(field("Stocks growth")).toHaveValue("6.45%");
+    expect(stocksGrowth).toHaveValue("6.45%");
     expect(saveRates).toHaveBeenCalledExactlyOnceWith({ stocks: 0.0645 });
 
     answer.resolve(saved({ ...rates, stocks: 0.0645 }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Rates saved" }),
-      ).toHaveAccessibleDescription(
-        "Stocks 8.45% · bonds 4.45% · inflation 2.95%",
-      );
-    });
-    await waitFor(() => {
-      expect(worksheet(sheet)[1]?.[1]).toBe("7.95%");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Rates saved" }),
+    ).toHaveAccessibleDescription(
+      "Stocks 8.45% · bonds 4.45% · inflation 2.95%",
+    );
+    expect(worksheet(sheet)[1]?.[1]).toBe("7.95%");
   });
 
   it.each([
@@ -126,20 +124,20 @@ describe("CustomRates", () => {
       commit(field(name), typed);
 
       expect(saveRates).toHaveBeenCalledExactlyOnceWith(patch);
-      await waitFor(() => {
-        expect(
-          screen.getByRole("dialog", { name: "Rates saved" }),
-        ).toBeInTheDocument();
-      });
+      await flush();
+      expect(
+        screen.getByRole("dialog", { name: "Rates saved" }),
+      ).toBeInTheDocument();
     },
   );
 
   it("sends nothing for a rate typed back to what it was", () => {
     renderRates();
+    const bondsGrowth = field("Bonds growth");
 
-    commit(field("Bonds growth"), "4.45");
+    commit(bondsGrowth, "4.45");
 
-    expect(field("Bonds growth")).toHaveValue("4.45%");
+    expect(bondsGrowth).toHaveValue("4.45%");
     expect(saveRates).not.toHaveBeenCalled();
   });
 
@@ -147,11 +145,12 @@ describe("CustomRates", () => {
   // field commits 3.05% as the focus leaves it, typed or not.
   it("sends nothing for a rate the focus only passed through, however finely it is kept", () => {
     renderRates({ rates: { ...rates, inflation: 0.030459 } });
+    const inflation = field("Inflation");
 
-    fireEvent.focus(field("Inflation"));
-    fireEvent.blur(field("Inflation"));
+    fireEvent.focus(inflation);
+    fireEvent.blur(inflation);
 
-    expect(field("Inflation")).toHaveValue("3.05%");
+    expect(inflation).toHaveValue("3.05%");
     expect(saveRates).not.toHaveBeenCalled();
   });
 
@@ -160,18 +159,16 @@ describe("CustomRates", () => {
       refused("A dividend yield is nothing or more"),
     );
     renderRates();
+    const inflation = field("Inflation");
 
-    commit(field("Inflation"), "3.1");
+    commit(inflation, "3.1");
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Rates not saved" }),
-      ).toHaveAccessibleDescription("A dividend yield is nothing or more");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Rates not saved" }),
+    ).toHaveAccessibleDescription("A dividend yield is nothing or more");
     expect(saveRates).toHaveBeenCalledExactlyOnceWith({ inflation: 0.031 });
-    await waitFor(() => {
-      expect(field("Inflation")).toHaveValue("2.95%");
-    });
+    expect(inflation).toHaveValue("2.95%");
   });
 
   // Three fifths at 7.95% and two at 4.45% make 6.55%, 3.50% real, made
@@ -185,27 +182,23 @@ describe("CustomRates", () => {
 
     commit(field("Stocks share"), "60");
 
-    await waitFor(() => {
-      expect(worksheet(sheet)).toStrictEqual([
-        ["Weight", "60.00%", "40.00%", "100.00%"],
-        ["Return", "7.95%", "4.45%", "6.55%"],
-        ["Growth", "5.95%", "4.45%", "5.35%"],
-        ["Dividend yield", "2.00%", "—", "1.20%"],
-        ["Real return", "4.86%", "1.46%", "3.50%"],
-      ]);
-    });
+    await flush();
+    expect(worksheet(sheet)).toStrictEqual([
+      ["Weight", "60.00%", "40.00%", "100.00%"],
+      ["Return", "7.95%", "4.45%", "6.55%"],
+      ["Growth", "5.95%", "4.45%", "5.35%"],
+      ["Dividend yield", "2.00%", "—", "1.20%"],
+      ["Real return", "4.86%", "1.46%", "3.50%"],
+    ]);
     expect(saveAllocation).toHaveBeenCalledExactlyOnceWith({ stocks: 0.6 });
 
     answer.resolve(saved({ stocks: 0.6 }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Allocation saved" }),
-      ).toHaveAccessibleDescription("60.00% in stocks, 40.00% in bonds");
-    });
-    await waitFor(() => {
-      expect(worksheet(sheet)[1]?.[3]).toBe("7.25%");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Allocation saved" }),
+    ).toHaveAccessibleDescription("60.00% in stocks, 40.00% in bonds");
+    expect(worksheet(sheet)[1]?.[3]).toBe("7.25%");
   });
 
   it("holds the share between none of the savings and all of them", async () => {
@@ -215,22 +208,20 @@ describe("CustomRates", () => {
     commit(field("Stocks share"), "120");
 
     expect(saveAllocation).toHaveBeenCalledExactlyOnceWith({ stocks: 1 });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Allocation saved" }),
-      ).toBeInTheDocument();
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Allocation saved" }),
+    ).toBeInTheDocument();
   });
 
   // The glide path holds 85/15 now: four fifths of nothing typed here.
   it("shows the split the glide path holds now read-only, saying so, while it sets one", () => {
     renderRates({ allocation: { stocks: 0.85 }, hasGlide: true });
+    const stocksShare = field("Stocks share");
 
-    expect(field("Stocks share")).toHaveAttribute("readonly");
-    expect(field("Stocks share")).toHaveValue("85.00%");
-    expect(field("Stocks share")).toHaveAccessibleDescription(
-      "Set by the glide path",
-    );
+    expect(stocksShare).toHaveAttribute("readonly");
+    expect(stocksShare).toHaveValue("85.00%");
+    expect(stocksShare).toHaveAccessibleDescription("Set by the glide path");
   });
 
   it("sends nothing for a share typed back to what it was", () => {
@@ -248,18 +239,16 @@ describe("CustomRates", () => {
       ),
     );
     renderRates();
+    const stocksShare = field("Stocks share");
 
-    commit(field("Stocks share"), "50");
+    commit(stocksShare, "50");
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Allocation not saved" }),
-      ).toHaveAccessibleDescription(
-        "The household changed while this was being saved, so nothing was",
-      );
-    });
-    await waitFor(() => {
-      expect(field("Stocks share")).toHaveValue("80.00%");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Allocation not saved" }),
+    ).toHaveAccessibleDescription(
+      "The household changed while this was being saved, so nothing was",
+    );
+    expect(stocksShare).toHaveValue("80.00%");
   });
 });

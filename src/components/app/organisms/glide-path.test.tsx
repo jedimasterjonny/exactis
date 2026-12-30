@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Anchor } from "@/data/rates";
 
@@ -15,6 +15,7 @@ import { retiring } from "@/data/income.fixture";
 import { refused, saved } from "@/lib/answer";
 import { commit, field } from "@/test/dom";
 
+import { GlideChart } from "./glide-chart";
 import { GlidePath } from "./glide-path";
 
 // Fifteen points of bonds at 52, which falls in 2044, and 40 at 60, in 2052.
@@ -34,7 +35,12 @@ function renderPath(anchors: readonly Anchor[] = glide): void {
 }
 
 describe("GlidePath", () => {
+  beforeEach(() => {
+    vi.mocked(GlideChart).mockReturnValue(<></>);
+  });
+
   it("draws the glide path and lists its anchors, each with a pencil and a bin", () => {
+    vi.mocked(GlideChart).mockRestore();
     renderPath();
 
     const section = screen.getByRole("region", { name: "Glide path" });
