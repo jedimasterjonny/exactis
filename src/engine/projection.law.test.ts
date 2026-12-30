@@ -300,11 +300,11 @@ function givenUpIn(lines: readonly IncomeLine[], at: Month): number {
 }
 
 // The gross a pension draw must be for its net to be `net`, found by
-// halving the gap two hundred times.
+// halving the gap sixty times.
 function grossFor(net: number, below: number, allowance: number): number {
   let low = 0;
   let high = net * 3 + 1;
-  for (let step = 0; step < 200; step += 1) {
+  for (let step = 0; step < 60; step += 1) {
     const middle = (low + high) / 2;
     if (netFor(middle, below, allowance) < net) {
       low = middle;
