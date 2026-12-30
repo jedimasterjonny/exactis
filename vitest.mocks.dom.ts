@@ -152,6 +152,7 @@ cachedSpy("@/components/app/organisms/futures-wall");
 cachedSpy("@/components/app/organisms/glide-chart");
 cachedSpy("@/components/app/organisms/performance-chart");
 cachedSpy("@/components/app/organisms/projection-chart");
+cachedSpy("@/components/app/organisms/track-record");
 cachedSpy("@/engine/projection");
 cachedSpy("@/hooks/use-futures");
 cachedSpy("@/lib/landed");
