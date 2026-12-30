@@ -28,11 +28,6 @@ import { bySlot, commit, openEntry, openRow, pressRow } from "@/test/dom";
 
 import { IncomeSchedule } from "./income-schedule";
 
-vi.mock("@/actions/schedule", () => ({
-  removeIncomeLine: vi.fn(),
-  saveIncomeLine: vi.fn(),
-}));
-
 const [salary] = incomeLines;
 
 // The salary as its dialog holds it, less the id a save is sent beside.

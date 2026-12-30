@@ -19,8 +19,6 @@ import { commit } from "@/test/dom";
 
 import { PlanAssumptions } from "./plan-assumptions";
 
-vi.mock("@/actions/plan", () => ({ saveAges: vi.fn(), saveDrawdown: vi.fn() }));
-
 // The assumptions on the plan given or the fixture's retiring one,
 // which runs from 2026, when its owner born in 1992 is 34, to 2083,
 // when they are 91, and retires them at 61 within it. A save reports

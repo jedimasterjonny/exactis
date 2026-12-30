@@ -24,15 +24,6 @@ import { commit, field, worksheet } from "@/test/dom";
 
 import { RateSet } from "./rate-set";
 
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-vi.mock("@/actions/plan", () => ({
-  saveAllocation: vi.fn(),
-  saveCmaMode: vi.fn(),
-  saveDeductions: vi.fn(),
-  saveRates: vi.fn(),
-  saveRateSet: vi.fn(),
-}));
-
 // A vintage of the month given, each class returning what August's does
 // and the fraction given on top.
 function shifted(by: number, month: number): Cma {

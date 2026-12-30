@@ -14,11 +14,6 @@ import { commit, field, worksheet } from "@/test/dom";
 
 import { CustomRates } from "./custom-rates";
 
-vi.mock("@/actions/plan", () => ({
-  saveAllocation: vi.fn(),
-  saveRates: vi.fn(),
-}));
-
 // The worksheet's name.
 const sheet = "Custom rates, worked out";
 

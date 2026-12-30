@@ -33,7 +33,8 @@ git diff --quiet --no-renames "$base" HEAD -- . \
   ':!src/backup' ':!Dockerfile.backup' ':!Dockerfile.backup.dockerignore' \
   ':!eslint.config.mjs' ':!knip.json' ':!lint-staged.config.mts' \
   ':!commitlint.config.mjs' ':!vitest.setup.ts' ':!vitest.config.mts' \
-  ':!vitest.e2e.config.mts' ':!renovate.json' \
+  ':!vitest.e2e.config.mts' ':!vitest.mocks.dom.ts' ':!vitest.mocks.node.ts' \
+  ':!renovate.json' \
   ':!components.json' ':!.prettierrc.json' ':!.prettierignore' \
   ':!.gitattributes' ':!.gitignore' ':!.node-version' ':!.mcp.json' \
   ':!.env.example' ':!package.json' ':!bun.lock' || exit 1

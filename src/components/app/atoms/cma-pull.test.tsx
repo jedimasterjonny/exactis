@@ -11,8 +11,6 @@ import { refused, saved } from "@/lib/answer";
 
 import { CmaPull } from "./cma-pull";
 
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-
 describe("CmaPull", () => {
   it("pulls BlackRock's workbook, holding while it is on its way, and says what it pulled", async () => {
     const answer = Promise.withResolvers<Answer<Cma>>();

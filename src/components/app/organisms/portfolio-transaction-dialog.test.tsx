@@ -19,11 +19,6 @@ import { commit } from "@/test/dom";
 
 import { PortfolioTransactionDialog } from "./portfolio-transaction-dialog";
 
-vi.mock("@/actions/portfolio", () => ({
-  addPortfolioTransaction: vi.fn(),
-  editPortfolioTransaction: vi.fn(),
-}));
-
 const securitiesAccounts: readonly SecuritiesAccount[] = [
   {
     holdingsCount: 1,

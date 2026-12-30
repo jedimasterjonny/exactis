@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useRouter } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Kept } from "@/data/household";
@@ -37,37 +38,7 @@ import { bySlot } from "@/test/dom";
 import { CloseScreen } from "./close-screen";
 import Close, { metadata } from "./page";
 
-const replace = vi.hoisted(() => vi.fn());
-
-vi.mock("@/store/household", () => ({
-  getClosesBack: vi.fn(),
-  getHousehold: vi.fn(),
-  getOpened: vi.fn(),
-  getSinceClose: vi.fn(),
-}));
-vi.mock("@/store/portfolio", () => ({ getPortfolioFeed: vi.fn() }));
-vi.mock("@/actions/accounts", () => ({ closeBalances: vi.fn() }));
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-vi.mock("@/actions/house-prices", () => ({ pullHousePrices: vi.fn() }));
-vi.mock("@/actions/inflation", () => ({ pullCurve: vi.fn() }));
-vi.mock("@/actions/targets", () => ({ syncTargetsFromPortfolio: vi.fn() }));
-// The reading stood in for, and the band it is named by kept as it is,
-// since the screen says it.
-vi.mock(import("@/lib/landed"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  landedSince: vi.fn(),
-}));
-// The walks and the standing now stood in for, and the names of what
-// they walk kept as they are, since the screen says them.
-vi.mock(import("@/lib/moved"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  movedOver: vi.fn(),
-  movedSince: vi.fn(),
-  standingOf: vi.fn(),
-}));
-vi.mock("next/navigation", () => ({
-  useRouter: (): { readonly replace: typeof replace } => ({ replace }),
-}));
+const replace = vi.fn<ReturnType<typeof useRouter>["replace"]>();
 
 // The stored owned portfolio feed shape returned by getPortfolioFeed.
 type OwnedFeed = NonNullable<Awaited<ReturnType<typeof getPortfolioFeed>>>;
@@ -353,6 +324,7 @@ function withUnmappedCategory(
 
 describe("Close", () => {
   beforeEach(() => {
+    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
     vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
     vi.mocked(movedSince).mockReturnValue(moved);
     vi.mocked(landedSince).mockReturnValue({ landed: null, passed: [] });
@@ -1402,6 +1374,7 @@ describe("Where the invested balances landed", () => {
   }
 
   beforeEach(() => {
+    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
     vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
     vi.mocked(movedSince).mockReturnValue(moved);
     vi.mocked(standingOf).mockReturnValue(atSixtyOne);
@@ -1657,6 +1630,7 @@ describe("Track record", () => {
   }
 
   beforeEach(() => {
+    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
     vi.mocked(getPortfolioFeed).mockResolvedValue(feedOf());
     vi.mocked(movedSince).mockReturnValue(moved);
   });

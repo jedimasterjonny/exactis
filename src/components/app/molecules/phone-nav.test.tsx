@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { usePathname } from "next/navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { signOut } from "@/actions/auth";
@@ -14,13 +15,6 @@ import { Sidebar, SidebarProvider } from "@/components/kit/sidebar";
 import { bySlot, stubViewport } from "@/test/dom";
 
 import { PhoneNav } from "./phone-nav";
-
-const pathname = vi.hoisted(() => ({ current: "/" }));
-
-vi.mock("next/navigation", () => ({
-  usePathname: (): string => pathname.current,
-}));
-vi.mock("@/actions/auth", () => ({ signOut: vi.fn() }));
 
 // Whether last month is still to be closed, as reads already answered,
 // each marked the way React marks a promise it has seen settle, so the
@@ -39,7 +33,7 @@ const due = Object.assign(Promise.resolve(true), {
 // month to be closed or not.
 function barOn(current: string, isDue: Promise<boolean>): HTMLElement {
   stubViewport(390);
-  pathname.current = current;
+  vi.mocked(usePathname).mockReturnValue(current);
   render(<Frame isDue={isDue} />);
   return screen.getByRole("navigation", { name: "Tab bar" });
 }
@@ -149,10 +143,10 @@ describe("PhoneNav", () => {
   // it moves to, until the list is taken away.
   it("draws More's list afresh on a move to another screen", () => {
     stubViewport(390);
-    pathname.current = "/accounts";
+    vi.mocked(usePathname).mockReturnValue("/accounts");
     const { rerender } = render(<Frame isDue={closed} />);
     const before = moreScreens();
-    pathname.current = "/plan";
+    vi.mocked(usePathname).mockReturnValue("/plan");
     rerender(<Frame isDue={closed} />);
 
     expect(moreScreens()).not.toBe(before);
@@ -296,7 +290,7 @@ describe("PhoneNav", () => {
   // in the sheet chose; a draw on the same screen leaves it open.
   it("closes the sheet when the screen moves under it, and leaves it open while it does not", async () => {
     stubViewport(390);
-    pathname.current = "/";
+    vi.mocked(usePathname).mockReturnValue("/");
     const { rerender } = render(<Frame isDue={closed} />);
     fireEvent.click(screen.getByRole("button", { name: "More" }));
 
@@ -308,7 +302,7 @@ describe("PhoneNav", () => {
 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
-    pathname.current = "/progress";
+    vi.mocked(usePathname).mockReturnValue("/progress");
     rerender(<Frame isDue={closed} />);
 
     await waitFor(() => {

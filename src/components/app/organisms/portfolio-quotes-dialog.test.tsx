@@ -15,11 +15,6 @@ import { commit } from "@/test/dom";
 
 import { PortfolioQuotesDialog } from "./portfolio-quotes-dialog";
 
-vi.mock("@/actions/portfolio", () => ({
-  fetchPortfolioQuotes: vi.fn(),
-  updatePortfolioQuotes: vi.fn(),
-}));
-
 const unpricedA: Holding = {
   currency: "GBP",
   gbpRate: 1,

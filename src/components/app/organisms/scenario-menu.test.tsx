@@ -5,7 +5,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { useRouter } from "next/navigation";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Scenarios } from "@/store/household";
 
@@ -21,17 +22,7 @@ import { field, openDialog } from "@/test/dom";
 
 import { ScenarioMenu } from "./scenario-menu";
 
-const push = vi.hoisted(() => vi.fn());
-
-vi.mock("@/actions/scenarios", () => ({
-  createScenario: vi.fn(),
-  deleteScenario: vi.fn(),
-  enterScenario: vi.fn(),
-  leaveScenario: vi.fn(),
-}));
-vi.mock("next/navigation", () => ({
-  useRouter: (): { readonly push: typeof push } => ({ push }),
-}));
+const push = vi.fn<ReturnType<typeof useRouter>["push"]>();
 
 // Chooses an option of the menu by what it reports.
 function choose(value: string): void {
@@ -69,6 +60,18 @@ async function toasted(title: string, description: string): Promise<void> {
 }
 
 describe("ScenarioMenu", () => {
+  beforeEach(() => {
+    vi.mocked(useRouter).mockReturnValue({
+      back: vi.fn<() => void>(),
+      bfcacheId: "",
+      forward: vi.fn<() => void>(),
+      prefetch: vi.fn<() => void>(),
+      push,
+      refresh: vi.fn<() => void>(),
+      replace: vi.fn<() => void>(),
+    });
+  });
+
   it("offers the household and each scenario kept, the one open chosen, then what can be done there", () => {
     renderMenu();
 

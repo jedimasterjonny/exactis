@@ -1,7 +1,7 @@
 import type { Mock } from "vitest";
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Answer } from "@/lib/answer";
 
@@ -9,12 +9,6 @@ import { toast } from "@/components/kit/toast";
 import { refused, saved } from "@/lib/answer";
 
 import { useEditor, useMountedEditor } from "./use-editor";
-
-// The toast is the hook's one output that is not the entry, and a
-// manager mounted for a hook with no tree of its own would be a Toaster
-// rendered to read one call. The organisms mount it and read the toast
-// as a dialog; here the call is the assertion.
-vi.mock("@/components/kit/toast", () => ({ toast: { add: vi.fn() } }));
 
 // A draft of the shape every editor's is: named, since a save trims the
 // name, with one figure of its own beside it.
@@ -40,6 +34,14 @@ const written: Saved = { amount: 4000, id: 6, name: "Lifetime ISA" };
 const typed: Draft = { amount: 4000, name: "  Lifetime ISA  " };
 
 describe("useEditor", () => {
+  // The toast is the hook's one output that is not the entry, and a
+  // manager mounted for a hook with no tree of its own would be a Toaster
+  // rendered to read one call. The organisms mount it and read the toast
+  // as a dialog; here the call is the assertion.
+  beforeEach(() => {
+    vi.spyOn(toast, "add").mockImplementation(() => "");
+  });
+
   it("opens an entry on the draft it is given and drops it on dismiss", () => {
     const store = vi.fn<Store>();
     const { result } = renderHook(() =>

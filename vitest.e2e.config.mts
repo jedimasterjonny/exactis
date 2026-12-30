@@ -15,13 +15,18 @@ import unit from "./vitest.config.mjs";
 // the shuffle to the console guard. What changes is where the tests are,
 // that no document is stood up for tests that never render one, and the
 // global setup that serves the build for the run.
+const unitTest = { ...unit.test };
+delete unitTest.projects;
+
 export default defineConfig({
   ...unit,
   test: {
-    ...unit.test,
+    ...unitTest,
     environment: "node",
     exclude: configDefaults.exclude,
     globalSetup: ["./e2e/server.ts"],
     include: ["e2e/**/*.test.ts"],
+    isolate: true,
+    setupFiles: ["./vitest.setup.ts"],
   },
 });

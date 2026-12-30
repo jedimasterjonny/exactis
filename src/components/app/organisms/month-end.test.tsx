@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useRouter } from "next/navigation";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,12 +23,7 @@ import { commit, field, select } from "@/test/dom";
 
 import { MonthEnd } from "./month-end";
 
-const replace = vi.hoisted(() => vi.fn());
-
-vi.mock("@/actions/accounts", () => ({ closeBalances: vi.fn() }));
-vi.mock("next/navigation", () => ({
-  useRouter: (): { readonly replace: typeof replace } => ({ replace }),
-}));
+const replace = vi.fn<ReturnType<typeof useRouter>["replace"]>();
 
 const [pension, isa, , home] = accounts;
 const [salary] = incomeLines;
@@ -113,6 +109,7 @@ describe("MonthEnd", () => {
   // shuffled, so a draft one test left would land in the next.
   beforeEach(() => {
     sessionStorage.clear();
+    vi.mocked(useRouter, { partial: true }).mockReturnValue({ replace });
   });
 
   // September carried, the one month from the plan's first through the

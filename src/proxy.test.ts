@@ -10,8 +10,6 @@ const password = "a session password of at least thirty-two characters";
 
 const hash = "the password's hash";
 
-vi.mock("server-only", () => ({}));
-
 function landing(response: Response): null | string {
   return response.headers.get("location");
 }

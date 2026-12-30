@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { Curve } from "@/data/inflation";
 
@@ -9,8 +9,6 @@ import { formatDay } from "@/lib/months";
 import { bySlot } from "@/test/dom";
 
 import { InflationSource } from "./inflation-source";
-
-vi.mock("@/actions/inflation", () => ({ pullCurve: vi.fn() }));
 
 // The card over the curve given, the reference kit's by default. A pull
 // reports through the toast manager, which needs its Toaster mounted.

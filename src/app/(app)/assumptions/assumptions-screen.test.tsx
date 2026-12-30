@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { Toaster } from "@/components/kit/toast";
 import { bnyCma, bnyMappings, cma, mappings } from "@/data/cma.fixture";
@@ -10,24 +10,6 @@ import { allocation, rates } from "@/data/rates.fixture";
 import { targets } from "@/data/targets.fixture";
 
 import { AssumptionsScreen } from "./assumptions-screen";
-
-vi.mock("@/actions/cma", () => ({ pullCma: vi.fn() }));
-vi.mock("@/actions/inflation", () => ({ pullCurve: vi.fn() }));
-vi.mock("@/actions/lifestrategy", () => ({
-  retargetFromLifeStrategy: vi.fn(),
-}));
-vi.mock("@/actions/plan", () => ({
-  saveAllocation: vi.fn(),
-  saveCmaMode: vi.fn(),
-  saveDeductions: vi.fn(),
-  saveRates: vi.fn(),
-  saveRateSet: vi.fn(),
-}));
-vi.mock("@/actions/targets", () => ({
-  mapByName: vi.fn(),
-  mapCategory: vi.fn(),
-  syncTargetsFromPortfolio: vi.fn(),
-}));
 
 const baseProps: ComponentProps<typeof AssumptionsScreen> = {
   allocation,

@@ -24,12 +24,6 @@ import { bySlot, commit, field, openEntry, openRow, styled } from "@/test/dom";
 
 import { MilestoneList } from "./milestone-list";
 
-vi.mock("@/actions/milestones", () => ({
-  removeMilestone: vi.fn(),
-  saveMilestone: vi.fn(),
-  saveRetirement: vi.fn(),
-}));
-
 const [kidsLeave, downsize, , independence] = milestones;
 const [salary, stepUp] = incomeLines;
 const [household, childcare, mortgage] = expenseLines;

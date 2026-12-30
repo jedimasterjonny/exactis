@@ -1,11 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { leaveScenario } from "@/actions/scenarios";
 
 import { ScenarioBanner } from "./scenario-banner";
-
-vi.mock("@/actions/scenarios", () => ({ leaveScenario: vi.fn() }));
 
 describe("ScenarioBanner", () => {
   it("names the scenario open in the caution tone", () => {

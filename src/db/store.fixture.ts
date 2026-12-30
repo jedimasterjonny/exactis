@@ -6,6 +6,7 @@ import type { Memory } from "@/db/memory.fixture";
 import { getDb } from "@/db/client";
 import { keepAfter } from "@/db/household";
 import { openedScenario } from "@/lib/scenario";
+import { requireSession } from "@/lib/session";
 
 // What a test of a save stands the store up with: the day the clock
 // reads, for a save that reads the month it is, and the household kept
@@ -32,6 +33,7 @@ export function standUp(
     await empty();
     vi.mocked(getDb).mockReturnValue(db);
     vi.mocked(openedScenario).mockResolvedValue(null);
+    vi.mocked(requireSession).mockResolvedValue(undefined);
     if (today !== undefined) {
       vi.useFakeTimers({ now: today, toFake: ["Date"] });
     }

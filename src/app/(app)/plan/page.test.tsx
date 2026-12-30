@@ -16,18 +16,6 @@ import { getHousehold } from "@/store/household";
 
 import Plan, { metadata } from "./page";
 
-vi.mock("@/store/household", () => ({ getHousehold: vi.fn() }));
-vi.mock("@/actions/milestones", () => ({
-  removeMilestone: vi.fn(),
-  saveMilestone: vi.fn(),
-}));
-vi.mock("@/actions/schedule", () => ({
-  removeExpenseLine: vi.fn(),
-  removeIncomeLine: vi.fn(),
-  saveExpenseLine: vi.fn(),
-  saveIncomeLine: vi.fn(),
-}));
-
 const [salary] = incomeLines;
 
 // The household before anything is saved, as the store reads it, for

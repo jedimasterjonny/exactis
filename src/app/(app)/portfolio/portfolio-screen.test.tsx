@@ -15,23 +15,6 @@ import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 
 import { PortfolioScreen } from "./portfolio-screen";
 
-vi.mock("@/actions/portfolio", () => ({
-  addPortfolioAccount: vi.fn(),
-  addPortfolioSecurity: vi.fn(),
-  addPortfolioTransaction: vi.fn(),
-  deletePortfolioAccount: vi.fn(),
-  deletePortfolioSecurity: vi.fn(),
-  deletePortfolioTransaction: vi.fn(),
-  editPortfolioAccount: vi.fn(),
-  editPortfolioSecurity: vi.fn(),
-  editPortfolioTransaction: vi.fn(),
-  fetchPortfolioQuotes: vi.fn(),
-  updatePortfolioQuotes: vi.fn(),
-  uploadPortfolio: vi.fn(),
-}));
-vi.mock("@/components/app/organisms/performance-chart", { spy: true });
-vi.mock("next/navigation", () => ({ useRouter: vi.fn() }));
-
 const gbpFile = samplePortfolioFile("GBP");
 const usdFile = samplePortfolioFile("USD");
 const routerReplace = vi.fn<ReturnType<typeof useRouter>["replace"]>();

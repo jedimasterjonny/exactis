@@ -22,11 +22,6 @@ import { commit, openEntry, openRow, pressRow } from "@/test/dom";
 
 import { ExpenseSchedule } from "./expense-schedule";
 
-vi.mock("@/actions/schedule", () => ({
-  removeExpenseLine: vi.fn(),
-  saveExpenseLine: vi.fn(),
-}));
-
 const [, , mortgagePayment, retirement] = expenseLines;
 
 // Save reports through the toast manager, which needs its Toaster mounted.

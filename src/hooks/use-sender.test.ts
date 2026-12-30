@@ -1,7 +1,7 @@
 import type { Mock } from "vitest";
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Answer } from "@/lib/answer";
 
@@ -10,15 +10,17 @@ import { refused, saved } from "@/lib/answer";
 
 import { useSender } from "./use-sender";
 
-// The toast is the hook's one output that is not a callback, and a
-// manager mounted for a hook with no tree of its own would be a Toaster
-// rendered to read one call. The organisms mount it and read the toast
-// as a dialog; here the call is the assertion.
-vi.mock("@/components/kit/toast", () => ({ toast: { add: vi.fn() } }));
-
 type Call = () => Promise<Answer<string>>;
 
 describe("useSender", () => {
+  // The toast is the hook's one output that is not a callback, and a
+  // manager mounted for a hook with no tree of its own would be a Toaster
+  // rendered to read one call. The organisms mount it and read the toast
+  // as a dialog; here the call is the assertion.
+  beforeEach(() => {
+    vi.spyOn(toast, "add").mockImplementation(() => "");
+  });
+
   it("holds a call in flight, then lands it and says it was done", async () => {
     const call = vi.fn<Call>();
     // The store's answer is held back, so the call can be seen in

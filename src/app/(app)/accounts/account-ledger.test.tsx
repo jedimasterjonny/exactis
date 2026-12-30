@@ -35,22 +35,6 @@ import { commit, openEntry } from "@/test/dom";
 
 import { AccountLedger } from "./account-ledger";
 
-vi.mock("@/actions/accounts", () => ({
-  placeAccountsInOrder: vi.fn(),
-  removeAccount: vi.fn(),
-  saveAccount: vi.fn(),
-  saveCar: vi.fn(),
-  saveHouse: vi.fn(),
-}));
-vi.mock("@/actions/children", () => ({
-  removeChild: vi.fn(),
-  saveChild: vi.fn(),
-}));
-vi.mock("@/actions/owners", () => ({
-  removeOwner: vi.fn(),
-  saveOwner: vi.fn(),
-}));
-
 const [pension, isa, cash, home, mortgage] = accounts;
 
 // Asks to delete an account from the Delete in the dialog its row

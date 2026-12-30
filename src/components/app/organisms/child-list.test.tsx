@@ -17,11 +17,6 @@ import { commit, field } from "@/test/dom";
 
 import { ChildList } from "./child-list";
 
-vi.mock("@/actions/children", () => ({
-  removeChild: vi.fn(),
-  saveChild: vi.fn(),
-}));
-
 const [ada, finn] = children;
 
 // The month the plan starts in, which a new child opens as born in.

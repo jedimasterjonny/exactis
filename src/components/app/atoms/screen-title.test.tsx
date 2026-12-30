@@ -2,7 +2,7 @@ import type { JSX } from "react";
 
 import { render, screen } from "@testing-library/react";
 import { Activity } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { forget, ScreenTitle } from "./screen-title";
 
@@ -33,8 +33,14 @@ function Routes({ shown }: { readonly shown: "a" | "b" }): JSX.Element {
 
 describe("ScreenTitle", () => {
   // Each case opens on a page of its own, at the root, which jsdom
-  // would otherwise carry over from the case before.
+  // would otherwise carry over from the case before; clear again on
+  // exit so later files on a non-isolated worker start at "/" too.
   beforeEach(() => {
+    forget();
+    history.replaceState(null, "", "/");
+  });
+
+  afterAll(() => {
     forget();
     history.replaceState(null, "", "/");
   });

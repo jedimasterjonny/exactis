@@ -25,15 +25,6 @@ import type { PortfolioTargetStatus } from "./target-allocation";
 
 import { TargetAllocation } from "./target-allocation";
 
-vi.mock("@/actions/lifestrategy", () => ({
-  retargetFromLifeStrategy: vi.fn(),
-}));
-vi.mock("@/actions/targets", () => ({
-  mapByName: vi.fn(),
-  mapCategory: vi.fn(),
-  syncTargetsFromPortfolio: vi.fn(),
-}));
-
 type RetargetAnswer = Awaited<ReturnType<typeof retargetFromLifeStrategy>>;
 
 // The split the plan holds now, seven tenths in stocks.

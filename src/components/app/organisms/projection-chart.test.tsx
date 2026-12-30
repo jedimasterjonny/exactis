@@ -1,9 +1,10 @@
 import type { JSX } from "react";
 import type { BarProps } from "recharts";
+import type { MockInstance } from "vitest";
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Bar } from "recharts";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
 import type { ProjectionPoint } from "@/engine/projection";
@@ -19,16 +20,15 @@ import { bySlot } from "@/test/dom";
 
 import { ProjectionChart, ProjectionPending } from "./projection-chart";
 
-// recharts' column as it is, watched, so a test can tell what each
-// column is handed.
-vi.mock(import("recharts"), async (importOriginal) => {
-  const recharts = await importOriginal();
-  return {
-    ...recharts,
-    // eslint-disable-next-line @typescript-eslint/naming-convention -- the mock factory's key mirrors the component's name
-    Bar: vi.fn((props: BarProps): JSX.Element => <recharts.Bar {...props} />),
-  };
-});
+type BarRender = (props: BarProps) => JSX.Element;
+
+const isMemoizedBar = (component: unknown): component is { type: BarRender } =>
+  typeof component === "object" &&
+  component !== null &&
+  "type" in component &&
+  typeof component.type === "function";
+
+let barSpy: MockInstance<BarRender> | undefined;
 
 // recharts names the layer it draws each series in after the mark, which
 // is what tells the plot's areas from its bars. A layer has no role,
@@ -176,9 +176,8 @@ const unlockingPoints = [
 
 // The props each column drawn in outline was handed, render by render.
 const outlined = (): BarProps[] =>
-  vi
-    .mocked(Bar)
-    .mock.calls.map(([props]) => props)
+  (barSpy?.mock.calls ?? [])
+    .map(([props]) => props)
     .filter(({ strokeDasharray }) => strokeDasharray === "2 2");
 
 // The vertical rule recharts draws for a ReferenceLine, which carries the
@@ -241,6 +240,10 @@ const flatNames = (): (null | string)[] =>
     .map((name) => name.textContent);
 
 describe("ProjectionChart", () => {
+  beforeEach(() => {
+    barSpy = isMemoizedBar(Bar) ? vi.spyOn(Bar, "type") : undefined;
+  });
+
   it("plots the years with no legend, leaving the series to the crosshair to name", () => {
     render(
       <ProjectionChart
@@ -750,9 +753,8 @@ describe("ProjectionChart", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Net worth" }));
     const handed = (key: string): Set<BarProps["dataKey"]> =>
       new Set(
-        vi
-          .mocked(Bar)
-          .mock.calls.filter(([props]) => props.fill === `var(--color-${key})`)
+        (barSpy?.mock.calls ?? [])
+          .filter(([props]) => props.fill === `var(--color-${key})`)
           .map(([props]) => props.dataKey),
       );
 

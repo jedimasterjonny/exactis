@@ -31,12 +31,6 @@ import { commit, field, openDialog, select } from "@/test/dom";
 
 import { MilestoneDialog } from "./milestone-dialog";
 
-vi.mock("@/actions/milestones", () => ({
-  removeMilestone: vi.fn(),
-  saveMilestone: vi.fn(),
-  saveRetirement: vi.fn(),
-}));
-
 const [kidsLeave, downsize, firstMillion, independence] = milestones;
 const [, stepUp] = incomeLines;
 const [, childcare, mortgage] = expenseLines;

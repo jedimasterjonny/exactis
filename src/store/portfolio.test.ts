@@ -1,9 +1,7 @@
 // @vitest-environment node
 import { strToU8 } from "fflate";
 import { cacheLife, cacheTag, refresh, updateTag } from "next/cache";
-import { describe, expect, it, vi } from "vitest";
-
-import type * as PortfolioFx from "@/lib/portfolio-fx";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { soundKept } from "@/data/household";
 import { kept as reference, today } from "@/data/household.fixture";
@@ -47,26 +45,15 @@ import {
   storePortfolio,
 } from "./portfolio";
 
-vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({
-  cacheLife: vi.fn(),
-  cacheTag: vi.fn(),
-  refresh: vi.fn(),
-  updateTag: vi.fn(),
-}));
-vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
-vi.mock("@/lib/portfolio-fx", async (importOriginal) => ({
-  ...(await importOriginal<typeof PortfolioFx>()),
-  fetchEcbFxRates: vi.fn(),
-}));
-vi.mock("@/lib/scenario", () => ({ openedScenario: vi.fn() }));
-vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
-
 const memory = inMemory();
 const { db } = memory;
 
 describe("the portfolio store", () => {
   standUp(memory, { today });
+
+  beforeEach(() => {
+    vi.mocked(fetchEcbFxRates).mockResolvedValue(null);
+  });
 
   describe("getPortfolio", () => {
     it("reads nothing without a session", async () => {
