@@ -2,14 +2,15 @@
 import { redirect } from "next/navigation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { hashPassword } from "@/lib/password";
 import { closeScenario } from "@/lib/scenario";
 import { endSession, startSession } from "@/lib/session";
 
 import { signIn, signOut } from "./auth";
 
-// Made once, since a derivation takes a good part of a second.
-const hash = await hashPassword("correct horse");
+// Precomputed scrypt hash of the fictional test password "correct horse", so
+// importing the suite does not pay a derivation before verification runs.
+const hash =
+  "scrypt:N=131072,r=8,p=1:65d4c9a8f335634375dc6a265ac0e8fe:3c35a2a5494c1b881e7cfe2c422585a73c6867a757ec83d5a5fffb8ffa762e0ebd141118885bb6b4f737c21c060de4b3ebda9033429e5c6f9696cd4a06f34438";
 
 function form(password?: string): FormData {
   const data = new FormData();
@@ -49,13 +50,15 @@ describe("signIn", () => {
 });
 
 describe("signOut", () => {
-  it("ends the session, closes any scenario open and goes to the login screen", async () => {
+  beforeEach(() => {
     vi.mocked(closeScenario).mockResolvedValue(undefined);
     vi.mocked(endSession).mockResolvedValue(undefined);
     vi.mocked(redirect).mockImplementation(() => {
       throw new Error("redirected");
     });
+  });
 
+  it("ends the session, closes any scenario open and goes to the login screen", async () => {
     await expect(signOut()).rejects.toThrow("redirected");
     expect(endSession).toHaveBeenCalledOnce();
     expect(closeScenario).toHaveBeenCalledOnce();
