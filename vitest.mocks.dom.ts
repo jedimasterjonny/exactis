@@ -149,6 +149,7 @@ cachedMock("@/store/portfolio", () => ({
 cachedSpy("@/components/app/organisms/futures-fan");
 cachedSpy("@/components/app/organisms/futures-wall");
 cachedSpy("@/components/app/organisms/performance-chart");
+cachedSpy("@/components/app/organisms/projection-chart");
 cachedSpy("@/engine/projection");
 cachedSpy("@/hooks/use-futures");
 cachedSpy("@/lib/landed");

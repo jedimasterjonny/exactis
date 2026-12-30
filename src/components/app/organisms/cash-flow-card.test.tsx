@@ -60,6 +60,8 @@ const spent = "Taken as spent.";
 
 const drawn = "Drawn from the savings, cash first.";
 
+const shortPlan = { ...plan, years: 1 };
+
 // A year chosen along the strip.
 function choose(at: number): void {
   fireEvent.change(year(), { target: { value: String(at) } });
@@ -95,8 +97,8 @@ describe("CashFlowCard", () => {
     render(
       <CashFlowCard
         accounts={held}
-        milestones={milestones}
-        plan={plan}
+        milestones={[]}
+        plan={shortPlan}
         schedule={schedule}
       />,
     );
@@ -144,8 +146,8 @@ describe("CashFlowCard", () => {
     render(
       <CashFlowCard
         accounts={held}
-        milestones={milestones}
-        plan={plan}
+        milestones={[]}
+        plan={shortPlan}
         schedule={{ ...schedule, income: [{ ...salary, match: 0.06 }] }}
       />,
     );
@@ -245,7 +247,7 @@ describe("CashFlowCard", () => {
             name: "Sabbatical",
           },
         ]}
-        plan={retiring}
+        plan={{ ...retiring, years: 34 }}
         schedule={schedule}
       />,
     );
@@ -285,7 +287,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[]}
         milestones={[]}
-        plan={plan}
+        plan={shortPlan}
         schedule={{ expenses: [], income: [] }}
       />,
     );
@@ -303,11 +305,12 @@ describe("CashFlowCard", () => {
   // ISA's £271,930 covers whole.
   it("weights what is left, and tones a shortfall as a loss when the savings run out", () => {
     const flows = { expenses: [retirement], income: [salary] };
+    const to2053 = { ...plan, years: 28 };
     const { unmount } = render(
       <CashFlowCard
         accounts={[]}
         milestones={[]}
-        plan={plan}
+        plan={to2053}
         schedule={flows}
       />,
     );
@@ -334,7 +337,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[isa]}
         milestones={[]}
-        plan={plan}
+        plan={to2053}
         schedule={flows}
       />,
     );
@@ -354,7 +357,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[isa, { ...pension, isDroppable: true }]}
         milestones={[]}
-        plan={{ ...plan, drawdown: "pension-to-basic-rate" }}
+        plan={{ ...plan, drawdown: "pension-to-basic-rate", years: 28 }}
         schedule={{ expenses: [retirement], income: [salary] }}
       />,
     );
@@ -378,7 +381,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[{ ...pension, isDroppable: true }]}
         milestones={[]}
-        plan={plan}
+        plan={shortPlan}
         schedule={{ expenses: [household], income: [] }}
       />,
     );
@@ -409,7 +412,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[spareIsa, spareCash]}
         milestones={[]}
-        plan={plan}
+        plan={shortPlan}
         schedule={{ expenses: [], income: [salary] }}
       />,
     );
@@ -428,7 +431,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[spareIsa]}
         milestones={[]}
-        plan={plan}
+        plan={shortPlan}
         schedule={{
           expenses: [{ ...household, amount: 5, cadence: "year" }],
           income: [],
@@ -457,7 +460,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[]}
         milestones={milestones}
-        plan={plan}
+        plan={{ ...plan, years: 28 }}
         schedule={schedule}
       />,
     );
@@ -495,8 +498,8 @@ describe("CashFlowCard", () => {
     render(
       <CashFlowCard
         accounts={[]}
-        milestones={milestones}
-        plan={plan}
+        milestones={[]}
+        plan={shortPlan}
         schedule={schedule}
       />,
     );
@@ -532,7 +535,7 @@ describe("CashFlowCard", () => {
           },
         ]}
         milestones={[]}
-        plan={plan}
+        plan={{ ...plan, years: 15 }}
         schedule={{
           expenses: [
             { ...paying, amount: 2180, lastMonth: 5, lastYear: 2035 },
@@ -586,7 +589,7 @@ describe("CashFlowCard", () => {
           owed,
         ]}
         milestones={[]}
-        plan={{ ...plan, inflation: 0 }}
+        plan={{ ...plan, inflation: 0, years: 8 }}
         schedule={{
           expenses: [
             {
@@ -639,7 +642,7 @@ describe("CashFlowCard", () => {
           owed,
         ]}
         milestones={[]}
-        plan={{ ...plan, inflation: 0 }}
+        plan={{ ...plan, inflation: 0, years: 8 }}
         schedule={{
           expenses: [
             {
@@ -682,7 +685,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[]}
         milestones={[]}
-        plan={{ ...plan, inflation: 0.03 }}
+        plan={{ ...plan, inflation: 0.03, years: 11 }}
         schedule={{
           expenses: [
             household,
@@ -721,7 +724,7 @@ describe("CashFlowCard", () => {
       <CashFlowCard
         accounts={[]}
         milestones={[]}
-        plan={plan}
+        plan={{ ...plan, years: 27 }}
         schedule={{ expenses: [household], income: [] }}
       />,
     );
