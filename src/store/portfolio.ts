@@ -8,12 +8,14 @@ import type {
   PortfolioIrr,
   PortfolioPerformance,
   PortfolioPerformanceBasis,
+  PortfolioRealIrr,
   PortfolioSnapshot,
 } from "@/data/portfolio";
 import type { Portfolio, Target } from "@/data/targets";
 import type { StoredPortfolio } from "@/db/portfolio";
 import type { Answer } from "@/lib/answer";
 import type { EcbFxTable } from "@/lib/portfolio-fx";
+import type { OnsCpihSeries } from "@/lib/portfolio-inflation";
 
 import { holdWhileLive, nothingKeptIn, soundKept } from "@/data/household";
 import {
@@ -38,6 +40,7 @@ import {
   readPortfolioView,
 } from "@/lib/portfolio-file";
 import { fetchEcbFxRates } from "@/lib/portfolio-fx";
+import { fetchOnsCpih, inflationAdjustedIrr } from "@/lib/portfolio-inflation";
 import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
@@ -45,11 +48,13 @@ import { cacheTags } from "@/store/cache";
 
 // The household's stored .portfolio file as a page receives it across
 // the RSC boundary: the overall IRR, evaluated monthly performance,
-// parsed snapshot (never the raw binary bytes), the UK date it was
-// saved on, and its version for optimistic replace.
+// inflation-adjusted real IRR, parsed snapshot (never the raw binary
+// bytes), the UK date it was saved on, and its version for optimistic
+// replace.
 export interface OwnedPortfolio {
   readonly irr: PortfolioIrr;
   readonly performance: PortfolioPerformance;
+  readonly realIrr: PortfolioRealIrr;
   readonly savedOn: string;
   readonly snapshot: PortfolioSnapshot;
   readonly version: number;
@@ -76,9 +81,9 @@ export type SavedPortfolioMutation<TResult extends Record<string, unknown>> =
   };
 
 // Server-only cached bundle holding the parsed snapshot, overall IRR,
-// and compact performance basis so ECB FX rates can be layered on
-// outside cachedPortfolio without re-reading GCS or caching transient
-// FX outages.
+// and compact performance basis so ECB FX rates and ONS CPIH can be
+// layered on outside cachedPortfolio without re-reading GCS or caching
+// transient outages.
 interface CachedPortfolioView {
   readonly basis: PortfolioPerformanceBasis;
   readonly irr: PortfolioIrr;
@@ -126,6 +131,9 @@ const readEcbFx = cache(
 );
 const readLatestFeed = cache(async (): Promise<null | OwnedPortfolioFeed> =>
   cachedPortfolioFeed(),
+);
+const readOnsCpih = cache(async (): Promise<null | OnsCpihSeries> =>
+  cachedOnsCpih(),
 );
 const readPortfolio = cache(
   async (asOf: string): Promise<CachedPortfolioView | null> =>
@@ -197,17 +205,24 @@ export async function amendPortfolio<TResult extends Record<string, unknown>>(
 // because portfolio_files belongs to the household alone.
 export async function getPortfolio(): Promise<null | OwnedPortfolio> {
   await requireSession();
-  const owned = await readPortfolio(today());
+  const asOf = today();
+  const owned = await readPortfolio(asOf);
   if (owned === null) {
     return null;
   }
-  const ecbFx =
-    owned.basis.foreignCurrencies.length === 0
-      ? null
-      : await readEcbFx(owned.basis.foreignCurrencies.join(","));
+  const hasForeignCurrencies = owned.basis.foreignCurrencies.length > 0;
+  const shouldFetchCpih =
+    owned.irr.kind === "ready" && owned.irr.currency === "GBP";
+  const [ecbFx, cpih] = await Promise.all([
+    hasForeignCurrencies
+      ? readEcbFx(owned.basis.foreignCurrencies.join(","))
+      : Promise.resolve(null),
+    shouldFetchCpih ? readOnsCpih() : Promise.resolve(null),
+  ]);
   return {
     irr: owned.irr,
     performance: evaluatePortfolioPerformance(owned.basis, ecbFx),
+    realIrr: inflationAdjustedIrr(owned.irr, cpih, asOf),
     savedOn: owned.savedOn,
     snapshot: owned.snapshot,
     version: owned.version,
@@ -289,6 +304,22 @@ async function cachedEcbFx(currenciesKey: string): Promise<EcbFxTable | null> {
   "use cache: remote";
   cacheTag(cacheTags.ecbFx);
   const fetched = await fetchEcbFxRates(currenciesKey.split(","));
+  if (fetched === null) {
+    cacheLife({ expire: 120, revalidate: 60, stale: 0 });
+    return null;
+  }
+  cacheLife("hours");
+  return fetched;
+}
+
+// Cross-request cached ONS CPIH (series L522) monthly index series.
+// Never throws on transient ONS outages (avoiding Next.js production
+// stderr logs), instead cooling down for 60s before retrying so
+// repeated page loads do not stall during an outage.
+async function cachedOnsCpih(): Promise<null | OnsCpihSeries> {
+  "use cache: remote";
+  cacheTag(cacheTags.onsCpih);
+  const fetched = await fetchOnsCpih();
   if (fetched === null) {
     cacheLife({ expire: 120, revalidate: 60, stale: 0 });
     return null;

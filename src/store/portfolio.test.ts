@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { soundKept } from "@/data/household";
 import { kept as reference, today } from "@/data/household.fixture";
 import { maxPortfolioBytes, portfolioTooLarge } from "@/data/portfolio";
+import { realRate } from "@/data/rates";
 import { stamped, upcast } from "@/data/shapes";
 import { getDb } from "@/db/client";
 import { keepAfter, readLatest } from "@/db/household";
@@ -29,6 +30,7 @@ import {
   samplePortfolioFile,
 } from "@/lib/portfolio-file.fixture";
 import { fetchEcbFxRates } from "@/lib/portfolio-fx";
+import { fetchOnsCpih } from "@/lib/portfolio-inflation";
 import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
@@ -53,6 +55,7 @@ describe("the portfolio store", () => {
 
   beforeEach(() => {
     vi.mocked(fetchEcbFxRates).mockResolvedValue(null);
+    vi.mocked(fetchOnsCpih).mockResolvedValue(null);
   });
 
   describe("getPortfolio", () => {
@@ -68,6 +71,7 @@ describe("the portfolio store", () => {
     it("returns null before any portfolio file is stored", async () => {
       expect(await getPortfolio()).toBeNull();
       expect(fetchEcbFxRates).not.toHaveBeenCalled();
+      expect(fetchOnsCpih).not.toHaveBeenCalled();
       expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
       expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
     });
@@ -94,6 +98,7 @@ describe("the portfolio store", () => {
       expect(owned).toMatchObject({
         irr: { currency: "GBP", kind: "ready", since: "2026-09-10" },
         performance: evaluatePortfolioPerformance(view.basis, null),
+        realIrr: { kind: "unavailable", reason: "ons-unavailable" },
         savedOn: "2026-07-02",
         snapshot: view.snapshot,
         version: 1,
@@ -103,8 +108,15 @@ describe("the portfolio store", () => {
       ).toBeCloseTo(0, 6);
       expect(owned).not.toHaveProperty("content");
       expect(fetchEcbFxRates).not.toHaveBeenCalled();
-      expect(cacheLife).toHaveBeenCalledExactlyOnceWith("hours");
-      expect(cacheTag).toHaveBeenCalledExactlyOnceWith(cacheTags.portfolio);
+      expect(fetchOnsCpih).toHaveBeenCalledOnce();
+      expect(cacheLife).toHaveBeenCalledWith("hours");
+      expect(cacheLife).toHaveBeenCalledWith({
+        expire: 120,
+        revalidate: 60,
+        stale: 0,
+      });
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.portfolio);
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.onsCpih);
     });
 
     it("stays readable while a scenario is open and returns the latest version when multiple exist", async () => {
@@ -134,10 +146,12 @@ describe("the portfolio store", () => {
       expect(await getPortfolio()).toStrictEqual({
         irr: { kind: "unavailable", reason: "missing-fx" },
         performance: evaluatePortfolioPerformance(view.basis, null),
+        realIrr: { kind: "unavailable", reason: "irr-unavailable" },
         savedOn: "2026-09-25",
         snapshot: view.snapshot,
         version: 2,
       });
+      expect(fetchOnsCpih).not.toHaveBeenCalled();
     });
 
     it("evaluates IRR against the current UK calendar day across BST midnight and winter GMT", async () => {
@@ -404,6 +418,316 @@ describe("the portfolio store", () => {
         expire: 120,
         revalidate: 60,
         stale: 0,
+      });
+      expect(fetchOnsCpih).not.toHaveBeenCalled();
+    });
+
+    it("fetches and caches ONS CPIH for ready GBP IRR, resolves UK BST month rollovers, isolates parallel ECB/ONS outages, and skips ONS for non-GBP portfolios", async () => {
+      // 1_735_689_600 is 2025-01-01T00:00:00Z; epoch day 20_454 is 2026-01-01.
+      const gbpReady = portfolioFile([
+        [1, 66],
+        [
+          2,
+          [
+            [1, "sec-gbp"],
+            [3, "UK Index"],
+            [4, "GBP"],
+            [
+              13,
+              [
+                [1, 20_454],
+                [2, 11_000_000_000],
+              ],
+            ],
+          ],
+        ],
+        [
+          3,
+          [
+            [1, "cash-gbp"],
+            [2, "Cash"],
+            [3, "GBP"],
+          ],
+        ],
+        [
+          4,
+          [
+            [1, "port-1"],
+            [2, "ISA"],
+            [5, "cash-gbp"],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-dep"],
+            [2, 6],
+            [3, "cash-gbp"],
+            [9, [[1, 1_735_689_600]]],
+            [10, "GBP"],
+            [11, 100_000],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-buy"],
+            [2, 0],
+            [3, "cash-gbp"],
+            [4, "port-1"],
+            [9, [[1, 1_735_689_600]]],
+            [10, "GBP"],
+            [11, 100_000],
+            [12, 1_000_000_000],
+            [14, "sec-gbp"],
+          ],
+        ],
+        [12, "GBP"],
+      ]);
+      memory.seedPortfolio([
+        {
+          content: gbpReady,
+          fileName: "real-gbp.portfolio",
+          savedAt: new Date("2026-01-01T12:00:00Z"),
+          version: 1,
+        },
+      ]);
+
+      // 2026-01-01 is 365 days after 2025-01-01 -> exact 10% nominal IRR.
+      vi.setSystemTime(new Date("2026-01-01T12:00:00Z"));
+      vi.mocked(fetchOnsCpih).mockResolvedValueOnce([
+        [2025 * 12 + 0, 100],
+        [2026 * 12 + 0, 104],
+      ]);
+
+      const ready = await getPortfolio();
+      expect(fetchOnsCpih).toHaveBeenCalledOnce();
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.onsCpih);
+      expect(cacheLife).toHaveBeenCalledWith("hours");
+      expect(ready?.realIrr).toMatchObject({
+        from: { month: 0, year: 2025 },
+        kind: "ready",
+        to: { month: 0, year: 2026 },
+      });
+      expect(
+        ready?.realIrr.kind === "ready"
+          ? ready.realIrr.averageInflation
+          : Number.NaN,
+      ).toBeCloseTo(0.04, 12);
+      expect(
+        ready?.realIrr.kind === "ready" ? ready.realIrr.rate : Number.NaN,
+      ).toBeCloseTo(realRate(0.1, 0.04), 5);
+
+      // 23:30 UTC on 31 July in BST is 00:30 on 1 August in the UK, so
+      // getPortfolio resolves CPIH against August 2026 rather than UTC July.
+      vi.setSystemTime(new Date("2026-07-31T23:30:00Z"));
+      vi.mocked(fetchOnsCpih).mockResolvedValueOnce([
+        [2025 * 12 + 0, 100],
+        [2026 * 12 + 6, 104],
+        [2026 * 12 + 7, 105],
+      ]);
+
+      const bstRollover = await getPortfolio();
+      expect(bstRollover?.realIrr).toMatchObject({
+        from: { month: 0, year: 2025 },
+        kind: "ready",
+        to: { month: 7, year: 2026 },
+      });
+      expect(
+        bstRollover?.realIrr.kind === "ready"
+          ? bstRollover.realIrr.averageInflation
+          : Number.NaN,
+      ).toBeCloseTo(1.05 ** (12 / 19) - 1, 12);
+
+      vi.setSystemTime(new Date("2026-01-01T12:00:00Z"));
+      vi.mocked(cacheLife).mockClear();
+      vi.mocked(cacheTag).mockClear();
+      vi.mocked(fetchOnsCpih).mockResolvedValueOnce(null);
+
+      const outage = await getPortfolio();
+      expect(outage?.realIrr).toStrictEqual({
+        kind: "unavailable",
+        reason: "ons-unavailable",
+      });
+      expect(cacheTag).toHaveBeenCalledWith(cacheTags.onsCpih);
+      expect(cacheLife).toHaveBeenCalledWith({
+        expire: 120,
+        revalidate: 60,
+        stale: 0,
+      });
+
+      // GBP-base portfolio holding a USD security runs ECB FX and ONS CPIH
+      // in parallel and isolates an outage in either source cleanly.
+      const gbpWithUsd = portfolioFile([
+        [1, 66],
+        [
+          2,
+          [
+            [1, "sec-us"],
+            [3, "US Index"],
+            [4, "USD"],
+            [
+              13,
+              [
+                [1, 20_454],
+                [2, 11_000_000_000],
+              ],
+            ],
+          ],
+        ],
+        [
+          3,
+          [
+            [1, "cash-gbp"],
+            [2, "Cash"],
+            [3, "GBP"],
+          ],
+        ],
+        [
+          4,
+          [
+            [1, "port-1"],
+            [2, "ISA"],
+            [5, "cash-gbp"],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-dep"],
+            [2, 6],
+            [3, "cash-gbp"],
+            [9, [[1, 1_735_689_600]]],
+            [10, "GBP"],
+            [11, 80_000],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-buy-us"],
+            [2, 0],
+            [3, "cash-gbp"],
+            [4, "port-1"],
+            [9, [[1, 1_735_689_600]]],
+            [10, "GBP"],
+            [11, 80_000],
+            [12, 1_000_000_000],
+            [14, "sec-us"],
+            [
+              15,
+              [
+                [1, 0],
+                [2, 80_000],
+                [3, "GBP"],
+                [4, 100_000],
+                [5, "USD"],
+              ],
+            ],
+          ],
+        ],
+        [12, "GBP"],
+      ]);
+      memory.seedPortfolio([
+        {
+          content: gbpWithUsd,
+          fileName: "gbp-with-usd.portfolio",
+          savedAt: new Date("2026-01-01T12:00:00Z"),
+          version: 2,
+        },
+      ]);
+
+      vi.mocked(fetchEcbFxRates).mockClear();
+      vi.mocked(fetchOnsCpih).mockClear();
+      vi.mocked(fetchEcbFxRates).mockResolvedValueOnce({
+        byCurrency: Object.fromEntries([["USD", [[20_454, 0.8]] as const]]),
+      });
+      vi.mocked(fetchOnsCpih).mockResolvedValueOnce([
+        [2025 * 12 + 0, 100],
+        [2026 * 12 + 0, 104],
+      ]);
+
+      const bothReady = await getPortfolio();
+      expect(fetchEcbFxRates).toHaveBeenCalledExactlyOnceWith(["USD"]);
+      expect(fetchOnsCpih).toHaveBeenCalledOnce();
+      expect(bothReady?.performance.fxStatus).toStrictEqual({
+        ecbAsOf: "2026-01-01",
+        kind: "ecb",
+      });
+      expect(bothReady?.realIrr).toMatchObject({
+        from: { month: 0, year: 2025 },
+        kind: "ready",
+        to: { month: 0, year: 2026 },
+      });
+
+      // ECB outage does not block ONS CPIH real IRR.
+      vi.mocked(fetchEcbFxRates).mockResolvedValueOnce(null);
+      vi.mocked(fetchOnsCpih).mockResolvedValueOnce([
+        [2025 * 12 + 0, 100],
+        [2026 * 12 + 0, 104],
+      ]);
+      const ecbDown = await getPortfolio();
+      expect(ecbDown?.performance.fxStatus).toMatchObject({
+        isEcbUnavailable: true,
+        kind: "fallback",
+      });
+      expect(ecbDown?.realIrr).toMatchObject({ kind: "ready" });
+
+      // ONS outage does not block ECB FX performance valuation.
+      vi.mocked(fetchEcbFxRates).mockResolvedValueOnce({
+        byCurrency: Object.fromEntries([["USD", [[20_454, 0.8]] as const]]),
+      });
+      vi.mocked(fetchOnsCpih).mockResolvedValueOnce(null);
+      const onsDown = await getPortfolio();
+      expect(onsDown?.performance.fxStatus).toStrictEqual({
+        ecbAsOf: "2026-01-01",
+        kind: "ecb",
+      });
+      expect(onsDown?.realIrr).toStrictEqual({
+        kind: "unavailable",
+        reason: "ons-unavailable",
+      });
+
+      // Non-GBP ready IRR skips ONS CPIH completely.
+      const usdReady = portfolioFile([
+        [1, 66],
+        [
+          3,
+          [
+            [1, "cash-usd"],
+            [2, "USD Cash"],
+            [3, "USD"],
+          ],
+        ],
+        [
+          5,
+          [
+            [1, "tx-usd-dep"],
+            [2, 6],
+            [3, "cash-usd"],
+            [9, [[1, 1_735_689_600]]],
+            [10, "USD"],
+            [11, 100_000],
+          ],
+        ],
+        [12, "USD"],
+      ]);
+      memory.seedPortfolio([
+        {
+          content: usdReady,
+          fileName: "usd-only.portfolio",
+          savedAt: new Date("2026-01-01T12:00:00Z"),
+          version: 3,
+        },
+      ]);
+      vi.mocked(fetchOnsCpih).mockClear();
+
+      const nonGbp = await getPortfolio();
+      expect(fetchOnsCpih).not.toHaveBeenCalled();
+      expect(nonGbp?.irr).toMatchObject({ currency: "USD", kind: "ready" });
+      expect(nonGbp?.realIrr).toStrictEqual({
+        kind: "unavailable",
+        reason: "non-gbp",
       });
     });
   });

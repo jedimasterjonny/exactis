@@ -63,5 +63,6 @@ cachedSpy("@/data/household");
 cachedSpy("@/db/client");
 cachedSpy("@/lib/portfolio-file");
 cachedSpy("@/lib/portfolio-fx");
+cachedSpy("@/lib/portfolio-inflation");
 cachedSpy("@/lib/scenario");
 cachedSpy("@/lib/session");

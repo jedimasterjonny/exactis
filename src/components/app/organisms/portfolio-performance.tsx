@@ -9,9 +9,10 @@ import type {
   PortfolioIrr,
   PortfolioIrrUnavailableReason,
   PortfolioPerformance,
+  PortfolioRealIrr,
+  PortfolioRealIrrUnavailableReason,
 } from "@/data/portfolio";
 
-import { TileGrid } from "@/components/app/atoms/tile-grid";
 import { Caution } from "@/components/app/molecules/caution";
 import { EmptyState } from "@/components/app/molecules/empty-state";
 import { StatTile } from "@/components/app/molecules/stat-tile";
@@ -25,7 +26,7 @@ import {
   formatSignedGbp,
   formatSignedPercent,
 } from "@/lib/money";
-import { formatDay } from "@/lib/months";
+import { formatDay, formatMonthShort } from "@/lib/months";
 
 type FxStatus = PortfolioPerformance["fxStatus"];
 
@@ -33,6 +34,7 @@ interface PortfolioPerformanceProps {
   readonly irr: PortfolioIrr;
   readonly label: string;
   readonly performance: PortfolioPerformance;
+  readonly realIrr: PortfolioRealIrr;
 }
 
 // Cap displayed annualised IRR above 9,999.99% (10 characters) so
@@ -41,15 +43,17 @@ interface PortfolioPerformanceProps {
 const maxDisplayIrr = 99.9999;
 
 // The Portfolio screen's Performance tab: optional completeness and FX
-// caveats above a four-tile KPI strip (Total invested, Total growth,
-// Current value, and Return (IRR)), followed by a SectionCard holding
-// the monthly Invested vs value chart (or contextual empty states for
-// zero- and single-month histories) and a calm provenance footer
-// reconciling client-wide scope and ECB FX rates.
+// caveats above a five-tile container-queried KPI strip (Total
+// invested, Total growth, Current value, Return (IRR), and Real IRR),
+// followed by a SectionCard holding the monthly Invested vs value chart
+// (or contextual empty states for zero- and single-month histories) and
+// a calm provenance footer reconciling client-wide scope, ECB FX rates,
+// and ONS CPIH deflation.
 export function PortfolioPerformance({
   irr,
   label,
   performance,
+  realIrr,
 }: PortfolioPerformanceProps): JSX.Element {
   const captionId = useId();
   const { fxStatus, isTruncatedHistory, points, summary, unpricedSecurities } =
@@ -57,6 +61,7 @@ export function PortfolioPerformance({
   const fxCaution = fxCautionOf(fxStatus);
   const hasChart = points.length >= 2;
   const irrTile = irrTileOf(irr);
+  const realIrrTile = realIrrTileOf(realIrr);
 
   return (
     <>
@@ -69,32 +74,49 @@ export function PortfolioPerformance({
         <Caution title={fxCaution.title}>{fxCaution.description}</Caution>
       )}
       {summary !== null && (
-        <TileGrid>
-          <StatTile
-            caption="Net deposits and deliveries"
-            label="Total invested"
-            value={formatGbp(summary.totalInvested)}
-          />
-          <StatTile
-            caption={
-              summary.returnRate !== null
-                ? `${formatSignedPercent(summary.returnRate)} on net invested`
-                : "Value less net invested"
-            }
-            label="Total growth"
-            value={formatSignedGbp(summary.totalGrowth)}
-          />
-          <StatTile
-            caption={`As of ${formatDay(summary.asOf)} · all accounts`}
-            label="Current value"
-            value={formatGbp(summary.currentValue)}
-          />
-          <StatTile
-            caption={irrTile.caption}
-            label="Return (IRR)"
-            value={irrTile.value}
-          />
-        </TileGrid>
+        <div className="@container/tiles">
+          <div className="grid grid-cols-2 gap-4 @[42rem]/tiles:grid-cols-6 @[70rem]/tiles:grid-cols-5">
+            <div className="grid min-w-0 @[42rem]/tiles:col-span-2 @[70rem]/tiles:col-span-1">
+              <StatTile
+                caption="Net deposits and deliveries"
+                label="Total invested"
+                value={formatGbp(summary.totalInvested)}
+              />
+            </div>
+            <div className="grid min-w-0 @[42rem]/tiles:col-span-2 @[70rem]/tiles:col-span-1">
+              <StatTile
+                caption={
+                  summary.returnRate !== null
+                    ? `${formatSignedPercent(summary.returnRate)} on net invested`
+                    : "Value less net invested"
+                }
+                label="Total growth"
+                value={formatSignedGbp(summary.totalGrowth)}
+              />
+            </div>
+            <div className="col-span-2 grid min-w-0 @[70rem]/tiles:col-span-1">
+              <StatTile
+                caption={`As of ${formatDay(summary.asOf)} · all accounts`}
+                label="Current value"
+                value={formatGbp(summary.currentValue)}
+              />
+            </div>
+            <div className="grid min-w-0 @[42rem]/tiles:col-span-3 @[70rem]/tiles:col-span-1">
+              <StatTile
+                caption={irrTile.caption}
+                label="Return (IRR)"
+                value={irrTile.value}
+              />
+            </div>
+            <div className="grid min-w-0 @[42rem]/tiles:col-span-3 @[70rem]/tiles:col-span-1">
+              <StatTile
+                caption={realIrrTile.caption}
+                label="Real IRR"
+                value={realIrrTile.value}
+              />
+            </div>
+          </div>
+        </div>
       )}
       <SectionCard
         {...(hasChart && {
@@ -128,6 +150,11 @@ export function PortfolioPerformance({
         {summary !== null && (
           <CardFooter className="flex-col items-start gap-1 text-sm text-muted-foreground">
             <p>{provenanceLineOf(fxStatus)}</p>
+            {realIrr.kind === "ready" && (
+              <p>
+                {`Real IRR adjusts GBP IRR for ONS CPIH (L522) inflation from ${formatMonthShort(realIrr.from)} to ${formatMonthShort(realIrr.to)}.`}
+              </p>
+            )}
             {isTruncatedHistory && (
               <p>
                 The chart shows the latest 100 years; the totals above include
@@ -248,6 +275,38 @@ function provenanceLineOf(fxStatus: FxStatus): string {
         : `${scope} ECB-published currencies use ECB reference rates to ${formatDay(fxStatus.ecbAsOf)}.`;
     case "none":
       return scope;
+  }
+}
+
+function realIrrTileOf(realIrr: PortfolioRealIrr): {
+  readonly caption: string;
+  readonly value: string;
+} {
+  if (realIrr.kind === "unavailable") {
+    return { caption: realIrrUnavailableTextOf(realIrr.reason), value: "—" };
+  }
+  return {
+    caption: `After ${formatPercent(realIrr.averageInflation)} average CPIH to ${formatMonthShort(realIrr.to)}`,
+    value: formatIrrRate(realIrr.rate),
+  };
+}
+
+function realIrrUnavailableTextOf(
+  reason: PortfolioRealIrrUnavailableReason,
+): string {
+  switch (reason) {
+    case "irr-unavailable":
+      return "Needs nominal IRR";
+    case "needs-more-history":
+      return "Needs a full CPIH month";
+    case "no-rate-fits":
+      return "No rate fits";
+    case "non-gbp":
+      return "UK CPIH applies to GBP";
+    case "ons-unavailable":
+      return "ONS CPIH unavailable";
+    case "outside-cpih-range":
+      return "Outside ONS CPIH range";
   }
 }
 

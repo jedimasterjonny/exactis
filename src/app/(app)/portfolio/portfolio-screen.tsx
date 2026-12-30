@@ -21,6 +21,7 @@ import type {
   NewPortfolioTransaction,
   PortfolioIrr,
   PortfolioPerformance as PortfolioPerformanceData,
+  PortfolioRealIrr,
   PortfolioSnapshot,
   PortfolioTransaction,
   SecuritiesAccount,
@@ -89,6 +90,7 @@ interface OwnedPortfolioTabsProps {
   readonly onActiveTabChange: (tab: PortfolioTab) => void;
   readonly onInitialTradeClosed: () => void;
   readonly performance: PortfolioPerformanceData;
+  readonly realIrr: PortfolioRealIrr;
   readonly scenarioNoteId: string;
   readonly snapshot: PortfolioSnapshot;
   readonly today: string;
@@ -191,7 +193,7 @@ export function PortfolioScreen({
     );
   }
 
-  const { irr, performance, savedOn, snapshot, version } = owned;
+  const { irr, performance, realIrr, savedOn, snapshot, version } = owned;
   const snapshotActiveSecurities = snapshot.securitiesAccounts.filter(
     (account) => !account.isRetired,
   );
@@ -269,6 +271,7 @@ export function PortfolioScreen({
           setCanOpenInitialTrade(false);
         }}
         performance={performance}
+        realIrr={realIrr}
         scenarioNoteId={scenarioNoteId}
         snapshot={snapshot}
         today={today}
@@ -414,6 +417,7 @@ function OwnedPortfolioTabs({
   onActiveTabChange,
   onInitialTradeClosed,
   performance,
+  realIrr,
   scenarioNoteId,
   snapshot,
   today,
@@ -784,6 +788,7 @@ function OwnedPortfolioTabs({
                 irr={irr}
                 label={subsectionLabel(portfolio, 2)}
                 performance={performance}
+                realIrr={realIrr}
               />
             ),
             label: "Performance",

@@ -26,6 +26,13 @@ const sampleView = readPortfolioView(
 const ownedSample: OwnedPortfolio = {
   irr: { currency: "GBP", kind: "ready", rate: 0.0842, since: "2024-04-06" },
   performance: evaluatePortfolioPerformance(sampleView.basis, null),
+  realIrr: {
+    averageInflation: 0.031,
+    from: { month: 3, year: 2024 },
+    kind: "ready",
+    rate: 0.0516,
+    to: { month: 7, year: 2026 },
+  },
   savedOn: "2026-09-24",
   snapshot: sampleView.snapshot,
   version: 1,
@@ -128,6 +135,11 @@ describe("Portfolio", () => {
     expect(screen.getByText("Return (IRR)")).toBeInTheDocument();
     expect(screen.getByText("8.42%")).toBeInTheDocument();
     expect(screen.getByText("Annualised since 6 Apr 2024")).toBeInTheDocument();
+    expect(screen.getByText("Real IRR")).toBeInTheDocument();
+    expect(screen.getByText("5.16%")).toBeInTheDocument();
+    expect(
+      screen.getByText("After 3.10% average CPIH to Aug 2026"),
+    ).toBeInTheDocument();
     expect(within(container).getAllByText("£2,500")).toHaveLength(2);
     expect(within(container).getByText("£0")).toBeInTheDocument();
     expect(screen.getByText("0.00% on net invested")).toBeInTheDocument();

@@ -36,6 +36,7 @@ function ownedOf(
   return {
     irr: view.irr,
     performance: evaluatePortfolioPerformance(view.basis, null),
+    realIrr: { kind: "unavailable", reason: "ons-unavailable" },
     savedOn,
     snapshot: view.snapshot,
     version,
@@ -515,6 +516,13 @@ describe("PortfolioScreen", () => {
         },
         unpricedSecurities: [],
       },
+      realIrr: {
+        averageInflation: 0.032,
+        from: { month: 3, year: 2024 },
+        kind: "ready",
+        rate: 0.0392,
+        to: { month: 7, year: 2026 },
+      },
     };
 
     const { unmount } = render(
@@ -548,6 +556,11 @@ describe("PortfolioScreen", () => {
     expect(within(perfPanel).getByText("7.25%")).toBeInTheDocument();
     expect(
       within(perfPanel).getByText("Annualised since 6 Apr 2024"),
+    ).toBeInTheDocument();
+    expect(within(perfPanel).getByText("Real IRR")).toBeInTheDocument();
+    expect(within(perfPanel).getByText("3.92%")).toBeInTheDocument();
+    expect(
+      within(perfPanel).getByText("After 3.20% average CPIH to Aug 2026"),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Accounts" }));
