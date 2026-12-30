@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HousePrices } from "@/data/house-prices";
 import type { ProgressPoint } from "@/data/progress";
 
+import { ProgressChart } from "@/components/app/organisms/progress-chart";
 import { soundKept } from "@/data/household";
 import { blank, kept as reference } from "@/data/household.fixture";
 import { pointOf } from "@/data/progress";
@@ -11,6 +12,9 @@ import { points } from "@/data/progress.fixture";
 import { getHousehold, getOpened } from "@/store/household";
 
 import Progress, { metadata } from "./page";
+
+const blankHousehold = soundKept(blank).household;
+const referenceHousehold = soundKept(reference).household;
 
 // The page over the blank household, as the store reads it, with the
 // points a test gives and the index pulled, or none, and no scenario
@@ -20,7 +24,7 @@ async function renderProgress(
   housePrices: HousePrices | null = null,
 ): Promise<void> {
   vi.mocked(getHousehold).mockResolvedValue({
-    ...soundKept(blank).household,
+    ...blankHousehold,
     housePrices,
     points: kept,
   });
@@ -31,6 +35,13 @@ async function renderProgress(
 describe("Progress", () => {
   beforeEach(() => {
     vi.stubEnv("HOUSE_PRICE_REGION", "shropshire");
+    vi.mocked(ProgressChart).mockImplementation(
+      ({ "aria-describedby": describedBy }) => (
+        <section aria-label="Month by month">
+          <div aria-describedby={describedBy} role="application" />
+        </section>
+      ),
+    );
   });
 
   it("titles the page by its label in the navigation", () => {
@@ -67,7 +78,7 @@ describe("Progress", () => {
 
   // An invented scenario open, as the banner reads the cookie.
   it("holds the pull while a scenario is open, saying why", async () => {
-    vi.mocked(getHousehold).mockResolvedValue(soundKept(blank).household);
+    vi.mocked(getHousehold).mockResolvedValue(blankHousehold);
     vi.mocked(getOpened).mockResolvedValue({
       isKept: true,
       name: "Four-day week",
@@ -217,12 +228,12 @@ describe("Progress", () => {
   // plan runs on from September to August 2027, so the chart's months
   // run on to August 2027, and the foot says how it runs on.
   it("runs the plan on a year from the latest point where the balances were closed to it, and says how", async () => {
-    const { household } = soundKept(reference);
+    vi.mocked(ProgressChart).mockRestore();
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
+      ...referenceHousehold,
       points: [
         ...points.slice(0, -1),
-        pointOf(household.accounts, reference.asOf),
+        pointOf(referenceHousehold.accounts, reference.asOf),
       ],
     });
     render(await Progress());
@@ -251,10 +262,9 @@ describe("Progress", () => {
   // from it, but there is no chart to draw it on, so neither it nor its
   // note is drawn.
   it("runs no plan on from a point alone, since no chart is drawn", async () => {
-    const { household } = soundKept(reference);
     vi.mocked(getHousehold).mockResolvedValue({
-      ...household,
-      points: [pointOf(household.accounts, reference.asOf)],
+      ...referenceHousehold,
+      points: [pointOf(referenceHousehold.accounts, reference.asOf)],
     });
     render(await Progress());
 

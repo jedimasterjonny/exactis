@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { ProgressPoint } from "@/data/progress";
@@ -44,12 +44,12 @@ const mixed = Array.from({ length: 8 }, (_, index): ProgressPoint => {
   return { ...point, cash: index === 7 ? 120000 : 100000, taxable: 60000 };
 }).filter((_point, index) => index !== 4 && index !== 6);
 
-// The twelve months of 2026 the plan carries net worth through from
-// December 2025's £262,000, rising £50,000 a month to £862,000, past
-// everything held.
-const planned = Array.from({ length: 12 }, (_, index) => ({
+// Four months of 2026 the plan carries net worth through from December
+// 2025's £262,000, opening on £312,000 in January and rising to £862,000
+// by April, past everything held.
+const planned = [312000, 500000, 680000, 862000].map((worth, index) => ({
   month: { month: index, year: 2026 },
-  worth: 262000 + (index + 1) * 50000,
+  worth,
 }));
 
 // What recharts draws with the class given. Nothing it draws has a role
@@ -79,6 +79,20 @@ function runsOf(stroke: string): number | undefined {
     ?.getAttribute("d")
     ?.split("M").length;
   return moves === undefined ? undefined : moves - 1;
+}
+
+async function stepChart(chart: HTMLElement, times = 1): Promise<void> {
+  for (let count = 0; count < times; count += 1) {
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+  }
+  await act(
+    async () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
 }
 
 // Where along the plot each point of a path falls: the first figure of
@@ -217,20 +231,16 @@ describe("ProgressChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, 4);
 
-    expect(await screen.findByText("May 2025")).toHaveClass("font-medium");
+    expect(screen.getByText("May 2025")).toHaveClass("font-medium");
     expect(screen.getByRole("status")).toHaveTextContent(
       "May 2025Not kept, filled inProperty & vehicles£300,000Cash—GIAs—",
     );
 
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, 2);
 
-    expect(await screen.findByText("Jul 2025")).toHaveClass("font-medium");
+    expect(screen.getByText("Jul 2025")).toHaveClass("font-medium");
     expect(screen.getByRole("status")).toHaveTextContent(
       [
         "Jul 2025",
@@ -254,9 +264,9 @@ describe("ProgressChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart);
 
-    expect(await screen.findByText("Dec 2024")).toHaveClass("font-medium");
+    expect(screen.getByText("Dec 2024")).toHaveClass("font-medium");
     expect(screen.getByRole("status")).toHaveTextContent(
       [
         "Dec 2024",
@@ -277,11 +287,9 @@ describe("ProgressChart", () => {
     // eslint-disable-next-line testing-library/no-node-access -- the stroke is hidden from the tree and has no text, so it is reached from the name it keys
     expect(isas.previousElementSibling).toHaveClass("forced-color-adjust-none");
 
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, 3);
 
-    expect(await screen.findByText("Not kept, filled in")).toHaveClass(
+    expect(screen.getByText("Not kept, filled in")).toHaveClass(
       "text-muted-foreground",
     );
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -324,10 +332,10 @@ describe("ProgressChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart);
 
     expect(
-      await within(await screen.findByRole("status")).findByText("Feb 2026"),
+      within(screen.getByRole("status")).getByText("Feb 2026"),
     ).toHaveClass("font-medium");
     expect(screen.getByRole("status")).toHaveTextContent(
       [
@@ -343,10 +351,10 @@ describe("ProgressChart", () => {
       ].join(""),
     );
 
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart);
 
     expect(
-      await within(await screen.findByRole("status")).findByText("Mar 2026"),
+      within(screen.getByRole("status")).getByText("Mar 2026"),
     ).toHaveClass("font-medium");
     expect(screen.getByRole("status")).toHaveTextContent(
       [
@@ -360,10 +368,10 @@ describe("ProgressChart", () => {
       ].join(""),
     );
 
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart);
 
     expect(
-      await within(await screen.findByRole("status")).findByText("Apr 2026"),
+      within(screen.getByRole("status")).getByText("Apr 2026"),
     ).toHaveClass("font-medium");
     expect(screen.getByRole("status")).toHaveTextContent(
       [
@@ -433,11 +441,9 @@ describe("ProgressChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    for (let press = 0; press < 14; press += 1) {
-      fireEvent.keyDown(chart, { key: "ArrowRight" });
-    }
+    await stepChart(chart, 14);
 
-    expect(await screen.findByText("Jan 2026")).toHaveClass("font-medium");
+    expect(screen.getByText("Jan 2026")).toHaveClass("font-medium");
     expect(screen.getByText("Planned, not yet kept")).toHaveClass(
       "text-muted-foreground",
     );
