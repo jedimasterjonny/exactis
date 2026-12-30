@@ -103,7 +103,7 @@ describe("Plan", () => {
       ...household,
       accounts: [],
       milestones: [],
-      plan,
+      plan: { ...plan, years: 2 },
       schedule: { expenses: [], income: [salary] },
     });
 
@@ -135,7 +135,7 @@ describe("Plan", () => {
         ...household,
         accounts: held,
         milestones: [],
-        plan,
+        plan: { ...plan, born: 1937, years: 2 },
         schedule: { expenses: [], income: [salary] },
       });
       const { unmount } = render(await Plan());
@@ -160,7 +160,7 @@ describe("Plan", () => {
       ...household,
       accounts: [accounts[2]],
       milestones: [],
-      plan,
+      plan: { ...plan, years: 3 },
       schedule: { expenses: [expenseLines[0]], income: [] },
     });
 
@@ -181,13 +181,16 @@ describe("Plan", () => {
   // kept paid on top of the spending.
   it("says when the savings run out, and when they are carried only by drawing a pension early where they never do", async () => {
     const [pension] = accounts;
-    const headlineWith = async (balance: number): Promise<null | string> => {
+    const headlineWith = async (
+      balance: number,
+      years: number,
+    ): Promise<null | string> => {
       vi.mocked(getHousehold).mockResolvedValue({
         ...household,
         accounts: [{ ...pension, balance, isDroppable: true }],
         milestones: [],
         owners: [...owners],
-        plan,
+        plan: { ...plan, years },
         schedule: { expenses: [expenseLines[0]], income: [] },
       });
       const { unmount } = render(await Plan());
@@ -196,10 +199,10 @@ describe("Plan", () => {
       return sentence?.textContent ?? null;
     };
 
-    expect(await headlineWith(391640)).toBe(
+    expect(await headlineWith(391640, 8)).toBe(
       "A month draws £3,350 from the savings now, and they run out at\u00a039 at the plan's own rates.",
     );
-    expect(await headlineWith(10000000)).toBe(
+    expect(await headlineWith(10000000, 3)).toBe(
       "A month draws £3,350 from the savings now, and they fall short at\u00a034 at the plan's own rates.",
     );
   });
@@ -222,13 +225,14 @@ describe("Plan", () => {
     } satisfies Planned;
     const headlineWith = async (
       held: Pick<Household, "accounts" | "schedule">,
+      years: number,
     ): Promise<null | string> => {
       vi.mocked(getHousehold).mockResolvedValue({
         ...household,
         ...held,
         milestones: [],
         owners: [...owners],
-        plan: never,
+        plan: { ...never, years },
       });
       const { unmount } = render(await Plan());
       const [sentence] = screen.getAllByRole("heading", { level: 2 });
@@ -237,21 +241,30 @@ describe("Plan", () => {
     };
 
     expect(
-      await headlineWith({
-        accounts: [{ ...accounts[0], isDroppable: true }, ...accounts.slice(1)],
-        schedule: {
-          expenses: [...expenseLines],
-          income: [...incomeLines, statePension],
+      await headlineWith(
+        {
+          accounts: [
+            { ...accounts[0], isDroppable: true },
+            ...accounts.slice(1),
+          ],
+          schedule: {
+            expenses: [...expenseLines],
+            income: [...incomeLines, statePension],
+          },
         },
-      }),
+        28,
+      ),
     ).toBe(
       "A month puts by £2,376 now and draws £6,146 from\u00a02053, and the plan never reaches its retirement's conditions at its own rates.",
     );
     expect(
-      await headlineWith({
-        accounts: [{ ...accounts[0], isDroppable: true }],
-        schedule: { expenses: [expenseLines[0]], income: [] },
-      }),
+      await headlineWith(
+        {
+          accounts: [{ ...accounts[0], isDroppable: true }],
+          schedule: { expenses: [expenseLines[0]], income: [] },
+        },
+        8,
+      ),
     ).toBe(
       "A month draws £3,350 from the savings now, the plan never reaches its retirement's conditions at its own rates, and the savings run out at\u00a039.",
     );
@@ -271,7 +284,7 @@ describe("Plan", () => {
       accounts: [...accounts.slice(0, 3), { ...house, move }, houseLoan],
       milestones: [...milestones],
       owners: [...owners],
-      plan,
+      plan: { ...plan, years: 16 },
       schedule: { expenses: [...expenseLines], income: [...incomeLines] },
     });
     render(await Plan());

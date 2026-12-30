@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Kept } from "@/data/household";
+import type { Side } from "@/lib/moved";
 import type { Compared, Held } from "@/store/household";
 
 import { cma } from "@/data/cma.fixture";
@@ -30,6 +31,15 @@ const never = [
     retirement: [{ measure: "worth", of: "pounds", times: 1e12 }] as const,
   },
 ];
+const scenarioAt58: Kept = { ...kept, owners: at58 };
+const shortKept: Kept = {
+  ...kept,
+  ages: { ends: 38 },
+  owners: [{ ...owners[0], retirement: atAge(37) }],
+};
+const verdictKept: Kept = { ...kept, ages: { ends: 63 } };
+const verdictAt62: Kept = { ...verdictKept, owners: at62 };
+const verdictNever: Kept = { ...verdictKept, owners: never };
 
 // Why an account the household holds that was not in the scenario when
 // it was made keeps the two apart, as the merge says it.
@@ -57,15 +67,33 @@ const made =
 const replaced =
   "Adopting also updates the Asset Allocation target weights in the household's portfolio file to match this scenario.";
 
+const heldCache = new WeakMap<Kept, Held>();
+const sideCache = new WeakMap<Kept, Side>();
+
+// Memoized real sideOf so identical Kept references do not re-run
+// 57-year projections across tests.
+function cachedSideOf(household: Kept): Side {
+  const cached = sideCache.get(household);
+  if (cached !== undefined) {
+    return cached;
+  }
+  vi.mocked(sideOf).mockRestore();
+  const computed = sideOf(household);
+  vi.mocked(sideOf).mockImplementation(cachedSideOf);
+  sideCache.set(household, computed);
+  return computed;
+}
+
 // The household given, or the reference, beside the scenario given as
 // the store reads it undecided, laid over the household as its own
 // plan, since the two keep the same books.
 function comparedOf(scenario: Kept, household: Kept = kept): Compared {
+  const scenarioHeld = heldOf(scenario);
   return {
     decision: null,
     household: { ...heldOf(household), scenario: "", version: 4 },
-    over: saved(heldOf(scenario)),
-    scenario: saved(soundKept(scenario).kept),
+    over: saved(scenarioHeld),
+    scenario: saved(scenarioHeld.kept),
     version: 2,
   };
 }
@@ -81,11 +109,17 @@ async function draw(
 // so the futures have nothing to draw and the page's own figures are
 // read alone.
 function heldOf(household: Kept): Held {
+  const cached = heldCache.get(household);
+  if (cached !== undefined) {
+    return cached;
+  }
   const held = soundKept(household);
-  return {
+  const result: Held = {
     ...held,
     household: { ...held.household, spread: { short: "No CMA is pulled" } },
   };
+  heldCache.set(household, result);
+  return result;
 }
 
 // What the header offers to end the comparison, by what each button
@@ -97,6 +131,7 @@ function offered(): (null | string)[] {
 describe("Compare", () => {
   beforeEach(() => {
     forget();
+    vi.mocked(sideOf).mockImplementation(cachedSideOf);
   });
 
   it("titles the page by a name of its own, since the navigation does not list it", () => {
@@ -137,8 +172,7 @@ describe("Compare", () => {
 
   // A scenario retiring the owner at 58, named with space about it.
   it("titles the scenario with how it moves retirement, sets the two side by side and lists what it changes", async () => {
-    const scenario = { ...kept, owners: at58 };
-    vi.mocked(getCompared).mockResolvedValue(comparedOf(scenario));
+    vi.mocked(getCompared).mockResolvedValue(comparedOf(scenarioAt58));
 
     await draw({ scenario: " Four-day week " });
 
@@ -168,8 +202,8 @@ describe("Compare", () => {
       within(table).getByRole("row", { name: "Chance of success — —" }),
     ).toBeInTheDocument();
 
-    const theirs = sideOf(kept).worth;
-    const ours = sideOf(scenario).worth;
+    const theirs = cachedSideOf(heldOf(kept).kept).worth;
+    const ours = cachedSideOf(heldOf(scenarioAt58).kept).worth;
 
     expect(
       within(table).getByRole("row", {
@@ -201,15 +235,11 @@ describe("Compare", () => {
   });
 
   it.each([
-    [kept, kept, "leaves retirement at 61"],
-    [{ ...kept, owners: at62 }, kept, "brings retirement a year later, to 62"],
-    [{ ...kept, owners: never }, kept, "puts retirement out of reach"],
-    [
-      { ...kept, owners: never },
-      { ...kept, owners: never },
-      "leaves retirement out of reach",
-    ],
-    [kept, { ...kept, owners: never }, "brings retirement within reach, at 61"],
+    [verdictKept, verdictKept, "leaves retirement at 61"],
+    [verdictAt62, verdictKept, "brings retirement a year later, to 62"],
+    [verdictNever, verdictKept, "puts retirement out of reach"],
+    [verdictNever, verdictNever, "leaves retirement out of reach"],
+    [verdictKept, verdictNever, "brings retirement within reach, at 61"],
   ])(
     "titles a scenario with the verdict on retirement against the household's",
     async (scenario, household, verdict) => {
@@ -247,9 +277,9 @@ describe("Compare", () => {
   // which the household then mapped onto UK cash.
   it("says nothing differs for a scenario made before the household's latest import, nor for a category it lists at 0%", async () => {
     const household = {
-      ...kept,
+      ...shortKept,
       mappings: [
-        ...kept.mappings,
+        ...shortKept.mappings,
         { asset: "UK cash", category: "Asset Allocation/Bonds/Cash reserve" },
       ],
       targets: {
@@ -273,8 +303,8 @@ describe("Compare", () => {
       },
     };
     vi.mocked(getCompared).mockResolvedValue({
-      ...comparedOf(kept, household),
-      over: saved(heldOf(planOver(household, kept, forkOf(kept)))),
+      ...comparedOf(shortKept, household),
+      over: saved(heldOf(planOver(household, shortKept, forkOf(shortKept)))),
     });
 
     await draw({ scenario: "Four-day week" });
@@ -289,9 +319,14 @@ describe("Compare", () => {
   });
 
   it("lists the CMA and the curve a scenario pulled since it was made", async () => {
+    const shortPulled: Kept = {
+      ...pulled,
+      ages: shortKept.ages,
+      owners: shortKept.owners,
+    };
     vi.mocked(getCompared).mockResolvedValue({
-      ...comparedOf(pulled),
-      over: saved(heldOf(planOver(kept, pulled, forkOf(kept)))),
+      ...comparedOf(shortPulled, shortKept),
+      over: saved(heldOf(planOver(shortKept, shortPulled, forkOf(shortKept)))),
     });
 
     await draw({ scenario: "Four-day week" });
@@ -310,8 +345,16 @@ describe("Compare", () => {
   // The household pulled since the scenario was made, and has opened an
   // account the scenario never held, so the merge is refused.
   it("lists no CMA or curve for a scenario holding older ones, even where the merge is refused", async () => {
+    const shortPulled: Kept = {
+      ...pulled,
+      ages: shortKept.ages,
+      owners: shortKept.owners,
+    };
     vi.mocked(getCompared).mockResolvedValue({
-      ...comparedOf({ ...kept, owners: at58 }, pulled),
+      ...comparedOf(
+        { ...shortKept, owners: [{ ...owners[0], retirement: atAge(36) }] },
+        shortPulled,
+      ),
       over: refused(added),
     });
 
@@ -325,7 +368,7 @@ describe("Compare", () => {
   // A scenario asking for equity alone.
   it("says in the Make dialog that adopting also updates the household's portfolio file where adopting moves a share", async () => {
     vi.mocked(getCompared).mockResolvedValue(
-      comparedOf({ ...kept, targets: targetsUnder("Equity") }),
+      comparedOf({ ...shortKept, targets: targetsUnder("Equity") }, shortKept),
     );
 
     await draw({ scenario: "Four-day week" });
@@ -343,14 +386,17 @@ describe("Compare", () => {
   // they are.
   it("says nothing of updating the portfolio file where the scenario only remaps a category, though it lists the target allocation", async () => {
     vi.mocked(getCompared).mockResolvedValue(
-      comparedOf({
-        ...kept,
-        mappings: kept.mappings.map((mapping) =>
-          mapping.category === "Asset Allocation/Equity/Global small cap"
-            ? { ...mapping, asset: "UK large cap equities" }
-            : mapping,
-        ),
-      }),
+      comparedOf(
+        {
+          ...shortKept,
+          mappings: shortKept.mappings.map((mapping) =>
+            mapping.category === "Asset Allocation/Equity/Global small cap"
+              ? { ...mapping, asset: "UK large cap equities" }
+              : mapping,
+          ),
+        },
+        shortKept,
+      ),
     );
 
     await draw({ scenario: "Four-day week" });
@@ -373,7 +419,9 @@ describe("Compare", () => {
 
     await draw({ scenario: "Four-day week" });
 
-    const apart = sideOf(scenario).worth - sideOf(kept).worth;
+    const apart =
+      cachedSideOf(heldOf(scenario).kept).worth -
+      cachedSideOf(heldOf(kept).kept).worth;
 
     expect(
       screen.getByRole("rowheader", { name: "Net worth at each plan's end" }),

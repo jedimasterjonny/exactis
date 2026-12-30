@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Household } from "@/data/household";
@@ -63,6 +63,12 @@ function feedOf({
     savedOn,
     version: 1,
   };
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
 }
 
 // Builds a handoff mapping the first category to a single held security
@@ -217,7 +223,7 @@ describe("Cogitator", () => {
       feedOf({ categories: withBumpedValue(syncedTargets.categories) }),
     );
 
-    const { unmount } = render(await cogitator());
+    const { rerender } = render(await cogitator());
     const button = screen.getByRole("button", { name: "Sync from Portfolio" });
 
     expect(screen.getByRole("note")).toHaveTextContent(
@@ -227,25 +233,22 @@ describe("Cogitator", () => {
 
     fireEvent.click(button);
 
-    await waitFor(() => {
-      expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
-    });
+    await flush();
+    expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
 
     // A cookie naming a deleted scenario (isKept: false) reads the household
     // and passes null as the branch rather than the dropped scenario name.
-    unmount();
     vi.mocked(syncTargetsFromPortfolio).mockClear();
     vi.mocked(getOpened).mockResolvedValue({ isKept: false, name: "Dropped" });
 
-    render(await cogitator());
+    rerender(await cogitator());
 
     fireEvent.click(
       screen.getByRole("button", { name: "Sync from Portfolio" }),
     );
 
-    await waitFor(() => {
-      expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
-    });
+    await flush();
+    expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(null);
   });
 
   it("disables Sync from Portfolio with the live-CMA blocker when an unsynced allocation adds an unmapped category", async () => {
@@ -288,7 +291,7 @@ describe("Cogitator", () => {
       feedOf({ categories: withBumpedValue(syncedTargets.categories) }),
     );
 
-    const { unmount } = render(
+    const { rerender } = render(
       await cogitator({ amount: "1250", from: "2026-08" }),
     );
 
@@ -300,11 +303,10 @@ describe("Cogitator", () => {
       screen.queryByRole("link", { name: /^Record /u }),
     ).not.toBeInTheDocument();
 
-    unmount();
     vi.mocked(syncTargetsFromPortfolio).mockClear();
     vi.mocked(syncTargetsFromPortfolio).mockResolvedValue(saved(syncedTargets));
     vi.mocked(getHousehold).mockResolvedValue({ ...household, targets: null });
-    render(await cogitator());
+    rerender(await cogitator());
 
     const inlineButton = screen.getByRole("button", {
       name: "Sync from Portfolio",
@@ -315,11 +317,10 @@ describe("Cogitator", () => {
 
     fireEvent.click(inlineButton);
 
-    await waitFor(() => {
-      expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(
-        "Retire early",
-      );
-    });
+    await flush();
+    expect(syncTargetsFromPortfolio).toHaveBeenCalledExactlyOnceWith(
+      "Retire early",
+    );
   });
 
   // All in equities while the plan holds a quarter in bonds now, and
@@ -338,7 +339,7 @@ describe("Cogitator", () => {
       split: { stocks: 0.75 },
     });
 
-    const { unmount } = render(await cogitator());
+    const { rerender } = render(await cogitator());
 
     expect(
       screen.getByText(
@@ -346,12 +347,11 @@ describe("Cogitator", () => {
       ),
     ).toBeInTheDocument();
 
-    unmount();
     vi.mocked(getHousehold).mockResolvedValue({
       ...equities,
       split: { stocks: 1 },
     });
-    render(await cogitator());
+    rerender(await cogitator());
 
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
@@ -462,16 +462,16 @@ describe("Cogitator", () => {
     const { rerender } = render(
       await cogitator({ amount: "1250", from: "2026-08" }),
     );
+    let amount = field("Amount to invest");
 
-    expect(field("Amount to invest")).toHaveValue("£1,250");
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
-      "£1,250 from August's close",
-    );
+    expect(amount).toHaveValue("£1,250");
+    expect(amount).toHaveAccessibleDescription("£1,250 from August's close");
 
     rerender(await cogitator());
+    amount = field("Amount to invest");
 
-    expect(field("Amount to invest")).toHaveValue("£0");
-    expect(field("Amount to invest")).not.toHaveAccessibleDescription();
+    expect(amount).toHaveValue("£0");
+    expect(amount).not.toHaveAccessibleDescription();
   });
 
   // The reference household with its expenses dropped: its ISA takes
@@ -484,18 +484,18 @@ describe("Cogitator", () => {
     });
 
     const { rerender } = render(await cogitator());
+    let amount = field("Amount to invest");
 
-    expect(field("Amount to invest")).toHaveValue("£1,667");
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
+    expect(amount).toHaveValue("£1,667");
+    expect(amount).toHaveAccessibleDescription(
       "£1,667 planned for the ISAs and GIA in September",
     );
 
     rerender(await cogitator({ amount: "1250", from: "2026-08" }));
+    amount = field("Amount to invest");
 
-    expect(field("Amount to invest")).toHaveValue("£1,250");
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
-      "£1,250 from August's close",
-    );
+    expect(amount).toHaveValue("£1,250");
+    expect(amount).toHaveAccessibleDescription("£1,250 from August's close");
   });
 
   // The month end's link for the cash the fixture's brokerage account
@@ -520,9 +520,10 @@ describe("Cogitator", () => {
     "opens the amount at nothing where the address offers no amount, as %o",
     async (address) => {
       render(await cogitator(address));
+      const amount = field("Amount to invest");
 
-      expect(field("Amount to invest")).toHaveValue("£0");
-      expect(field("Amount to invest")).not.toHaveAccessibleDescription();
+      expect(amount).toHaveValue("£0");
+      expect(amount).not.toHaveAccessibleDescription();
     },
   );
 

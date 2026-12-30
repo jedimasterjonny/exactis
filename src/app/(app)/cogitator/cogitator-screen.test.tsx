@@ -66,10 +66,22 @@ const reference = allocation([
 ]);
 
 const defaultPortfolio = syncedPortfolio();
+const singleTarget = allocation([target("A", 1, 1000)]);
+
+// The screen header, scoping input and combobox lookups away from the
+// ladder and allocation ledger tables.
+function banner(): HTMLElement {
+  return screen.getByRole("banner");
+}
 
 // The amount to invest typed and committed.
-function invest(amount: string): void {
-  commit(field("Amount to invest"), amount);
+function invest(amount: string, box: HTMLElement = banner()): void {
+  commit(field("Amount to invest", box), amount);
+}
+
+// The sales-at-most limit typed and committed.
+function setSales(limit: string, box: HTMLElement = banner()): void {
+  commit(field("Sales at most", box), limit);
 }
 
 // The tile of the tone given, inverse for the one set apart.
@@ -119,7 +131,7 @@ describe("CogitatorScreen", () => {
           latestQuoteDate: null,
           savedOn: "2026-09-07",
         })}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -135,7 +147,7 @@ describe("CogitatorScreen", () => {
           latestQuoteDate: "2026-09-16",
           savedOn: "2026-09-16",
         })}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -170,7 +182,7 @@ describe("CogitatorScreen", () => {
         bonds={{ now: 0.4, targeted: 0.3 }}
         branch={null}
         portfolio={defaultPortfolio}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -191,7 +203,7 @@ describe("CogitatorScreen", () => {
           syncRefusal: "Missing Asset Allocation taxonomy",
           syncState: "refused",
         }}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -209,7 +221,7 @@ describe("CogitatorScreen", () => {
           savedOn: "2026-09-07",
           syncState: "unsynced",
         }}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -231,7 +243,7 @@ describe("CogitatorScreen", () => {
           savedOn: "2026-09-07",
           syncState: "unsynced",
         }}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -257,7 +269,7 @@ describe("CogitatorScreen", () => {
           savedOn: "2026-09-07",
           syncState: "unsynced",
         }}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -273,7 +285,7 @@ describe("CogitatorScreen", () => {
           savedOn: "2026-09-07",
           syncState: "retargeted",
         }}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
@@ -551,9 +563,10 @@ describe("CogitatorScreen", () => {
     );
 
     // Switching to All accounts omits portfolio while keeping security/category resolution.
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), {
-      target: { value: "" },
+    const accountMenu = within(banner()).getByRole("combobox", {
+      name: "Account",
     });
+    fireEvent.change(accountMenu, { target: { value: "" } });
 
     expect(
       screen.getByRole("link", { name: "Record purchase of A in Portfolio" }),
@@ -563,9 +576,7 @@ describe("CogitatorScreen", () => {
     );
 
     // Duplicate account names and zero-security categories omit portfolio and fall back to category.
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), {
-      target: { value: "ISA" },
-    });
+    fireEvent.change(accountMenu, { target: { value: "ISA" } });
     rerender(
       <CogitatorScreen
         branch={null}
@@ -628,7 +639,8 @@ describe("CogitatorScreen", () => {
         today="2026-09-15"
       />,
     );
-    commit(field("Sales at most"), "1");
+    const header = banner();
+    setSales("1", header);
 
     // Across all accounts, both B securities are held -> category=B.
     const sellAll = screen.getByRole("link", {
@@ -642,9 +654,10 @@ describe("CogitatorScreen", () => {
     );
 
     // Selecting ISA narrows sale candidates to the one security held in acc-isa.
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), {
-      target: { value: "ISA" },
+    const accountMenu = within(header).getByRole("combobox", {
+      name: "Account",
     });
+    fireEvent.change(accountMenu, { target: { value: "ISA" } });
 
     expect(
       screen.getByRole("link", { name: "Record sale of B in Portfolio" }),
@@ -654,9 +667,7 @@ describe("CogitatorScreen", () => {
     );
 
     // Without an account selected, if only one assigned security is held anywhere, it narrows to that security.
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), {
-      target: { value: "" },
-    });
+    fireEvent.change(accountMenu, { target: { value: "" } });
     rerender(
       <CogitatorScreen
         branch={null}
@@ -783,10 +794,12 @@ describe("CogitatorScreen", () => {
         today="2026-09-15"
       />,
     );
-    commit(field("Sales at most"), "1");
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), {
-      target: { value: "ISA" },
-    });
+    const header = banner();
+    setSales("1", header);
+    fireEvent.change(
+      within(header).getByRole("combobox", { name: "Account" }),
+      { target: { value: "ISA" } },
+    );
 
     // Two active accounts share "ISA", so portfolio is omitted while the
     // sale narrows strictly to securities held in those two ISA accounts,
@@ -864,13 +877,13 @@ describe("CogitatorScreen", () => {
 
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
 
-    commit(field("Sales at most"), "2");
+    setSales("2");
 
     expect(screen.getByRole("status")).toHaveTextContent(
       "2 trades: £637 into A and £637 out of B.",
     );
 
-    commit(field("Sales at most"), "0");
+    setSales("0");
 
     expect(screen.getByRole("status")).toHaveTextContent(
       "No trade. Type an amount to invest.",
@@ -965,7 +978,7 @@ describe("CogitatorScreen", () => {
         today="2026-09-15"
       />,
     );
-    commit(field("Sales at most"), "2");
+    setSales("2");
 
     expect(toned("inverse")).toHaveTextContent("A£637");
     expect(toned("default")).toHaveTextContent("B−£637");
@@ -1007,7 +1020,7 @@ describe("CogitatorScreen", () => {
       />,
     );
     invest("50");
-    commit(field("Sales at most"), "1");
+    setSales("1");
 
     const ladder = screen.getByRole("region", { name: "How many trades" });
     const rows = within(ladder).getAllByRole("row").slice(1);
@@ -1034,15 +1047,18 @@ describe("CogitatorScreen", () => {
       />,
     );
 
-    expect(field("Amount to invest")).toHaveValue("£2,000");
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
+    const header = banner();
+    const amountField = field("Amount to invest", header);
+
+    expect(amountField).toHaveValue("£2,000");
+    expect(amountField).toHaveAccessibleDescription(
       "£2,000 from August's close",
     );
     expect(toned("inverse")).toHaveTextContent("£1,745");
 
-    invest("1,500");
+    commit(amountField, "1,500");
 
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
+    expect(amountField).toHaveAccessibleDescription(
       "£2,000 from August's close",
     );
   });
@@ -1054,16 +1070,17 @@ describe("CogitatorScreen", () => {
         branch={null}
         offered={{ amount: 2000, month: { month: 7, year: 2026 } }}
         portfolio={defaultPortfolio}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
 
-    const label = screen.getByText("Amount to invest");
+    const header = banner();
+    const label = within(header).getByText("Amount to invest");
     // eslint-disable-next-line testing-library/no-node-access -- the row is the label's field's parent and has no role or text of its own to query by
     const row = label.parentElement?.parentElement;
 
-    expect(row).toContainElement(field("Sales at most"));
+    expect(row).toContainElement(field("Sales at most", header));
     expect(row).toHaveClass("items-start");
   });
 
@@ -1080,15 +1097,17 @@ describe("CogitatorScreen", () => {
       />,
     );
 
-    expect(field("Amount to invest")).toHaveValue("£2,000");
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
+    const amountField = field("Amount to invest", banner());
+
+    expect(amountField).toHaveValue("£2,000");
+    expect(amountField).toHaveAccessibleDescription(
       "£2,000 planned for the ISAs and GIA in September",
     );
     expect(toned("inverse")).toHaveTextContent("A£1,745");
 
-    invest("1,500");
+    commit(amountField, "1,500");
 
-    expect(field("Amount to invest")).toHaveAccessibleDescription(
+    expect(amountField).toHaveAccessibleDescription(
       "£2,000 planned for the ISAs and GIA in September",
     );
   });
@@ -1098,12 +1117,13 @@ describe("CogitatorScreen", () => {
       <CogitatorScreen
         branch={null}
         portfolio={defaultPortfolio}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
-    invest("2000");
-    commit(field("Sales at most"), "3");
+    const header = banner();
+    invest("2000", header);
+    setSales("3", header);
     rerender(
       <CogitatorScreen
         branch={null}
@@ -1116,13 +1136,14 @@ describe("CogitatorScreen", () => {
       <CogitatorScreen
         branch={null}
         portfolio={defaultPortfolio}
-        targets={reference}
+        targets={singleTarget}
         today="2026-09-15"
       />,
     );
 
-    expect(field("Amount to invest")).toHaveValue("£2,000");
-    expect(field("Sales at most")).toHaveValue("3");
+    const restoredHeader = banner();
+    expect(field("Amount to invest", restoredHeader)).toHaveValue("£2,000");
+    expect(field("Sales at most", restoredHeader)).toHaveValue("3");
   });
 
   // A holds £1,000 of its half, all in ISA, and B £3,000 of its half,
@@ -1150,9 +1171,10 @@ describe("CogitatorScreen", () => {
         today="2026-09-15"
       />,
     );
-    commit(field("Sales at most"), "1");
+    const header = banner();
+    setSales("1", header);
 
-    const menu = screen.getByRole("combobox", { name: "Account" });
+    const menu = within(header).getByRole("combobox", { name: "Account" });
 
     expect(
       within(menu)
@@ -1188,9 +1210,10 @@ describe("CogitatorScreen", () => {
         today="2026-09-15"
       />,
     );
-    commit(field("Sales at most"), "1");
+    const header = banner();
+    setSales("1", header);
 
-    const menu = screen.getByRole("combobox", { name: "Account" });
+    const menu = within(header).getByRole("combobox", { name: "Account" });
 
     expect(
       within(menu)
@@ -1230,7 +1253,9 @@ describe("CogitatorScreen", () => {
       />,
     );
 
-    expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("");
+    expect(
+      within(banner()).getByRole("combobox", { name: "Account" }),
+    ).toHaveValue("");
     expect(toned("default")).toHaveTextContent("B−£1,000");
   });
 
@@ -1252,9 +1277,9 @@ describe("CogitatorScreen", () => {
       />,
     );
 
-    expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue(
-      "ISA",
-    );
+    expect(
+      within(banner()).getByRole("combobox", { name: "Account" }),
+    ).toHaveValue("ISA");
 
     unmount();
     render(
@@ -1267,7 +1292,9 @@ describe("CogitatorScreen", () => {
       />,
     );
 
-    expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("");
+    expect(
+      within(banner()).getByRole("combobox", { name: "Account" }),
+    ).toHaveValue("");
   });
 
   it("opens the account choice on the account held when it comes back after the allocation had nothing to buy toward", () => {
@@ -1283,10 +1310,12 @@ describe("CogitatorScreen", () => {
         today="2026-09-15"
       />,
     );
-    commit(field("Sales at most"), "1");
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), {
-      target: { value: "ISA" },
-    });
+    const header = banner();
+    setSales("1", header);
+    fireEvent.change(
+      within(header).getByRole("combobox", { name: "Account" }),
+      { target: { value: "ISA" } },
+    );
     rerender(
       <CogitatorScreen
         branch={null}
@@ -1310,9 +1339,9 @@ describe("CogitatorScreen", () => {
       />,
     );
 
-    expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue(
-      "ISA",
-    );
+    expect(
+      within(banner()).getByRole("combobox", { name: "Account" }),
+    ).toHaveValue("ISA");
     expect(toned("default")).toHaveTextContent("B−£400");
   });
 

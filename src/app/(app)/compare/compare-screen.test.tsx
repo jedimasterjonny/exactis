@@ -1,19 +1,21 @@
 import type { JSX } from "react";
 
 import { render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { useEffect, useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
 import type { Shortfall } from "@/data/cma";
 import type { Spread } from "@/data/plan";
 import type { Schedule } from "@/engine/cash-flow";
+import type { Future } from "@/engine/futures";
 import type { Side } from "@/lib/moved";
 
 import { expenseLines } from "@/data/expenses.fixture";
 import { retiring } from "@/data/income.fixture";
 import { retiringAt } from "@/data/milestones";
-import { forget } from "@/hooks/use-futures";
-import { stubWorkers } from "@/test/futures-worker";
+import { runLength } from "@/engine/futures";
+import { useFutures } from "@/hooks/use-futures";
 
 import { CompareScreen } from "./compare-screen";
 
@@ -40,6 +42,40 @@ const side: Side = { ends: 37, retires: 35, worth: 30000 };
 // own, and spending of so much a month: £500 lasts the three years on
 // the ISA, and £1,500 runs it out.
 const still: Spread = { inflation: 0, rate: 0 };
+
+const lastingFuture: Future = {
+  fell: null,
+  measured: [
+    {
+      age: 37,
+      debt: 0,
+      expenses: 6000,
+      liquid: 30_000,
+      loans: 0,
+      worth: 30_000,
+    },
+  ],
+  ranOut: null,
+  retired: 2027,
+};
+
+const failingFuture: Future = {
+  fell: 2027,
+  measured: [
+    { age: 37, debt: 0, expenses: 18_000, liquid: 0, loans: 0, worth: 0 },
+  ],
+  ranOut: 2027,
+  retired: 2027,
+};
+
+const lastingRun: readonly Future[] = Array.from(
+  { length: runLength },
+  () => lastingFuture,
+);
+const failingRun: readonly Future[] = Array.from(
+  { length: runLength },
+  () => failingFuture,
+);
 
 // The chance of success's row, by its name.
 function chanceRow(): HTMLElement {
@@ -89,11 +125,25 @@ function spending(amount: number): Schedule {
 }
 
 describe("CompareScreen", () => {
-  // jsdom has no Worker, and each run is drawn on two stood in for it;
-  // each test opens a page of its own, with no run kept from the last.
+  // Stub useFutures to transition asynchronously from in-progress to
+  // settled without running 2,000 Monte Carlo projections in jsdom;
+  // £500/mo lasts every future and £1,500/mo fails every future.
   beforeEach(() => {
-    stubWorkers();
-    forget();
+    vi.mocked(useFutures).mockImplementation((_accounts, schedule) => {
+      const [isDone, setIsDone] = useState(false);
+      const amount = schedule.expenses[0]?.amount ?? 0;
+      useEffect(() => {
+        const timer = setTimeout(() => {
+          setIsDone(true);
+        }, 0);
+        return (): void => {
+          clearTimeout(timer);
+        };
+      }, []);
+      return isDone
+        ? { futures: amount <= 500 ? lastingRun : failingRun, isDone: true }
+        : { futures: [], isDone: false };
+    });
   });
 
   // The scenario the household's own plan, so the two read the one run.
