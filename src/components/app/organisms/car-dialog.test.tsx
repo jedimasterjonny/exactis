@@ -1,13 +1,7 @@
 import type { RenderResult } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
@@ -34,11 +28,22 @@ const car: Secured = { asset: golf, loans: [finance] };
 
 const workedHint = "Worked out";
 
+function choice(name: string, box: HTMLElement): HTMLElement {
+  return within(box).getByRole("combobox", { name });
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 // The dialog as the ledger mounts it, on a new car or one to edit, with
 // spies where the ledger listens. Save reports through the toast
 // manager, which needs its Toaster mounted.
 function renderDialog(
   props: Partial<ComponentProps<typeof CarDialog>> = {},
+  { hasToaster = false }: { readonly hasToaster?: boolean } = {},
 ): RenderResult {
   return render(
     <CarDialog
@@ -48,7 +53,7 @@ function renderDialog(
       plan={plan}
       {...props}
     />,
-    { wrapper: Toaster },
+    hasToaster ? { wrapper: Toaster } : undefined,
   );
 }
 
@@ -63,26 +68,22 @@ describe("CarDialog", () => {
   it("opens a blank car on a PCP with the payment worked out and the save held", () => {
     renderDialog();
     const dialog = openDialog();
+    const payment = field("Monthly payment", dialog);
+    const year = field("Year", dialog);
 
     expect(within(dialog).getByText("New car")).toHaveClass("text-brand");
     expect(
       within(dialog).getByRole("heading", { name: "Untitled car" }),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(
-      within(dialog).getByRole("combobox", { name: "Agreement" }),
-    ).toHaveValue("pcp");
+    expect(choice("Agreement", dialog)).toHaveValue("pcp");
     expect(field("Balance owed", dialog)).toHaveValue("£0");
     expect(field("Rate", dialog)).toHaveValue("0.00%");
-    expect(field("Monthly payment", dialog)).toHaveValue("£0");
-    expect(field("Monthly payment", dialog)).toHaveAccessibleDescription(
-      workedHint,
-    );
-    expect(
-      within(dialog).getByRole("combobox", { name: "Work out" }),
-    ).toHaveValue("payment");
-    expect(field("Year", dialog)).toHaveValue("2030");
-    expect(field("Year", dialog)).toHaveAccessibleDescription("4 years left");
+    expect(payment).toHaveValue("£0");
+    expect(payment).toHaveAccessibleDescription(workedHint);
+    expect(choice("Work out", dialog)).toHaveValue("payment");
+    expect(year).toHaveValue("2030");
+    expect(year).toHaveAccessibleDescription("4 years left");
     expect(field("Balloon", dialog)).toHaveValue("£0");
   });
 
@@ -91,25 +92,26 @@ describe("CarDialog", () => {
   // carried on clears the whole in 4.9 years.
   it("works the payment out from the balance, balloon, rate and term, and saves a new car with its PCP", async () => {
     const onSaved = vi.fn<() => void>();
-    renderDialog({ onSaved });
+    renderDialog({ onSaved }, { hasToaster: true });
     const dialog = openDialog();
+    const balloon = field("Balloon", dialog);
+    const payment = field("Monthly payment", dialog);
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     fireEvent.change(field("Name", dialog), { target: { value: " Golf " } });
     commit(field("Value", dialog), "18,000");
     commit(field("Depreciation", dialog), "15");
     commit(field("Balance owed", dialog), "14,000");
-    commit(field("Balloon", dialog), "6,000");
+    commit(balloon, "6,000");
     commit(field("Rate", dialog), "7.9");
     commit(field("Year", dialog), "2029");
 
     expect(
       within(dialog).getByRole("heading", { name: "Golf" }),
     ).toBeInTheDocument();
-    expect(field("Monthly payment", dialog)).toHaveValue("£290");
-    expect(field("Monthly payment", dialog)).toHaveAccessibleDescription(
-      workedHint,
-    );
-    expect(field("Balloon", dialog)).toHaveAccessibleDescription(
+    expect(payment).toHaveValue("£290");
+    expect(payment).toHaveAccessibleDescription(workedHint);
+    expect(balloon).toHaveAccessibleDescription(
       "Refinanced on the same terms at the end, 4.9 years in all",
     );
 
@@ -117,7 +119,7 @@ describe("CarDialog", () => {
     const { promise, resolve: answer } =
       Promise.withResolvers<Answer<Account>>();
     vi.mocked(saveCar).mockReturnValue(promise);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(save);
 
     expect(saveCar).toHaveBeenCalledExactlyOnceWith(
       null,
@@ -135,16 +137,13 @@ describe("CarDialog", () => {
       },
       null,
     );
-    expect(
-      within(dialog).getByRole("button", { name: "Save" }),
-    ).toHaveAttribute("aria-busy", "true");
+    expect(save).toHaveAttribute("aria-busy", "true");
     expect(onSaved).not.toHaveBeenCalled();
 
     answer(accepted(golf));
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("dialog", { name: "Car added" }),
     ).toHaveAccessibleDescription("Golf · with its PCP and payments");
@@ -156,43 +155,39 @@ describe("CarDialog", () => {
   it("opens a car on its records as the PCP it is, with the term worked out, and writes the edit back", async () => {
     const onSaved = vi.fn<() => void>();
     saved(golf);
-    renderDialog({ car, onSaved });
+    renderDialog({ car, onSaved }, { hasToaster: true });
     const dialog = openDialog();
+    const value = field("Value", dialog);
+    const floor = field("Floor", dialog);
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     expect(within(dialog).getByText("Edit car")).toHaveClass("text-brand");
     expect(
       within(dialog).getByRole("heading", { name: "Golf" }),
     ).toBeInTheDocument();
     expect(field("Name", dialog)).toHaveValue("Golf");
-    expect(
-      within(dialog).getByRole("combobox", { name: "Agreement" }),
-    ).toHaveValue("pcp");
-    expect(field("Value", dialog)).toHaveValue("£18,000");
+    expect(choice("Agreement", dialog)).toHaveValue("pcp");
+    expect(value).toHaveValue("£18,000");
     expect(field("Depreciation", dialog)).toHaveValue("15.00%");
-    expect(field("Floor", dialog)).toHaveValue("£0");
-    expect(field("Floor", dialog)).toHaveAccessibleDescription(
-      "Today's money, £0 for none",
-    );
+    expect(floor).toHaveValue("£0");
+    expect(floor).toHaveAccessibleDescription("Today's money, £0 for none");
     expect(field("Balance owed", dialog)).toHaveValue("£14,000");
     expect(field("Rate", dialog)).toHaveValue("7.90%");
     expect(field("Monthly payment", dialog)).toHaveValue("£290");
-    expect(
-      within(dialog).getByRole("combobox", { name: "Work out" }),
-    ).toHaveValue("term");
-    expect(
-      within(dialog).getByRole("combobox", { name: "Agreement ends" }),
-    ).toHaveAccessibleDescription(workedHint);
+    expect(choice("Work out", dialog)).toHaveValue("term");
+    expect(choice("Agreement ends", dialog)).toHaveAccessibleDescription(
+      workedHint,
+    );
     expect(field("Year", dialog)).toHaveAccessibleDescription("3 years left");
     expect(field("Balloon", dialog)).toHaveValue("£6,000");
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(save).toBeEnabled();
 
-    commit(field("Value", dialog), "16,000");
-    commit(field("Floor", dialog), "3,000");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    commit(value, "16,000");
+    commit(floor, "3,000");
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveCar).toHaveBeenCalledExactlyOnceWith(
       golf.id,
       {
@@ -219,12 +214,13 @@ describe("CarDialog", () => {
   it("opens a car on a loan as the loan it is, and saves it with its loan", async () => {
     const onSaved = vi.fn<() => void>();
     saved(golf);
-    renderDialog({ car: { ...car, loans: [loan] }, onSaved });
+    renderDialog(
+      { car: { ...car, loans: [loan] }, onSaved },
+      { hasToaster: true },
+    );
     const dialog = openDialog();
 
-    expect(
-      within(dialog).getByRole("combobox", { name: "Agreement" }),
-    ).toHaveValue("loan");
+    expect(choice("Agreement", dialog)).toHaveValue("loan");
     expect(
       within(dialog).queryByRole("textbox", { name: "Balloon" }),
     ).not.toBeInTheDocument();
@@ -232,9 +228,8 @@ describe("CarDialog", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveCar).toHaveBeenCalledExactlyOnceWith(
       golf.id,
       {
@@ -260,9 +255,7 @@ describe("CarDialog", () => {
     renderDialog({ car: { ...car, loans: [] } });
     const dialog = openDialog();
 
-    expect(
-      within(dialog).getByRole("combobox", { name: "Agreement" }),
-    ).toHaveValue("outright");
+    expect(choice("Agreement", dialog)).toHaveValue("outright");
     expect(
       within(dialog).queryByRole("textbox", { name: "Balance owed" }),
     ).not.toBeInTheDocument();
@@ -275,30 +268,30 @@ describe("CarDialog", () => {
   it("works the rate out from the balance, balloon, term and payment, and holds the save when none fits", () => {
     renderDialog();
     const dialog = openDialog();
+    const payment = field("Monthly payment", dialog);
+    const rate = field("Rate", dialog);
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     fireEvent.change(field("Name", dialog), { target: { value: "Golf" } });
-    fireEvent.change(
-      within(dialog).getByRole("combobox", { name: "Work out" }),
-      { target: { value: "rate" } },
-    );
+    fireEvent.change(choice("Work out", dialog), { target: { value: "rate" } });
     commit(field("Balance owed", dialog), "14,000");
     commit(field("Balloon", dialog), "6,000");
     commit(field("Year", dialog), "2029");
-    commit(field("Monthly payment", dialog), "290");
+    commit(payment, "290");
 
-    expect(field("Rate", dialog)).toHaveValue("7.92%");
-    expect(field("Rate", dialog)).toHaveAccessibleDescription(workedHint);
-    expect(field("Monthly payment", dialog)).not.toHaveAccessibleDescription();
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(rate).toHaveValue("7.92%");
+    expect(rate).toHaveAccessibleDescription(workedHint);
+    expect(payment).not.toHaveAccessibleDescription();
+    expect(save).toBeEnabled();
 
-    commit(field("Monthly payment", dialog), "200");
+    commit(payment, "200");
 
-    expect(field("Rate", dialog)).toHaveValue("");
-    expect(field("Rate", dialog)).toHaveAttribute("aria-invalid", "true");
+    expect(rate).toHaveValue("");
+    expect(rate).toHaveAttribute("aria-invalid", "true");
     expect(
       within(dialog).getByText("No rate reaches the balloon over the term"),
     ).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(save).toBeDisabled();
   });
 
   // £290 a month reaches the balloon in three years; £90 a month does not
@@ -308,44 +301,41 @@ describe("CarDialog", () => {
   it("works the term out from the balance, balloon, rate and payment, and saves finance that never clears", async () => {
     const onSaved = vi.fn<() => void>();
     saved(golf);
-    renderDialog({ onSaved });
+    renderDialog({ onSaved }, { hasToaster: true });
     const dialog = openDialog();
+    const balloon = field("Balloon", dialog);
+    const payment = field("Monthly payment", dialog);
+    const year = field("Year", dialog);
+    const ends = choice("Agreement ends", dialog);
+    const save = within(dialog).getByRole("button", { name: "Save" });
 
     fireEvent.change(field("Name", dialog), { target: { value: "Golf" } });
-    fireEvent.change(
-      within(dialog).getByRole("combobox", { name: "Work out" }),
-      { target: { value: "term" } },
-    );
+    fireEvent.change(choice("Work out", dialog), { target: { value: "term" } });
     commit(field("Balance owed", dialog), "14,000");
-    commit(field("Balloon", dialog), "6,000");
+    commit(balloon, "6,000");
     commit(field("Rate", dialog), "7.9");
-    commit(field("Monthly payment", dialog), "290");
-
-    const ends = within(dialog).getByRole("combobox", {
-      name: "Agreement ends",
-    });
+    commit(payment, "290");
 
     expect(ends).toHaveDisplayValue("August");
-    expect(field("Year", dialog)).toHaveValue("2029");
-    expect(field("Year", dialog)).toHaveAccessibleDescription("3 years left");
+    expect(year).toHaveValue("2029");
+    expect(year).toHaveAccessibleDescription("3 years left");
 
-    commit(field("Monthly payment", dialog), "90");
+    commit(payment, "90");
 
     expect(ends).toHaveDisplayValue("—");
     expect(ends).toHaveAccessibleDescription("Never, at this payment");
-    expect(field("Year", dialog)).toHaveAccessibleDescription(
+    expect(year).toHaveAccessibleDescription(
       "Never reaches the balloon at this payment",
     );
-    expect(field("Balloon", dialog)).toHaveAccessibleDescription(
+    expect(balloon).toHaveAccessibleDescription(
       "Refinanced on the same terms at the end",
     );
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(save).toBeEnabled();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(save);
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveCar).toHaveBeenCalledExactlyOnceWith(
       null,
       {
@@ -371,31 +361,30 @@ describe("CarDialog", () => {
   it("changes no figure on a choice alone, until one is typed", () => {
     renderDialog();
     const dialog = openDialog();
+    const payment = field("Monthly payment", dialog);
+    const rate = field("Rate", dialog);
 
     commit(field("Balance owed", dialog), "14,000");
     commit(field("Balloon", dialog), "6,000");
-    commit(field("Rate", dialog), "7.9");
+    commit(rate, "7.9");
     commit(field("Year", dialog), "2029");
 
-    expect(field("Monthly payment", dialog)).toHaveValue("£290");
+    expect(payment).toHaveValue("£290");
 
-    fireEvent.change(
-      within(dialog).getByRole("combobox", { name: "Work out" }),
-      { target: { value: "rate" } },
-    );
+    fireEvent.change(choice("Work out", dialog), { target: { value: "rate" } });
 
-    expect(field("Monthly payment", dialog)).toHaveValue("£290");
-    expect(field("Monthly payment", dialog)).not.toHaveAttribute("readonly");
-    expect(field("Rate", dialog)).toHaveValue("7.90%");
-    expect(field("Rate", dialog)).toHaveAccessibleDescription(workedHint);
+    expect(payment).toHaveValue("£290");
+    expect(payment).not.toHaveAttribute("readonly");
+    expect(rate).toHaveValue("7.90%");
+    expect(rate).toHaveAccessibleDescription(workedHint);
 
     fireEvent.change(field("Name", dialog), { target: { value: "Golf" } });
 
-    expect(field("Rate", dialog)).toHaveValue("7.90%");
+    expect(rate).toHaveValue("7.90%");
 
-    commit(field("Monthly payment", dialog), "300");
+    commit(payment, "300");
 
-    expect(field("Rate", dialog)).not.toHaveValue("7.90%");
+    expect(rate).not.toHaveValue("7.90%");
   });
 
   // The balloon typed on a PCP goes with the agreement: a car made a
@@ -403,11 +392,9 @@ describe("CarDialog", () => {
   it("saves a car owned outright as the asset alone, and a loan with no balloon", async () => {
     const onSaved = vi.fn<() => void>();
     saved({ ...golf, id: 8, name: "Polo" });
-    renderDialog({ onSaved });
+    renderDialog({ onSaved }, { hasToaster: true });
     const dialog = openDialog();
-    const agreement = within(dialog).getByRole("combobox", {
-      name: "Agreement",
-    });
+    const agreement = choice("Agreement", dialog);
 
     fireEvent.change(field("Name", dialog), { target: { value: "Polo" } });
     commit(field("Balance owed", dialog), "10,000");
@@ -430,9 +417,8 @@ describe("CarDialog", () => {
     commit(field("Depreciation", dialog), "20");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveCar).toHaveBeenCalledExactlyOnceWith(
       null,
       {
@@ -459,23 +445,22 @@ describe("CarDialog", () => {
     vi.mocked(saveCar).mockResolvedValue(
       refused("A pension a salary feeds stays a pension"),
     );
-    renderDialog({ onSaved });
+    renderDialog({ onSaved }, { hasToaster: true });
     const dialog = openDialog();
 
     fireEvent.change(field("Name", dialog), { target: { value: "Polo" } });
-    fireEvent.change(
-      within(dialog).getByRole("combobox", { name: "Agreement" }),
-      { target: { value: "outright" } },
-    );
+    fireEvent.change(choice("Agreement", dialog), {
+      target: { value: "outright" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Car not saved" }),
-      ).toHaveAccessibleDescription("A pension a salary feeds stays a pension");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Car not saved" }),
+    ).toHaveAccessibleDescription("A pension a salary feeds stays a pension");
     expect(onSaved).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Polo" })).toBeVisible();
+    expect(dialog).toBeVisible();
+    expect(dialog).toHaveAccessibleName("Polo");
   });
 
   it("tells the caller when it is dismissed, and saves nothing", () => {
@@ -503,8 +488,16 @@ describe("CarDialog", () => {
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(car.asset);
     expect(saveCar).not.toHaveBeenCalled();
 
-    view.unmount();
-    renderDialog({ onDelete });
+    view.rerender(
+      <CarDialog
+        car={null}
+        key="new"
+        onDelete={onDelete}
+        onDismiss={vi.fn<() => void>()}
+        onSaved={vi.fn<() => void>()}
+        plan={plan}
+      />,
+    );
 
     expect(
       within(openDialog()).queryByRole("button", { name: "Delete" }),

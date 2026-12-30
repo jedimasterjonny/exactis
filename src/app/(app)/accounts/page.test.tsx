@@ -21,6 +21,8 @@ import { getPortfolioFeed } from "@/store/portfolio";
 
 import Accounts, { metadata } from "./page";
 
+const baseHousehold = soundKept(blank).household;
+
 // The page over the fixture's household, as the store reads it, with
 // the accounts and expense lines a test gives.
 async function renderAccounts({
@@ -45,7 +47,7 @@ async function renderAccounts({
         },
   );
   vi.mocked(getHousehold).mockResolvedValue({
-    ...soundKept(blank).household,
+    ...baseHousehold,
     accounts: [...held],
     children,
     owners,
@@ -121,7 +123,10 @@ describe("Accounts", () => {
   // no pension to count the drawing of, leaves the plan £159,620 below
   // nothing, signed as the balance sheet's total writes it.
   it("signs a net worth below nothing", async () => {
-    await renderAccounts({ held: [accounts[2], accounts[4]] });
+    await renderAccounts({
+      held: [accounts[2], accounts[4]],
+      household: { children: [], schedule: { expenses: [], income: [] } },
+    });
 
     expect(screen.getAllByRole("heading", { level: 2 })[0]?.textContent).toBe(
       "The plan starts from a\u00a0net\u00a0worth of −£159,620.",
@@ -358,6 +363,7 @@ describe("Accounts", () => {
       },
       held: [linkedPension, staleIsa, linkedCash, pairedCashLink, missingLink],
       household: {
+        children: [],
         cma: { latest: cma, previous: null },
         curve,
         deductions: { dividends: 0.02, fees: 0.002 },
@@ -368,6 +374,7 @@ describe("Accounts", () => {
           accountRates: { [linkedPension.id]: { rate: 0.07956 } },
         },
         rateSet: "cma",
+        schedule: { expenses: [], income: [] },
         targets: heldTargets,
       },
     });
@@ -375,44 +382,52 @@ describe("Accounts", () => {
     // Balance sheet renders bespoke growth on the linked saving, inline
     // Portfolio indicator on fixed-rate linked cash, and qualifies the
     // caption with "Unlinked savings" and "now".
+    const sheet = screen.getByRole("region", { name: "Balance sheet" });
     expect(
-      screen.getByText(
+      within(sheet).getByText(
         "Unlinked savings grow at the plan rate, 5.00% now, unless set otherwise",
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("grows 7.96% a year now · Alpha ISA in Portfolio"),
+      within(sheet).getByText(
+        "grows 7.96% a year now · Alpha ISA in Portfolio",
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("holds its value · Emergency Cash in Portfolio"),
+      within(sheet).getByText("holds its value · Emergency Cash in Portfolio"),
     ).toBeInTheDocument();
 
     // Opening the pension shows grouped Securities & Cash optgroups,
     // deduplicates collisions, excludes paired cash and retired accounts,
     // and previews bespoke, fallback, cash, and collision reasons.
-    fireEvent.click(screen.getByRole("button", { name: "Workplace pension" }));
+    fireEvent.click(
+      within(sheet).getByRole("button", { name: "Workplace pension" }),
+    );
     const pensionDialog = screen.getByRole("dialog", {
       name: "Workplace pension",
     });
     const selector = within(pensionDialog).getByRole("combobox", {
       name: "Portfolio account",
     });
+    const groups = within(selector).getAllByRole("group");
+    expect(groups.map((group) => group.getAttribute("label"))).toStrictEqual([
+      "Securities accounts",
+      "Cash accounts",
+    ]);
+    const [securitiesGroup, cashGroup] = groups;
     expect(
-      within(selector)
-        .getAllByRole("group")
-        .map((group) => group.getAttribute("label")),
-    ).toStrictEqual(["Securities accounts", "Cash accounts"]);
-    expect(
-      within(
-        within(selector).getByRole("group", { name: "Securities accounts" }),
-      )
-        .getAllByRole("option")
-        .map((option) => option.textContent),
+      securitiesGroup !== undefined
+        ? within(securitiesGroup)
+            .getAllByRole("option")
+            .map((option) => option.textContent)
+        : [],
     ).toStrictEqual(["Alpha ISA", "Dup Sec", "Shared Name", "Zeta SIPP"]);
     expect(
-      within(within(selector).getByRole("group", { name: "Cash accounts" }))
-        .getAllByRole("option")
-        .map((option) => option.textContent),
+      cashGroup !== undefined
+        ? within(cashGroup)
+            .getAllByRole("option")
+            .map((option) => option.textContent)
+        : [],
     ).toStrictEqual([
       "Closed Empty",
       "Dup Cash",
@@ -455,11 +470,14 @@ describe("Accounts", () => {
 
     // Retired, paired-reference-cash, and missing links surface clear unavailable reasons and accurate option suffixes.
     fireEvent.click(
-      screen.getByRole("button", { name: "Stocks & shares ISA" }),
+      within(sheet).getByRole("button", { name: "Stocks & shares ISA" }),
     );
-    const retiredSelect = within(
-      screen.getByRole("dialog", { name: "Stocks & shares ISA" }),
-    ).getByRole("combobox", { name: "Portfolio account" });
+    const retiredDialog = screen.getByRole("dialog", {
+      name: "Stocks & shares ISA",
+    });
+    const retiredSelect = within(retiredDialog).getByRole("combobox", {
+      name: "Portfolio account",
+    });
     expect(retiredSelect).toHaveAccessibleDescription(
       "Retired in Portfolio · uses the plan rate, 5.00% now",
     );
@@ -468,12 +486,15 @@ describe("Accounts", () => {
         name: "Retired ISA (retired)",
       }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(
+      within(retiredDialog).getByRole("button", { name: "Cancel" }),
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Paired Link" }));
-    const pairedSelect = within(
-      screen.getByRole("dialog", { name: "Paired Link" }),
-    ).getByRole("combobox", { name: "Portfolio account" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Paired Link" }));
+    const pairedDialog = screen.getByRole("dialog", { name: "Paired Link" });
+    const pairedSelect = within(pairedDialog).getByRole("combobox", {
+      name: "Portfolio account",
+    });
     expect(pairedSelect).toHaveAccessibleDescription(
       "Paired as reference cash for Alpha ISA and Zeta SIPP · fixed rate applies",
     );
@@ -482,12 +503,17 @@ describe("Accounts", () => {
         name: "Alpha Cash (unavailable)",
       }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(
+      within(pairedDialog).getByRole("button", { name: "Cancel" }),
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Missing Link" }));
-    const missingSelect = within(
-      screen.getByRole("dialog", { name: "Missing Link" }),
-    ).getByRole("combobox", { name: "Portfolio account" });
+    fireEvent.click(
+      within(sheet).getByRole("button", { name: "Missing Link" }),
+    );
+    const missingDialog = screen.getByRole("dialog", { name: "Missing Link" });
+    const missingSelect = within(missingDialog).getByRole("combobox", {
+      name: "Portfolio account",
+    });
     expect(missingSelect).toHaveAccessibleDescription(
       "Not found in Portfolio · fixed rate applies",
     );
@@ -526,13 +552,23 @@ describe("Accounts", () => {
         { ...accounts[1], portfolio: "Gone ISA" },
         accounts[2],
       ],
-      household: { targets: legacyTargets },
+      household: {
+        children: [],
+        schedule: { expenses: [], income: [] },
+        targets: legacyTargets,
+      },
     });
+    const sheet = screen.getByRole("region", { name: "Balance sheet" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Workplace pension" }));
-    const selector = within(
-      screen.getByRole("dialog", { name: "Workplace pension" }),
-    ).getByRole("combobox", { name: "Portfolio account" });
+    fireEvent.click(
+      within(sheet).getByRole("button", { name: "Workplace pension" }),
+    );
+    const pensionDialog = screen.getByRole("dialog", {
+      name: "Workplace pension",
+    });
+    const selector = within(pensionDialog).getByRole("combobox", {
+      name: "Portfolio account",
+    });
     expect(
       within(selector)
         .getAllByRole("option")
@@ -543,19 +579,27 @@ describe("Accounts", () => {
       "Stocks & shares ISA",
       "Workplace pension",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Current account" }));
-    expect(
-      within(screen.getByRole("dialog", { name: "Current account" })).getByRole(
-        "combobox",
-        { name: "Portfolio account" },
-      ),
-    ).toHaveAccessibleDescription("Only applies on the plan rate");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(
+      within(pensionDialog).getByRole("button", { name: "Cancel" }),
+    );
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Stocks & shares ISA" }),
+      within(sheet).getByRole("button", { name: "Current account" }),
+    );
+    const currentDialog = screen.getByRole("dialog", {
+      name: "Current account",
+    });
+    expect(
+      within(currentDialog).getByRole("combobox", {
+        name: "Portfolio account",
+      }),
+    ).toHaveAccessibleDescription("Only applies on the plan rate");
+    fireEvent.click(
+      within(currentDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    fireEvent.click(
+      within(sheet).getByRole("button", { name: "Stocks & shares ISA" }),
     );
     expect(
       within(

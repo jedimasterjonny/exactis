@@ -1,10 +1,4 @@
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { IncomeLine } from "@/data/income";
@@ -42,6 +36,12 @@ const annuity: IncomeLine = {
   name: "Annuity",
 };
 const [pension] = accounts;
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 // Save reports through the toast manager, which needs its Toaster
 // mounted. The fixture's accounts hold the one pension the salary feeds.
@@ -130,7 +130,7 @@ describe("IncomeSchedule", () => {
   // the store answers, and closes on the answer; the row goes when the
   // page re-reads.
   it("asks before deleting a line, and deletes it on confirm", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     const { promise, resolve: answer } =
       Promise.withResolvers<Answer<undefined>>();
     vi.mocked(removeIncomeLine).mockReturnValue(promise);
@@ -151,17 +151,16 @@ describe("IncomeSchedule", () => {
     ).toHaveAttribute("aria-busy", "true");
 
     answer(accepted(undefined));
+    await flush();
 
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Income line deleted" }),
     ).toHaveAccessibleDescription("Salary");
   });
 
   it("keeps the question open when the store refuses, and says why", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     vi.mocked(removeIncomeLine).mockResolvedValue(
       refused("No income line was written"),
     );
@@ -169,16 +168,16 @@ describe("IncomeSchedule", () => {
     fireEvent.click(
       within(openRow("Salary")).getByRole("button", { name: "Delete" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Income line not deleted" }),
-      ).toHaveAccessibleDescription("No income line was written");
+    const question = screen.getByRole("alertdialog", {
+      name: "Delete Salary?",
     });
+    fireEvent.click(within(question).getByRole("button", { name: "Delete" }));
+    await flush();
+
     expect(
-      screen.getByRole("alertdialog", { name: "Delete Salary?" }),
-    ).toBeVisible();
+      screen.getByRole("dialog", { name: "Income line not deleted" }),
+    ).toHaveAccessibleDescription("No income line was written");
+    expect(question).toBeVisible();
   });
 
   it("drops the question on cancel and deletes nothing", () => {
@@ -189,9 +188,10 @@ describe("IncomeSchedule", () => {
         name: "Delete",
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const question = screen.getByRole("alertdialog");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(question).not.toBeInTheDocument();
     expect(removeIncomeLine).not.toHaveBeenCalled();
   });
 
@@ -199,16 +199,15 @@ describe("IncomeSchedule", () => {
   // closes the dialog before it asks. A new line has nothing yet to
   // delete.
   it("asks from a saved line's dialog before deleting it, the dialog closing first", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     vi.mocked(removeIncomeLine).mockResolvedValue(accepted(undefined));
 
+    const newDialog = openEntry("Add income line");
     expect(
-      within(openEntry("Add income line")).queryByRole("button", {
-        name: "Delete",
-      }),
+      within(newDialog).queryByRole("button", { name: "Delete" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(newDialog).getByRole("button", { name: "Cancel" }));
     fireEvent.click(
       within(openRow("Salary")).getByRole("button", { name: "Delete" }),
     );
@@ -221,15 +220,14 @@ describe("IncomeSchedule", () => {
     fireEvent.click(within(question).getByRole("button", { name: "Delete" }));
 
     expect(removeIncomeLine).toHaveBeenCalledExactlyOnceWith(salary.id);
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(question).not.toBeInTheDocument();
   });
 
   // A deletion asked for over a save in flight would race it, so the
   // Delete holds while the line's save is on its way.
   it("holds a saved line's delete while its save is on its way", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     // The store's answer is held back, so the save can be seen in flight,
     // and given at the end, so no save is left on its way.
     const { promise, resolve: answer } =
@@ -248,12 +246,9 @@ describe("IncomeSchedule", () => {
     ).toBeDisabled();
 
     answer(accepted(salary));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Salary" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it("draws the empty state for none", () => {
@@ -348,7 +343,7 @@ describe("IncomeSchedule", () => {
   // accounts and none, opening on none with no share to give up until a
   // pension is chosen, when the share opens on nothing.
   it("adds a salary feeding a pension a share of its base", async () => {
-    renderSchedule();
+    renderSchedule([]);
 
     const dialog = openEntry("Add income line");
     const choice = within(dialog).getByRole("combobox", { name: "Pension" });
@@ -402,12 +397,9 @@ describe("IncomeSchedule", () => {
     );
     saved({ ...salary, id: 5 });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "New job" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveIncomeLine).toHaveBeenCalledExactlyOnceWith(
       null,
       {
@@ -442,7 +434,7 @@ describe("IncomeSchedule", () => {
   // the store's to give. The pension's name goes as typed, since the
   // store trims it as it trims the line's.
   it("adds a salary opening a pension of its own, the first owner's, with the save held until the pension is named", async () => {
-    renderSchedule();
+    renderSchedule([]);
 
     const dialog = openEntry("Add income line");
     const save = (): HTMLElement =>
@@ -493,12 +485,9 @@ describe("IncomeSchedule", () => {
     );
     saved({ ...salary, feeds: 7, id: 5 });
     fireEvent.click(save());
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "New job" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveIncomeLine).toHaveBeenCalledExactlyOnceWith(
       null,
       {
@@ -532,7 +521,7 @@ describe("IncomeSchedule", () => {
   // category takes the pension row with the parts and brings both back
   // as the line opened with them.
   it("opens a salary's pension and share as they are, keeps them across the choices and writes an edit back", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     saved({ ...salary, feeds: sipp.id, sacrifice: 0.05 });
 
     const dialog = openRow("Salary");
@@ -583,12 +572,9 @@ describe("IncomeSchedule", () => {
     );
     commit(share(), "5");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Salary" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveIncomeLine).toHaveBeenCalledExactlyOnceWith(
       16,
       {
@@ -624,7 +610,7 @@ describe("IncomeSchedule", () => {
     render(
       <IncomeSchedule
         accounts={accounts}
-        lines={incomeLines}
+        lines={[]}
         milestones={milestones}
         owners={owners}
         plan={retiringAt(plan, 28)}
@@ -676,7 +662,7 @@ describe("IncomeSchedule", () => {
   });
 
   it("adds a named line ending in a year and reports it", async () => {
-    renderSchedule();
+    renderSchedule([]);
 
     const dialog = openEntry("Add income line");
 
@@ -842,19 +828,16 @@ describe("IncomeSchedule", () => {
         startsAt: null,
       }),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Bonus scheme" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Income line added" }),
     ).toHaveAccessibleDescription("Bonus scheme · 2030–2035");
   });
 
   it("drops a cancelled draft and leaves a cleared figure as it was", () => {
-    renderSchedule();
+    renderSchedule([]);
 
     let dialog = openEntry("Add income line");
 
@@ -885,7 +868,7 @@ describe("IncomeSchedule", () => {
   });
 
   it("opens an open-ended line as it is, ends it in a year and writes the edit back", async () => {
-    renderSchedule([...incomeLines, annuity]);
+    renderSchedule([annuity]);
     saved({ ...annuity, lastYear: 2070 });
 
     const dialog = openRow("Annuity");
@@ -934,12 +917,9 @@ describe("IncomeSchedule", () => {
 
     commit(within(dialog).getByRole("textbox", { name: "Last year" }), "2070");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Annuity" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Income line updated" }),
     ).toHaveAccessibleDescription("Annuity · 2060–2070");
@@ -1023,12 +1003,9 @@ describe("IncomeSchedule", () => {
 
     commit(within(dialog).getByRole("textbox", { name: "RSUs" }), "20,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Salary" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Income line updated" }),
     ).toHaveAccessibleDescription("Salary · 2026–2052");
@@ -1063,7 +1040,7 @@ describe("IncomeSchedule", () => {
   // cadence for its bonus is paid it every month, and one moved there
   // names neither the cadence nor a month.
   it("pays a salary's bonus once a year in a month chosen, keeps it across the category, and writes it back", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     saved({ ...salary, bonusCadence: "year", bonusMonth: 1 });
 
     const dialog = openRow("Salary");
@@ -1096,12 +1073,9 @@ describe("IncomeSchedule", () => {
       { target: { value: "1" } },
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Salary" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveIncomeLine).toHaveBeenCalledExactlyOnceWith(
       id,
       {
@@ -1134,18 +1108,17 @@ describe("IncomeSchedule", () => {
 
     fireEvent.change(paid, { target: { value: "month" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(saveIncomeLine).toHaveBeenCalledExactlyOnceWith(
-        id,
-        { ...salaryValues, opens: null },
-        { ...salary, bonusCadence: "year", bonusMonth: 1 },
-      );
-    });
+    expect(saveIncomeLine).toHaveBeenCalledExactlyOnceWith(
+      id,
+      { ...salaryValues, opens: null },
+      { ...salary, bonusCadence: "year", bonusMonth: 1 },
+    );
   });
 
   it("holds the save while the line ends before it starts, and frees it when it runs to the end", async () => {
-    renderSchedule();
+    renderSchedule([salary]);
     saved({ ...salary, lastYear: null });
 
     const dialog = openRow("Salary");
@@ -1172,12 +1145,9 @@ describe("IncomeSchedule", () => {
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Salary" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Income line updated" }),
     ).toHaveAccessibleDescription("Salary · 2026 on");
@@ -1213,7 +1183,7 @@ describe("IncomeSchedule", () => {
     render(
       <IncomeSchedule
         accounts={accounts}
-        lines={incomeLines}
+        lines={[salary]}
         milestones={milestones}
         owners={[...owners, sam]}
         plan={{ ...plan, owners: [...plan.owners, sam] }}
@@ -1243,11 +1213,8 @@ describe("IncomeSchedule", () => {
       { ...values, opens: null, owner: sam.id },
       salary,
     );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Salary" }),
-      ).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it("trims Group on save, excludes State Pension from suggestions, and opens valid defaults from '+ Add line' across earned, partner, post-retirement, and non-earned groups", async () => {
@@ -1368,10 +1335,12 @@ describe("IncomeSchedule", () => {
       { wrapper: Toaster },
     );
 
+    const card = screen.getByRole("region", { name: "What comes in" });
+
     // 1. Primary owner earned group -> firstYear 2036, endsAt "retirement", resets bonus/rsu/sacrifice.
-    pressRow("My career");
+    pressRow("My career", card);
     fireEvent.click(
-      screen.getByRole("button", { name: "Add line to My career" }),
+      within(card).getByRole("button", { name: "Add line to My career" }),
     );
     const primaryDialog = screen.getByRole("dialog", { name: "Untitled line" });
     const groupInput = within(primaryDialog).getByRole("combobox", {
@@ -1438,16 +1407,35 @@ describe("IncomeSchedule", () => {
       }),
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Role 3" }),
-      ).not.toBeInTheDocument();
+    await flush();
+    expect(primaryDialog).not.toBeInTheDocument();
+
+    // 6. Clearing Group on edit omits group from the saved draft.
+    pressRow("Role 1", card);
+    const editRole = screen.getByRole("dialog", { name: "Role 1" });
+    saved({
+      ...salary,
+      firstYear: 2026,
+      id: 51,
+      lastYear: 2030,
+      name: "Role 1",
     });
+    fireEvent.change(
+      within(editRole).getByRole("combobox", { name: "Group" }),
+      { target: { value: "   " } },
+    );
+    fireEvent.click(within(editRole).getByRole("button", { name: "Save" }));
+    const clearedDraft = vi.mocked(saveIncomeLine).mock.calls[1]?.[1];
+    expect(clearedDraft).toBeDefined();
+    expect("group" in (clearedDraft ?? {})).toBe(false);
+    await flush();
+    expect(editRole).not.toBeInTheDocument();
+    pressRow("My career", card);
 
     // 2. Partner earned group (Sam retires 2052 !== household 2053) -> endsAt null, lastYear 2051.
-    pressRow("Sam career");
+    pressRow("Sam career", card);
     fireEvent.click(
-      screen.getByRole("button", { name: "Add line to Sam career" }),
+      within(card).getByRole("button", { name: "Add line to Sam career" }),
     );
     const partnerDialog = screen.getByRole("dialog", { name: "Untitled line" });
     expect(
@@ -1465,11 +1453,12 @@ describe("IncomeSchedule", () => {
     fireEvent.click(
       within(partnerDialog).getByRole("button", { name: "Cancel" }),
     );
+    pressRow("Sam career", card);
 
     // 3. Non-earned group (pension) -> open-ended (endsAt null, lastYear null).
-    pressRow("Pensions");
+    pressRow("Pensions", card);
     fireEvent.click(
-      screen.getByRole("button", { name: "Add line to Pensions" }),
+      within(card).getByRole("button", { name: "Add line to Pensions" }),
     );
     const pensionDialog = screen.getByRole("dialog", { name: "Untitled line" });
     expect(
@@ -1481,11 +1470,12 @@ describe("IncomeSchedule", () => {
     fireEvent.click(
       within(pensionDialog).getByRole("button", { name: "Cancel" }),
     );
+    pressRow("Pensions", card);
 
     // 4. Earned group whose nextYear >= retirement (2053) -> open-ended rather than inverted.
-    pressRow("Late career");
+    pressRow("Late career", card);
     fireEvent.click(
-      screen.getByRole("button", { name: "Add line to Late career" }),
+      within(card).getByRole("button", { name: "Add line to Late career" }),
     );
     const lateDialog = screen.getByRole("dialog", { name: "Untitled line" });
     expect(
@@ -1495,39 +1485,17 @@ describe("IncomeSchedule", () => {
       within(lateDialog).getByRole("combobox", { name: "Ends" }),
     ).toHaveValue("open");
     fireEvent.click(within(lateDialog).getByRole("button", { name: "Cancel" }));
+    pressRow("Late career", card);
 
     // 5. All-0-year group falls back to base firstYear (2026).
-    pressRow("Zero income");
+    pressRow("Zero income", card);
     fireEvent.click(
-      screen.getByRole("button", { name: "Add line to Zero income" }),
+      within(card).getByRole("button", { name: "Add line to Zero income" }),
     );
     const zeroDialog = screen.getByRole("dialog", { name: "Untitled line" });
     expect(
       within(zeroDialog).getByRole("textbox", { name: "First year" }),
     ).toHaveValue("2026");
     fireEvent.click(within(zeroDialog).getByRole("button", { name: "Cancel" }));
-
-    // 6. Clearing Group on edit omits group from the saved draft.
-    const editRole = openRow("Role 1");
-    saved({
-      ...salary,
-      firstYear: 2026,
-      id: 51,
-      lastYear: 2030,
-      name: "Role 1",
-    });
-    fireEvent.change(
-      within(editRole).getByRole("combobox", { name: "Group" }),
-      { target: { value: "   " } },
-    );
-    fireEvent.click(within(editRole).getByRole("button", { name: "Save" }));
-    const clearedDraft = vi.mocked(saveIncomeLine).mock.calls[1]?.[1];
-    expect(clearedDraft).toBeDefined();
-    expect("group" in (clearedDraft ?? {})).toBe(false);
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Role 1" }),
-      ).not.toBeInTheDocument();
-    });
   });
 });

@@ -1,12 +1,6 @@
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
@@ -36,6 +30,11 @@ import { commit, openEntry } from "@/test/dom";
 import { AccountLedger } from "./account-ledger";
 
 const [pension, isa, cash, home, mortgage] = accounts;
+const defaultMilestones = moveChoices(
+  markersOf(milestones, retiring),
+  retiring,
+  [],
+);
 
 // Asks to delete an account from the Delete in the dialog its row
 // opens, which is where the sheet deletes from.
@@ -50,11 +49,17 @@ function flow(): HTMLElement {
   return screen.getByRole("region", { name: "Where the month's money goes" });
 }
 
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 // Opens an entry of the sheet from its row, a button named by the
 // account, and hands back the dialog it opens, named by the account the
 // dialog is open on.
 function openRow(name: string, opens = name): HTMLElement {
-  fireEvent.click(screen.getByRole("button", { name }));
+  fireEvent.click(within(sheet()).getByRole("button", { name }));
   return screen.getByRole("dialog", { name: opens });
 }
 
@@ -69,9 +74,9 @@ function renderLedger(
     <AccountLedger
       accounts={accounts}
       expenses={[]}
-      kids={children}
+      kids={[]}
       lines={[]}
-      milestones={moveChoices(markersOf(milestones, retiring), retiring, [])}
+      milestones={defaultMilestones}
       owners={owners}
       plan={plan}
       portfolio={{
@@ -163,7 +168,7 @@ describe("AccountLedger", () => {
 
   // The plan starts in September 2026, so a new child opens as born then.
   it("lists the children handed to it, a new one opening as born in the month the plan starts in", () => {
-    renderLedger();
+    renderLedger({ kids: children });
 
     expect(
       within(screen.getByRole("region", { name: "Children" })).getAllByRole(
@@ -252,7 +257,7 @@ describe("AccountLedger", () => {
   // nobody, as Add account opens it on a new pension belonging to the
   // first owner.
   it("opens a new debt from the other debts, and a new pension from Add account", () => {
-    renderLedger();
+    renderLedger({ accounts: [cash] });
 
     let dialog = openEntry("Add debt");
 
@@ -275,7 +280,7 @@ describe("AccountLedger", () => {
   });
 
   it("adds a named account and reports it", async () => {
-    renderLedger();
+    renderLedger({ accounts: [] });
 
     const dialog = openEntry("Add account");
 
@@ -353,12 +358,9 @@ describe("AccountLedger", () => {
         name: "Lifetime ISA",
       }),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Lifetime ISA" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Account added" }),
     ).toHaveAccessibleDescription("Lifetime ISA");
@@ -392,12 +394,9 @@ describe("AccountLedger", () => {
 
     commit(within(dialog).getByRole("textbox", { name: "Balance" }), "12,500");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Car" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Account added" }),
     ).toHaveAccessibleDescription("Car");
@@ -427,7 +426,7 @@ describe("AccountLedger", () => {
   // The house dialog opens from the sheet; what it saves is
   // its business, and the ledger's is to close it once it has.
   it("adds a house from the sheet and closes on the save", async () => {
-    renderLedger();
+    renderLedger({ accounts: [] });
     vi.mocked(saveHouse).mockResolvedValue(
       accepted({ ...home, id: 20, name: "Flat" }),
     );
@@ -448,19 +447,16 @@ describe("AccountLedger", () => {
       "230,000",
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Flat" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveHouse).toHaveBeenCalledOnce();
   });
 
   // The car dialog opens from the sheet too, and the ledger's
   // part is the same: to close it once it has saved.
   it("adds a car from the sheet and closes on the save", async () => {
-    renderLedger();
+    renderLedger({ accounts: [] });
     vi.mocked(saveCar).mockResolvedValue(accepted(golf));
 
     fireEvent.click(within(sheet()).getByRole("button", { name: "Add car" }));
@@ -476,17 +472,14 @@ describe("AccountLedger", () => {
     );
     commit(within(dialog).getByRole("textbox", { name: "Value" }), "18,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Golf" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveCar).toHaveBeenCalledOnce();
   });
 
   it("drops a cancelled draft and leaves a cleared figure as it was", () => {
-    renderLedger();
+    renderLedger({ accounts: [cash] });
 
     let dialog = openEntry("Add account");
 
@@ -513,7 +506,7 @@ describe("AccountLedger", () => {
   });
 
   it("opens a real asset as it is, keeps its rate across the growth choice and writes the edit back", async () => {
-    renderLedger();
+    renderLedger({ accounts: [home] });
     saved({ ...home, balance: 420000 });
 
     const dialog = openRow("Home");
@@ -559,12 +552,9 @@ describe("AccountLedger", () => {
 
     commit(within(dialog).getByRole("textbox", { name: "Balance" }), "420,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Home" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Account updated" }),
     ).toHaveAccessibleDescription("Home");
@@ -591,7 +581,7 @@ describe("AccountLedger", () => {
   });
 
   it("opens a wrapper with its contribution and no rate, and writes a new contribution back", async () => {
-    renderLedger();
+    renderLedger({ accounts: [pension] });
     saved({
       ...pension,
       contribution: { amount: 30000, cadence: "year", kind: "fixed" },
@@ -617,12 +607,9 @@ describe("AccountLedger", () => {
 
     commit(within(dialog).getByRole("textbox", { name: "Amount" }), "30,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Workplace pension" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Account updated" }),
     ).toHaveAccessibleDescription("Workplace pension");
@@ -649,7 +636,7 @@ describe("AccountLedger", () => {
   });
 
   it("pays a wrapper the spare money up to a cap, and drops the sum with the choice", async () => {
-    renderLedger();
+    renderLedger({ accounts: [isa] });
     saved({ ...isa, contribution: { cap: 4000, kind: "spare" } });
 
     const dialog = openRow("Stocks & shares ISA");
@@ -677,12 +664,9 @@ describe("AccountLedger", () => {
       "4,000",
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Stocks & shares ISA" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(saveAccount).toHaveBeenCalledExactlyOnceWith(
       2,
       {
@@ -860,29 +844,29 @@ describe("AccountLedger", () => {
     ]);
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Move Stocks & shares ISA up" }),
+      within(flow()).getByRole("button", {
+        name: "Move Stocks & shares ISA up",
+      }),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(names()).toStrictEqual([
-        "Stocks & shares ISA",
-        "Workplace pension",
-        "Current account",
-      ]);
-    });
+    expect(names()).toStrictEqual([
+      "Stocks & shares ISA",
+      "Workplace pension",
+      "Current account",
+    ]);
     expect(placeAccountsInOrder).toHaveBeenCalledExactlyOnceWith([
       2, 6, 3, 4, 5,
     ]);
 
     answer(accepted(undefined));
+    await flush();
 
-    await waitFor(() => {
-      expect(names()).toStrictEqual([
-        "Workplace pension",
-        "Stocks & shares ISA",
-        "Current account",
-      ]);
-    });
+    expect(names()).toStrictEqual([
+      "Workplace pension",
+      "Stocks & shares ISA",
+      "Current account",
+    ]);
   });
 
   // Moving the ISA down puts it after the current account, since it was
@@ -890,17 +874,19 @@ describe("AccountLedger", () => {
   it("moves a saving down after the one beneath it", async () => {
     renderLedger();
     vi.mocked(placeAccountsInOrder).mockResolvedValue(accepted(undefined));
-    fireEvent.click(screen.getByRole("button", { name: "Reorder" }));
+    const flowCard = flow();
+    fireEvent.click(within(flowCard).getByRole("button", { name: "Reorder" }));
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Move Stocks & shares ISA down" }),
+      within(flowCard).getByRole("button", {
+        name: "Move Stocks & shares ISA down",
+      }),
     );
+    await flush();
 
-    await waitFor(() => {
-      expect(placeAccountsInOrder).toHaveBeenCalledExactlyOnceWith([
-        6, 3, 2, 4, 5,
-      ]);
-    });
+    expect(placeAccountsInOrder).toHaveBeenCalledExactlyOnceWith([
+      6, 3, 2, 4, 5,
+    ]);
   });
 
   // Another save has added an account since the card was drawn, so the
@@ -929,24 +915,26 @@ describe("AccountLedger", () => {
     async (_how, answer) => {
       renderLedger();
       answer();
-      fireEvent.click(screen.getByRole("button", { name: "Reorder" }));
-
+      const flowCard = flow();
       fireEvent.click(
-        screen.getByRole("button", { name: "Move Workplace pension down" }),
+        within(flowCard).getByRole("button", { name: "Reorder" }),
       );
 
+      fireEvent.click(
+        within(flowCard).getByRole("button", {
+          name: "Move Workplace pension down",
+        }),
+      );
+      await flush();
+
       expect(
-        await screen.findByRole("dialog", { name: "Order not saved" }),
+        screen.getByRole("dialog", { name: "Order not saved" }),
       ).toHaveAccessibleDescription("Not every account was placed");
-      // The toast lands inside the transition, and the page's order comes
-      // back once it ends.
-      await waitFor(() => {
-        expect(names()).toStrictEqual([
-          "Workplace pension",
-          "Stocks & shares ISA",
-          "Current account",
-        ]);
-      });
+      expect(names()).toStrictEqual([
+        "Workplace pension",
+        "Stocks & shares ISA",
+        "Current account",
+      ]);
     },
   );
 
@@ -1062,7 +1050,7 @@ describe("AccountLedger", () => {
   // answers, and closes on the answer; the row goes when the page
   // re-reads.
   it("asks before deleting an account, and deletes it on confirm", async () => {
-    renderLedger();
+    renderLedger({ accounts: [cash] });
     const { promise, resolve: answer } =
       Promise.withResolvers<Answer<undefined>>();
     vi.mocked(removeAccount).mockReturnValue(promise);
@@ -1085,44 +1073,43 @@ describe("AccountLedger", () => {
     ).toHaveAttribute("aria-busy", "true");
 
     answer(accepted(undefined));
+    await flush();
 
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
     expect(
       screen.getByRole("dialog", { name: "Account deleted" }),
     ).toHaveAccessibleDescription("Current account");
   });
 
   it("keeps the question open when the store refuses, and says why", async () => {
-    renderLedger();
+    renderLedger({ accounts: [cash] });
     vi.mocked(removeAccount).mockResolvedValue(refused("Still secured"));
 
     askToDelete("Current account");
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const question = screen.getByRole("alertdialog", {
+      name: "Delete Current account?",
+    });
+    const deleteButton = within(question).getByRole("button", {
+      name: "Delete",
+    });
+    fireEvent.click(deleteButton);
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account not deleted" }),
-      ).toHaveAccessibleDescription("Still secured");
-    });
     expect(
-      screen.getByRole("alertdialog", { name: "Delete Current account?" }),
-    ).toBeVisible();
-    // The toast lands before the transition ends, so the confirm frees
-    // a beat after it.
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
-    });
+      screen.getByRole("dialog", { name: "Account not deleted" }),
+    ).toHaveAccessibleDescription("Still secured");
+    expect(question).toBeVisible();
+    expect(deleteButton).toBeEnabled();
   });
 
   it("drops the question on cancel and deletes nothing", () => {
-    renderLedger();
+    renderLedger({ accounts: [isa] });
 
     askToDelete("Stocks & shares ISA");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const question = screen.getByRole("alertdialog");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
 
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(question).not.toBeInTheDocument();
     expect(removeAccount).not.toHaveBeenCalled();
   });
 
@@ -1130,13 +1117,13 @@ describe("AccountLedger", () => {
   // where it is deleted from: the Delete there closes the dialog and
   // asks as the bin would, and a cancel lands back on the screen.
   it("asks from an account's dialog before deleting it, the dialog closing first", async () => {
-    renderLedger();
+    renderLedger({ accounts: [isa] });
     vi.mocked(removeAccount).mockResolvedValue(accepted(undefined));
 
     const editor = openRow("Stocks & shares ISA");
     fireEvent.click(within(editor).getByRole("button", { name: "Delete" }));
 
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(editor).not.toBeInTheDocument();
 
     const question = screen.getByRole("alertdialog", {
       name: "Delete Stocks & shares ISA?",
@@ -1144,9 +1131,8 @@ describe("AccountLedger", () => {
     fireEvent.click(within(question).getByRole("button", { name: "Delete" }));
 
     expect(removeAccount).toHaveBeenCalledExactlyOnceWith(isa.id);
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    });
+    await flush();
+    expect(question).not.toBeInTheDocument();
   });
 
   it("asks from a house's dialog about the house, with its mortgage, and drops the question on cancel", () => {
@@ -1188,7 +1174,7 @@ describe("AccountLedger", () => {
   // lands in it.
   it("draws what the salary sacrifices into the pension in the flow", () => {
     const [salary] = incomeLines;
-    renderLedger({ lines: [salary] });
+    renderLedger({ accounts: [pension], lines: [salary] });
 
     expect(within(flow()).getAllByRole("listitem")[0]).toHaveTextContent(
       "£1,380 salary sacrifice from Salary",
@@ -1201,7 +1187,11 @@ describe("AccountLedger", () => {
   // or not it runs.
   it("counts a salary on the row only while it runs, and holds the link either way", () => {
     const [salary] = incomeLines;
-    renderLedger({ lines: [salary], plan: { ...plan, from: 2053, month: 0 } });
+    renderLedger({
+      accounts: [pension],
+      lines: [salary],
+      plan: { ...plan, from: 2053, month: 0 },
+    });
 
     expect(
       within(flow()).queryByText(/salary sacrifice/),

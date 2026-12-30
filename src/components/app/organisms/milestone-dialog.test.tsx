@@ -1,12 +1,6 @@
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Milestone } from "@/data/milestones";
@@ -63,8 +57,14 @@ const threeTied: Schedule = {
   income: [{ ...stepUp, startsAt: 7 }],
 };
 
-function radio(name: string): HTMLElement {
-  return screen.getByRole("radio", { name });
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+function radio(name: string, box: HTMLElement = document.body): HTMLElement {
+  return within(box).getByRole("radio", { name });
 }
 
 // The dialog as a list mounts it, on a new milestone or one to edit,
@@ -153,10 +153,9 @@ describe("MilestoneDialog", () => {
     ).toHaveAttribute("aria-busy", "true");
 
     answer(saved({ conditions: atAge(52), id: 5, name: "Sabbatical" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onClose).toHaveBeenCalledOnce();
-    });
+    expect(onClose).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("dialog", { name: "Milestone added" }),
     ).toHaveAccessibleDescription("Sabbatical · 2044");
@@ -230,8 +229,9 @@ describe("MilestoneDialog", () => {
       },
       null,
     );
+    await flush();
     expect(
-      await screen.findByRole("dialog", { name: "Milestone added" }),
+      screen.getByRole("dialog", { name: "Milestone added" }),
     ).toHaveAccessibleDescription(
       "Independence · Net worth ≥ 10 times the debt",
     );
@@ -335,10 +335,9 @@ describe("MilestoneDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     answer(saved(undefined));
+    await flush();
 
-    await waitFor(() => {
-      expect(onClose).toHaveBeenCalledOnce();
-    });
+    expect(onClose).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("dialog", { name: "Milestone deleted" }),
     ).toHaveAccessibleDescription("Kids leave home");
@@ -430,8 +429,9 @@ describe("MilestoneDialog", () => {
       },
       firstMillion,
     );
+    await flush();
     expect(
-      await screen.findByRole("dialog", { name: "Milestone updated" }),
+      screen.getByRole("dialog", { name: "Milestone updated" }),
     ).toHaveAccessibleDescription("First million · Net worth ≥ £2,000,000");
   });
 
@@ -440,17 +440,15 @@ describe("MilestoneDialog", () => {
       refused("No milestone has the id"),
     );
     renderDialog({ milestone: kidsLeave });
+    const dialog = openDialog();
 
-    fireEvent.click(within(openDialog()).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Milestone not saved" }),
-      ).toHaveAccessibleDescription("No milestone has the id");
-    });
     expect(
-      screen.getByRole("dialog", { name: "Kids leave home" }),
-    ).toBeVisible();
+      screen.getByRole("dialog", { name: "Milestone not saved" }),
+    ).toHaveAccessibleDescription("No milestone has the id");
+    expect(dialog).toBeVisible();
   });
 
   // Retiring at 61, in 2053: retirement opens on its age, named and
@@ -498,9 +496,8 @@ describe("MilestoneDialog", () => {
       { measure: "liquid", of: "expenses", times: 25 },
     ]);
     expect(saveMilestone).not.toHaveBeenCalled();
-    await waitFor(() => {
-      expect(onClose).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onClose).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("dialog", { name: "Retirement updated" }),
     ).toHaveAccessibleDescription(
@@ -569,9 +566,8 @@ describe("MilestoneDialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     expect(saveRetirement).toHaveBeenCalledExactlyOnceWith(retirement);
-    await waitFor(() => {
-      expect(onClose).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onClose).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("dialog", { name: "Retirement updated" }),
     ).toHaveAccessibleDescription(
@@ -658,8 +654,9 @@ describe("MilestoneDialog", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
       expect(saveRetirement).toHaveBeenCalledExactlyOnceWith(conditions);
+      await flush();
       expect(
-        await screen.findByRole("dialog", { name: "Retirement updated" }),
+        screen.getByRole("dialog", { name: "Retirement updated" }),
       ).toBeInTheDocument();
     },
   );
@@ -720,11 +717,10 @@ describe("MilestoneDialog", () => {
       { conditions: atAge(18, ada.id), name: "Ada at 18" },
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Milestone added" }),
-      ).toHaveAccessibleDescription("Ada at 18 · 2033");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Milestone added" }),
+    ).toHaveAccessibleDescription("Ada at 18 · 2033");
   });
 
   it("offers another owner's age where the plan carries no child", () => {
@@ -786,11 +782,10 @@ describe("MilestoneDialog", () => {
       { conditions: atAge(43), name: "Finn" },
       atFinns,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Milestone updated" }),
-      ).toBeInTheDocument();
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Milestone updated" }),
+    ).toBeInTheDocument();
   });
 
   // Finn, born in October 2016, leaves school at 19, in 2035, and Ada,
@@ -849,11 +844,10 @@ describe("MilestoneDialog", () => {
       { conditions: atAge(19, finn.id), name: "Finn leaves school" },
       null,
     );
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Milestone added" }),
-      ).toHaveAccessibleDescription("Finn leaves school · 2035");
-    });
+    await flush();
+    expect(
+      screen.getByRole("dialog", { name: "Milestone added" }),
+    ).toHaveAccessibleDescription("Finn leaves school · 2035");
   });
 
   // The plan runs from 2026 to 2083. Dot, born in March 2008, leaves in

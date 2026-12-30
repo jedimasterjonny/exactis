@@ -32,6 +32,11 @@ const part: PartDraft = { ...homePart, key: 0, term: 26 };
 const home: HouseDraft = { ...homeValues, parts: [part] };
 
 const workedHint = "Worked out";
+const moveMilestones = moveChoices(
+  markersOf(milestones, retiring),
+  retiring,
+  [],
+);
 
 // The move the fixture makes, as the dialog holds it: at the children
 // leaving home in 2040, to £650,000 held to £800,000, borrowing up to
@@ -84,7 +89,7 @@ function renderFields(
         parts: draft.parts.map((each) => ({ ...each, figure: shown, worked })),
       }}
       initial={draft}
-      milestones={moveChoices(markersOf(milestones, retiring), retiring, [])}
+      milestones={moveMilestones}
       plan={plan}
     />
   );
@@ -104,33 +109,40 @@ describe("HouseFields", () => {
       "payment",
       1889,
     );
+    const name = field("Name");
+    const status = select("Status");
+    const value = field("Value");
+    const growth = field("Value growth");
+    const monthBought = select("Month bought");
+    const yearBought = field("Year bought");
+    const boughtFor = field("Bought for");
+    const loanBalance = field("Loan balance");
+    const rate = field("Rate");
+    const payment = field("Monthly payment");
+    const workOut = select("Work out");
+    const lastPayment = select("Last payment");
+    const year = field("Year");
 
-    expect(field("Name")).toHaveValue("Home");
-    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue(
-      "mortgaged",
-    );
-    expect(field("Value")).toHaveValue("£397,512");
-    expect(field("Value")).toHaveAccessibleDescription("As of September 2026");
-    expect(field("Value growth")).toHaveValue("2.10%");
-    expect(select("Month bought")).toHaveDisplayValue("October");
-    expect(field("Year bought")).toHaveValue("2021");
-    expect(field("Bought for")).toHaveValue("£380,000");
-    expect(field("Bought for")).not.toHaveAccessibleDescription();
-    expect(field("Loan balance")).toHaveValue("£334,670");
-    expect(field("Loan balance")).toHaveAccessibleDescription(
-      "As of September 2026",
-    );
-    expect(field("Rate")).toHaveValue("4.85%");
-    expect(field("Rate")).toHaveAccessibleDescription(
-      "A year, compounding monthly",
-    );
-    expect(field("Monthly payment")).toHaveValue("£1,889");
-    expect(field("Monthly payment")).toHaveAccessibleDescription(workedHint);
-    expect(select("Work out")).toHaveValue("payment");
-    expect(select("Last payment")).toHaveDisplayValue("August");
-    expect(select("Last payment")).not.toHaveAccessibleDescription();
-    expect(field("Year")).toHaveValue("2052");
-    expect(field("Year")).toHaveAccessibleDescription("26 years left");
+    expect(name).toHaveValue("Home");
+    expect(status).toHaveValue("mortgaged");
+    expect(value).toHaveValue("£397,512");
+    expect(value).toHaveAccessibleDescription("As of September 2026");
+    expect(growth).toHaveValue("2.10%");
+    expect(monthBought).toHaveDisplayValue("October");
+    expect(yearBought).toHaveValue("2021");
+    expect(boughtFor).toHaveValue("£380,000");
+    expect(boughtFor).not.toHaveAccessibleDescription();
+    expect(loanBalance).toHaveValue("£334,670");
+    expect(loanBalance).toHaveAccessibleDescription("As of September 2026");
+    expect(rate).toHaveValue("4.85%");
+    expect(rate).toHaveAccessibleDescription("A year, compounding monthly");
+    expect(payment).toHaveValue("£1,889");
+    expect(payment).toHaveAccessibleDescription(workedHint);
+    expect(workOut).toHaveValue("payment");
+    expect(lastPayment).toHaveDisplayValue("August");
+    expect(lastPayment).not.toHaveAccessibleDescription();
+    expect(year).toHaveValue("2052");
+    expect(year).toHaveAccessibleDescription("26 years left");
     expect(
       screen.queryByRole("group", { name: /^Sub-account/ }),
     ).not.toBeInTheDocument();
@@ -138,20 +150,18 @@ describe("HouseFields", () => {
       screen.queryByRole("button", { name: /^Remove/ }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(field("Name"), { target: { value: "Flat" } });
-    commit(field("Value"), "420,000");
-    commit(field("Value growth"), "3");
-    fireEvent.change(select("Month bought"), { target: { value: "11" } });
-    commit(field("Year bought"), "2020");
-    commit(field("Bought for"), "400,000");
-    commit(field("Loan balance"), "300,000");
-    commit(field("Rate"), "4.5");
-    fireEvent.change(select("Work out"), { target: { value: "rate" } });
-    fireEvent.change(select("Last payment"), { target: { value: "1" } });
-    commit(field("Year"), "2050");
-    fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
-      target: { value: "outright" },
-    });
+    fireEvent.change(name, { target: { value: "Flat" } });
+    commit(value, "420,000");
+    commit(growth, "3");
+    fireEvent.change(monthBought, { target: { value: "11" } });
+    commit(yearBought, "2020");
+    commit(boughtFor, "400,000");
+    commit(loanBalance, "300,000");
+    commit(rate, "4.5");
+    fireEvent.change(workOut, { target: { value: "rate" } });
+    fireEvent.change(lastPayment, { target: { value: "1" } });
+    commit(year, "2050");
+    fireEvent.change(status, { target: { value: "outright" } });
 
     expect(onAmend.mock.calls.map(([patch]) => patch)).toStrictEqual([
       { name: "Flat" },
@@ -175,12 +185,13 @@ describe("HouseFields", () => {
   // 2026 at the latest.
   it("holds what is owed, paid and bought for at nothing or above, and the year bought between 1900 and the plan's", () => {
     const { onAmend, onAmendPart } = renderFields(home, "rate", 0.0628);
+    const yearBought = field("Year bought");
 
     commit(field("Loan balance"), "-300,000");
     commit(field("Monthly payment"), "-2,000");
     commit(field("Bought for"), "-1");
-    commit(field("Year bought"), "0");
-    commit(field("Year bought"), "2030");
+    commit(yearBought, "0");
+    commit(yearBought, "2030");
 
     expect(onAmendPart.mock.calls).toStrictEqual([
       [0, { balance: 0 }],
@@ -195,17 +206,19 @@ describe("HouseFields", () => {
 
   it("shows a worked-out rate, and an error when none fits", () => {
     const { rerender } = renderFields(home, "rate", 0.0628);
+    const rate = field("Rate");
+    const payment = field("Monthly payment");
 
-    expect(field("Rate")).toHaveValue("6.28%");
-    expect(field("Rate")).toHaveAccessibleDescription(workedHint);
-    expect(field("Rate")).not.toHaveAttribute("aria-invalid");
-    expect(field("Monthly payment")).toHaveValue("£2,180");
-    expect(field("Monthly payment")).not.toHaveAccessibleDescription();
+    expect(rate).toHaveValue("6.28%");
+    expect(rate).toHaveAccessibleDescription(workedHint);
+    expect(rate).not.toHaveAttribute("aria-invalid");
+    expect(payment).toHaveValue("£2,180");
+    expect(payment).not.toHaveAccessibleDescription();
 
     rerender(null);
 
-    expect(field("Rate")).toHaveValue("");
-    expect(field("Rate")).toHaveAttribute("aria-invalid", "true");
+    expect(rate).toHaveValue("");
+    expect(rate).toHaveAttribute("aria-invalid", "true");
     expect(
       screen.getByText("No rate clears the balance over the term"),
     ).toHaveClass("text-destructive");
@@ -216,23 +229,21 @@ describe("HouseFields", () => {
   // end is worked out, so it is held.
   it("shows a worked-out end, and says when the payment never clears the loan", () => {
     const { rerender } = renderFields(home, "term", 20.02);
+    const lastPayment = select("Last payment");
+    const year = field("Year");
 
-    expect(select("Last payment")).toHaveDisplayValue("September");
-    expect(select("Last payment")).toBeDisabled();
-    expect(select("Last payment")).toHaveAccessibleDescription(workedHint);
-    expect(field("Year")).toHaveValue("2046");
-    expect(field("Year")).toHaveAccessibleDescription("20 years left");
+    expect(lastPayment).toHaveDisplayValue("September");
+    expect(lastPayment).toBeDisabled();
+    expect(lastPayment).toHaveAccessibleDescription(workedHint);
+    expect(year).toHaveValue("2046");
+    expect(year).toHaveAccessibleDescription("20 years left");
 
     rerender(null);
 
-    expect(select("Last payment")).toHaveDisplayValue("—");
-    expect(select("Last payment")).toHaveAccessibleDescription(
-      "Never, at this payment",
-    );
-    expect(field("Year")).toHaveValue("");
-    expect(field("Year")).toHaveAccessibleDescription(
-      "Never clears at this payment",
-    );
+    expect(lastPayment).toHaveDisplayValue("—");
+    expect(lastPayment).toHaveAccessibleDescription("Never, at this payment");
+    expect(year).toHaveValue("");
+    expect(year).toHaveAccessibleDescription("Never clears at this payment");
   });
 
   // Two sub-accounts repeat the loan's fields, so each is named by its
@@ -249,13 +260,14 @@ describe("HouseFields", () => {
     );
     const first = screen.getByRole("group", { name: "Sub-account 1" });
     const second = screen.getByRole("group", { name: "Sub-account 2" });
+    const secondBalance = field("Loan balance", second);
 
     expect(field("Loan balance", first)).toHaveValue("£334,670");
     expect(field("Rate", first)).toHaveValue("4.85%");
-    expect(field("Loan balance", second)).toHaveValue("£60,000");
+    expect(secondBalance).toHaveValue("£60,000");
     expect(field("Rate", second)).toHaveValue("3.90%");
 
-    commit(field("Loan balance", second), "55,000");
+    commit(secondBalance, "55,000");
     fireEvent.change(
       within(second).getByRole("combobox", { name: "Work out" }),
       { target: { value: "payment" } },
@@ -275,13 +287,14 @@ describe("HouseFields", () => {
   // retirement in 2053 is no milestone a move is made at.
   it("offers each milestone reached at an age to move at, opening a move on the figures it held, and staying put", () => {
     const { onAmend } = renderFields(home, "payment", 1889);
+    const moves = select("Moves");
 
-    expect(select("Moves")).toHaveDisplayValue("Stays put");
-    expect(select("Moves")).toHaveAccessibleDescription(
+    expect(moves).toHaveDisplayValue("Stays put");
+    expect(moves).toHaveAccessibleDescription(
       "Sold, and the next bought, as its year opens",
     );
     expect(
-      within(select("Moves"))
+      within(moves)
         .getAllByRole("option")
         .map(({ textContent }) => textContent),
     ).toStrictEqual([
@@ -293,7 +306,7 @@ describe("HouseFields", () => {
       screen.queryByRole("textbox", { name: "Next house costs" }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(select("Moves"), { target: { value: "7" } });
+    fireEvent.change(moves, { target: { value: "7" } });
 
     expect(onAmend).toHaveBeenLastCalledWith({
       move: { ...openingMove, at: 7, year: 2040 },
@@ -306,24 +319,28 @@ describe("HouseFields", () => {
       "payment",
       1889,
     );
+    const moves = select("Moves");
+    const nextPrice = field("Next house costs");
+    const nextCeiling = field("Next ceiling");
+    const borrows = field("Borrows up to");
+    const mortgageRate = field("Mortgage rate");
+    const mortgageTerm = field("Mortgage term");
 
-    expect(select("Moves")).toHaveDisplayValue("At Kids leave home · 2040");
-    expect(field("Next house costs")).toHaveValue("£650,000");
-    expect(field("Next house costs")).toHaveAccessibleDescription(
-      "Today's money",
-    );
-    expect(field("Next ceiling")).toHaveValue("£800,000");
-    expect(field("Borrows up to")).toHaveValue("90.00%");
-    expect(field("Mortgage rate")).toHaveValue("4.50%");
-    expect(field("Mortgage term")).toHaveValue("25");
+    expect(moves).toHaveDisplayValue("At Kids leave home · 2040");
+    expect(nextPrice).toHaveValue("£650,000");
+    expect(nextPrice).toHaveAccessibleDescription("Today's money");
+    expect(nextCeiling).toHaveValue("£800,000");
+    expect(borrows).toHaveValue("90.00%");
+    expect(mortgageRate).toHaveValue("4.50%");
+    expect(mortgageTerm).toHaveValue("25");
 
-    commit(field("Next house costs"), "700,000");
-    commit(field("Next ceiling"), "0");
-    commit(field("Mortgage rate"), "5");
-    commit(field("Mortgage term"), "30");
-    commit(field("Borrows up to"), "0");
-    fireEvent.change(select("Moves"), { target: { value: "8" } });
-    fireEvent.change(select("Moves"), { target: { value: "stays" } });
+    commit(nextPrice, "700,000");
+    commit(nextCeiling, "0");
+    commit(mortgageRate, "5");
+    commit(mortgageTerm, "30");
+    commit(borrows, "0");
+    fireEvent.change(moves, { target: { value: "8" } });
+    fireEvent.change(moves, { target: { value: "stays" } });
 
     expect(onAmend.mock.calls).toStrictEqual([
       [{ move: { ...moving, price: 700000 } }],

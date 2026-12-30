@@ -1,13 +1,7 @@
 import type { RenderResult } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Account } from "@/data/accounts";
@@ -34,6 +28,12 @@ const spared: Account = { ...isa, contribution: { cap: 4000, kind: "spare" } };
 
 function choice(dialog: HTMLElement, name: string): HTMLElement {
   return within(dialog).getByRole("combobox", { name });
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
 }
 
 // The dialog as the ledger mounts it, on a new account or one to edit,
@@ -137,10 +137,9 @@ describe("AccountDialog", () => {
     expect(onSaved).not.toHaveBeenCalled();
 
     answer(saved(stored));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledExactlyOnceWith(stored);
-    });
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(stored);
     expect(
       screen.getByRole("dialog", { name: "Account added" }),
     ).toHaveAccessibleDescription("Lifetime ISA");
@@ -167,10 +166,9 @@ describe("AccountDialog", () => {
 
     commit(field("Balance", dialog), "420,000");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveAccount).toHaveBeenCalledExactlyOnceWith(
       pension.id,
       {
@@ -194,11 +192,7 @@ describe("AccountDialog", () => {
     expect(
       screen.getByRole("dialog", { name: "Account updated" }),
     ).toHaveAccessibleDescription("Workplace pension");
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Workplace pension" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
   });
 
   // The fields a contribution choice shows mount with what the account
@@ -304,9 +298,8 @@ describe("AccountDialog", () => {
       kind: "debt",
       rate: 0,
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   // An account opened on a fixed rate keeps it through a debt and back,
@@ -333,9 +326,8 @@ describe("AccountDialog", () => {
       kind: "cash",
       rate: 0.05,
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   // A pension a salary feeds stays a pension until the salary is
@@ -397,10 +389,9 @@ describe("AccountDialog", () => {
     );
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveAccount).toHaveBeenCalledExactlyOnceWith(
       pension.id,
       {
@@ -437,10 +428,9 @@ describe("AccountDialog", () => {
     commit(field("Sacrificed from Salary", dialog), "8");
     commit(field("Sacrificed from Salary", dialog), "12");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    expect(onSaved).toHaveBeenCalledOnce();
     expect(saveAccount).toHaveBeenCalledExactlyOnceWith(
       pension.id,
       expect.objectContaining({ balance: 420000, shares: [] }),
@@ -499,16 +489,13 @@ describe("AccountDialog", () => {
     const dialog = openDialog();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole("dialog", { name: "Account not saved" }),
-      ).toHaveAccessibleDescription("A pension a salary feeds stays a pension");
-    });
-    expect(onSaved).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("dialog", { name: "Workplace pension" }),
-    ).toBeVisible();
+      screen.getByRole("dialog", { name: "Account not saved" }),
+    ).toHaveAccessibleDescription("A pension a salary feeds stays a pension");
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(dialog).toBeVisible();
   });
 
   // A deletion asked for over a save in flight would race it, so the
@@ -536,12 +523,9 @@ describe("AccountDialog", () => {
     ).toBeDisabled();
 
     answer(saved(isa));
+    await flush();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Stocks & shares ISA" }),
-      ).not.toBeInTheDocument();
-    });
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it("tells the caller when it is dismissed, and saves nothing", () => {
@@ -585,9 +569,8 @@ describe("AccountDialog", () => {
       kind: "cash",
       owner: null,
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   // A pension marked droppable made cash is not, since only a pension
@@ -612,9 +595,8 @@ describe("AccountDialog", () => {
       isDroppable: false,
       kind: "cash",
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   // Made cash and then a pension again, it is droppable as it opened,
@@ -638,9 +620,8 @@ describe("AccountDialog", () => {
       isDroppable: true,
       kind: "tax-deferred",
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   // A cash account made a wrapper takes the first owner, which its field
@@ -670,9 +651,8 @@ describe("AccountDialog", () => {
       kind: "tax-free",
       owner: 1,
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   // With no owner to give it, a wrapper cannot be saved, and the field
@@ -814,9 +794,8 @@ describe("AccountDialog", () => {
       kind: "cash",
       portfolio: null,
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledOnce();
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledOnce();
     view.unmount();
 
     // Switching a linked saving directly to debt saves portfolio: null.
@@ -835,8 +814,7 @@ describe("AccountDialog", () => {
       kind: "debt",
       portfolio: null,
     });
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledTimes(2);
-    });
+    await flush();
+    expect(onSaved).toHaveBeenCalledTimes(2);
   });
 });
