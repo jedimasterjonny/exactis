@@ -1,13 +1,243 @@
-import "@testing-library/jest-dom/vitest";
-import { configure } from "@testing-library/dom";
-import { cleanup } from "@testing-library/react";
 import { format } from "node:util";
-import { afterAll, afterEach, beforeEach, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 
-// A suggestion printed during a green run is a suggestion nobody reads.
-// Throwing makes reaching for a less accessible query a failure where it
-// is written.
-configure({ throwSuggestions: true });
+let cleanupDom: (() => void) | undefined;
+
+if (typeof document !== "undefined") {
+  await import("@testing-library/jest-dom/vitest");
+  const [{ configure }, { cleanup }] = await Promise.all([
+    import("@testing-library/dom"),
+    import("@testing-library/react"),
+  ]);
+  // A suggestion printed during a green run is a suggestion nobody reads.
+  // Throwing makes reaching for a less accessible query a failure where it
+  // is written.
+  configure({ throwSuggestions: true });
+  cleanupDom = cleanup;
+}
+
+// Fast-path getComputedStyle in jsdom when no non-custom-property CSS rules
+// exist (unit tests load no external stylesheets; ChartStyle only emits
+// --color-* custom properties). Avoids jsdom's full CSS cascade + nwsapi
+// selector matching on every Testing Library role/accessibility lookup while
+// preserving inline styles, hidden attributes, and inherited properties.
+if (typeof window !== "undefined") {
+  const originalGetComputedStyle = window.getComputedStyle.bind(window);
+  const inheritedProperties = new Set<PropertyKey>([
+    "color",
+    "cursor",
+    "direction",
+    "font",
+    "fontFamily",
+    "fontSize",
+    "fontStyle",
+    "fontVariant",
+    "fontWeight",
+    "letterSpacing",
+    "lineHeight",
+    "pointerEvents",
+    "textAlign",
+    "visibility",
+    "whiteSpace",
+    "wordBreak",
+    "wordSpacing",
+  ]);
+  const inheritedKebab = new Set<string>([
+    "color",
+    "cursor",
+    "direction",
+    "font",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "letter-spacing",
+    "line-height",
+    "pointer-events",
+    "text-align",
+    "visibility",
+    "white-space",
+    "word-break",
+    "word-spacing",
+  ]);
+
+  const sheetHasAuthorRules = new WeakMap<Node, boolean>();
+  const sheetTextCache = new WeakMap<Node, string>();
+
+  const isCustomPropertyOnly = (cssText: string): boolean => {
+    const open = cssText.indexOf("{");
+    const close = cssText.lastIndexOf("}");
+    if (open === -1 || close <= open) {
+      return false;
+    }
+    const body = cssText.slice(open + 1, close);
+    for (const part of body.split(";")) {
+      const trimmed = part.trim();
+      if (trimmed !== "" && !trimmed.startsWith("--")) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const inspectSheet = (sheet: CSSStyleSheet): boolean => {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      return true;
+    }
+    for (let j = 0; j < rules.length; j += 1) {
+      const rule = rules.item(j);
+      if (rule !== null && !isCustomPropertyOnly(rule.cssText)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const isAuthorSheet = (sheet: CSSStyleSheet): boolean => {
+    const owner = sheet.ownerNode;
+    if (owner === null) {
+      return inspectSheet(sheet);
+    }
+    const text = owner.textContent;
+    const isAuthorCached = sheetHasAuthorRules.get(owner);
+    if (isAuthorCached !== undefined && sheetTextCache.get(owner) === text) {
+      return isAuthorCached;
+    }
+    const isAuthor = inspectSheet(sheet);
+    sheetHasAuthorRules.set(owner, isAuthor);
+    sheetTextCache.set(owner, text);
+    return isAuthor;
+  };
+
+  const hasAuthorStyleRules = (): boolean => {
+    const sheets = document.styleSheets;
+    for (let i = 0; i < sheets.length; i += 1) {
+      const sheet = sheets.item(i);
+      if (sheet !== null && isAuthorSheet(sheet)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const inheritedInline = (
+    element: Element,
+    prop: PropertyKey,
+    kebab?: string,
+  ): string => {
+    let current: Element | null = element;
+    while (current !== null) {
+      const currentStyle = (current as HTMLElement).style as
+        CSSStyleDeclaration | undefined;
+      if (currentStyle !== undefined) {
+        const value =
+          kebab === undefined
+            ? (Reflect.get(currentStyle, prop) as unknown)
+            : currentStyle.getPropertyValue(kebab);
+        if (typeof value === "string" && value !== "" && value !== "inherit") {
+          return value;
+        }
+      }
+      current = current.parentElement;
+    }
+    return "";
+  };
+
+  const defaultFor = (element: Element, key: string): string => {
+    switch (key) {
+      case "content": {
+        return "none";
+      }
+      case "display": {
+        return element.hasAttribute("hidden") ? "none" : "block";
+      }
+      case "opacity": {
+        return "1";
+      }
+      case "overflow":
+      case "overflow-x":
+      case "overflow-y":
+      case "overflowX":
+      case "overflowY": {
+        return "visible";
+      }
+      case "pointer-events":
+      case "pointerEvents": {
+        return "auto";
+      }
+      case "position": {
+        return "static";
+      }
+      case "visibility": {
+        return "visible";
+      }
+      default: {
+        return "";
+      }
+    }
+  };
+
+  window.getComputedStyle = (
+    element: Element,
+    pseudo?: null | string,
+  ): CSSStyleDeclaration => {
+    if (
+      (pseudo !== undefined && pseudo !== null && pseudo !== "") ||
+      element.hasAttribute("popover") ||
+      hasAuthorStyleRules()
+    ) {
+      return originalGetComputedStyle(element, pseudo);
+    }
+    const style = (element as HTMLElement).style as
+      CSSStyleDeclaration | undefined;
+    if (style === undefined) {
+      return originalGetComputedStyle(element, pseudo);
+    }
+    return new Proxy(style, {
+      get(target, prop): unknown {
+        if (prop === "getPropertyValue") {
+          return (name: string): string => {
+            const direct = target.getPropertyValue(name);
+            if (direct !== "") {
+              return direct;
+            }
+            if (inheritedKebab.has(name)) {
+              const found = inheritedInline(element, name, name);
+              if (found !== "") {
+                return found;
+              }
+            }
+            return defaultFor(element, name);
+          };
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        if (typeof value === "function") {
+          return (value as (...args: unknown[]) => unknown).bind(target);
+        }
+        if (typeof value === "string" && value !== "") {
+          return value;
+        }
+        if (inheritedProperties.has(prop)) {
+          const found = inheritedInline(element, prop);
+          if (found !== "") {
+            return found;
+          }
+        }
+        if (typeof prop === "string") {
+          const fallback = defaultFor(element, prop);
+          if (fallback !== "") {
+            return fallback;
+          }
+        }
+        return value ?? "";
+      },
+    });
+  };
+}
 
 // Every console method that emits on its own. assert is deliberately
 // absent: it prints only when its condition is false, and Node routes that
@@ -161,8 +391,19 @@ const check = (): void => {
 // best, and failing nothing.
 install();
 
+// Under isolate: false, a worker runs several files in sequence; re-arm
+// the file lifecycle before each file begins.
+beforeAll(() => {
+  hasFileFinished = false;
+  install();
+});
+
 beforeEach(() => {
   install();
+  if (typeof window !== "undefined") {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  }
   currentTest = expect.getState().currentTestName;
 });
 
@@ -172,7 +413,15 @@ beforeEach(() => {
 // anything that complains on teardown is caught by the check rather than
 // racing it.
 afterEach(() => {
-  cleanup();
+  cleanupDom?.();
+  // Drain jsdom's RenderingScheduler (1000/60ms setTimeout) before
+  // restoring real timers: if fake setTimeout was active when a style
+  // update or requestAnimationFrame queued a frame, tearing down the
+  // fake clock leaves RenderingScheduler.#timer non-null forever,
+  // wedging requestAnimationFrame for later files under isolate: false.
+  if (typeof document !== "undefined" && vi.isFakeTimers()) {
+    vi.advanceTimersByTime(20);
+  }
   // A test that installs fake timers and does not put them back hands the
   // next test a clock it never asked for, which under sequence.shuffle is
   // a different test on every run.
