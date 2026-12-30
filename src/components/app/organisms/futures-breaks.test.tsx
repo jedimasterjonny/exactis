@@ -41,8 +41,8 @@ function card(): HTMLElement {
 }
 
 // What each figure shows, its label then its figure and its notes.
-function figures(): (null | string)[][] {
-  return within(card())
+function figures(region: HTMLElement = card()): (null | string)[][] {
+  return within(region)
     .getAllByRole("term")
     .map((term) => [
       term.textContent,
@@ -65,40 +65,31 @@ function searchedAt(
 }
 
 // Invented counts on each share of the spending, the least share first:
-// 998 of 1,000 lasting on half the spending, 874 on the plan's own and
-// 410 on half as much again, with 900 on 93%.
+// 998 of 1,000 lasting on half the spending, 900 on 93% and 410 on half
+// as much again.
 const lasting = [
   { cut: 50, lasted: 998 },
-  { cut: 40, lasted: 991 },
-  { cut: 30, lasted: 975 },
-  { cut: 20, lasted: 952 },
-  { cut: 10, lasted: 921 },
   { cut: 7, lasted: 900 },
-  { cut: 0, lasted: 874 },
-  { cut: -10, lasted: 812 },
-  { cut: -20, lasted: 731 },
-  { cut: -30, lasted: 640 },
-  { cut: -40, lasted: 533 },
   { cut: -50, lasted: 410 },
 ];
 
 // The curve of how many futures last on each share of the spending.
-function curve(): HTMLElement {
-  return within(card()).getByRole("application", {
+function curve(region: HTMLElement = card()): HTMLElement {
+  return within(region).getByRole("application", {
     name: "How many futures last on each share of the spending planned",
   });
 }
 
 // What the curve's caption says, beneath the box.
-function curveCaption(): null | string {
-  return within(card()).getAllByRole("paragraph")[1]?.textContent ?? null;
+function curveCaption(region: HTMLElement = card()): null | string {
+  return within(region).getAllByRole("paragraph")[1]?.textContent ?? null;
 }
 
 // The box the curve is drawn in, which stands at the height it is drawn
 // at whatever it holds. It has no role or name, so no query is more
 // accessible than its class.
-function plot(): HTMLElement {
-  return within(card()).getByText(
+function plot(region: HTMLElement = card()): HTMLElement {
+  return within(region).getByText(
     (_content, element) => element?.classList.contains("h-48") === true,
     { suggest: false },
   );
@@ -106,8 +97,11 @@ function plot(): HTMLElement {
 
 // The svg text recharts draws reading the words given, as the curve's
 // ring is named.
-function ringedAs(words: string): HTMLElement | null {
-  return within(card()).queryByText(
+function ringedAs(
+  words: string,
+  region: HTMLElement = card(),
+): HTMLElement | null {
+  return within(region).queryByText(
     (_content, element) =>
       element?.tagName === "text" && element.textContent === words,
     { suggest: false },
@@ -130,8 +124,8 @@ function triedAt(
 // What a screen reader reads beneath the card's verdict and the curve's
 // caption, in its order: the age tried's hint, its readout while it is
 // counted, and what it is told of it.
-function triedHeard(): (null | string)[] {
-  return within(card())
+function triedHeard(region: HTMLElement = card()): (null | string)[] {
+  return within(region)
     .getAllByRole("paragraph")
     .slice(2)
     .map(({ textContent }) => textContent);
@@ -140,15 +134,15 @@ function triedHeard(): (null | string)[] {
 // What the card shows beneath its verdict and the curve's caption, in
 // its order, whether or not a screen reader reads it: the age tried's
 // hint, its readout, and what a screen reader is told of it.
-function triedSays(): (null | string)[] {
-  return within(card())
+function triedSays(region: HTMLElement = card()): (null | string)[] {
+  return within(region)
     .getAllByRole("paragraph", { hidden: true, suggest: false })
     .slice(2)
     .map(({ textContent }) => textContent);
 }
 
-function verdict(): null | string {
-  return within(card()).getAllByRole("paragraph")[0]?.textContent ?? null;
+function verdict(region: HTMLElement = card()): null | string {
+  return within(region).getAllByRole("paragraph")[0]?.textContent ?? null;
 }
 
 describe("FuturesBreaks", () => {
@@ -219,31 +213,36 @@ describe("FuturesBreaks", () => {
         tried={triedAt(58, 874)}
       />,
     );
+    const region = card();
+    const chart = curve(region);
 
-    expect(curve()).toHaveAccessibleDescription(
+    expect(chart).toHaveAccessibleDescription(
       "9 in 10 futures last retiring at 61, or on 93% of the spending planned.",
     );
-    expect(curveCaption()).toBe(
+    expect(curveCaption(region)).toBe(
       "Futures lasting, of 1,000, on each share of the spending planned, from this year on, retiring at 58",
     );
     expect(
-      within(card()).queryByText(
+      within(region).queryByText(
         "Counting the futures on each share of the spending…",
       ),
     ).not.toBeInTheDocument();
     expect(
-      within(card())
+      within(region)
         .getAllByRole("definition")
         .at(-1)
-        ?.compareDocumentPosition(curve()) ?? Node.DOCUMENT_POSITION_PRECEDING,
+        ?.compareDocumentPosition(chart) ?? Node.DOCUMENT_POSITION_PRECEDING,
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(
-      curve().compareDocumentPosition(field("Retirement age to try", card())) &
+      chart.compareDocumentPosition(field("Retirement age to try", region)) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    await waitFor(() => {
-      expect(ringedAs("93%")).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(ringedAs("93%", region)).toBeInTheDocument();
+      },
+      { interval: 1 },
+    );
   });
 
   it("says it counts the futures on each share while they are counted, none counted until it is told, its caption beneath", () => {
@@ -291,9 +290,13 @@ describe("FuturesBreaks", () => {
         searched={{ ...searchedAt(64, 7), lasting }}
       />,
     );
-    await waitFor(() => {
-      expect(ringedAs("93%")).toBeInTheDocument();
-    });
+    const region = card();
+    await waitFor(
+      () => {
+        expect(ringedAs("93%", region)).toBeInTheDocument();
+      },
+      { interval: 1 },
+    );
 
     rerender(
       <FuturesBreaks
@@ -302,11 +305,14 @@ describe("FuturesBreaks", () => {
       />,
     );
 
-    expect(curve()).toBeInTheDocument();
-    await waitFor(() => {
-      expect(ringedAs("93%")).not.toBeInTheDocument();
-    });
-    expect(ringedAs("Under 50%")).not.toBeInTheDocument();
+    expect(curve(region)).toBeInTheDocument();
+    await waitFor(
+      () => {
+        expect(ringedAs("93%", region)).not.toBeInTheDocument();
+      },
+      { interval: 1 },
+    );
+    expect(ringedAs("Under 50%", region)).not.toBeInTheDocument();
   });
 
   // The curve is drawn on the plan as it retires, whatever age is
@@ -325,32 +331,30 @@ describe("FuturesBreaks", () => {
       ],
     };
     const { rerender } = render(
-      <FuturesBreaks
-        plan={onConditions}
-        searched={{ ...searchedAt(undefined, 7), lasting }}
-      />,
+      <FuturesBreaks plan={onConditions} searched={searchedAt(undefined, 7)} />,
     );
+    const region = card();
 
-    expect(curveCaption()).toBe(
+    expect(curveCaption(region)).toBe(
       "Futures lasting, of 1,000, on each share of the spending planned, from this year on, retiring on its conditions",
     );
     rerender(
       <FuturesBreaks
         plan={{ ...plan, retires: 35 }}
-        searched={{ ...searchedAt(undefined, 7), lasting }}
+        searched={searchedAt(undefined, 7)}
       />,
     );
-    expect(curveCaption()).toBe(
+    expect(curveCaption(region)).toBe(
       "Futures lasting, of 1,000, on each share of the spending planned, from this year on",
     );
     rerender(
       <FuturesBreaks
         plan={{ ...plan, owners: [robin, ash] }}
-        searched={{ ...searchedAt(61, 7), lasting }}
+        searched={searchedAt(61, 7)}
         tried={triedAt(58, 874)}
       />,
     );
-    expect(curveCaption()).toBe(
+    expect(curveCaption(region)).toBe(
       "Futures lasting, of 1,000, on each share of the spending planned, from this year on, with Robin retiring at 58",
     );
   });
@@ -405,27 +409,31 @@ describe("FuturesBreaks", () => {
     const { rerender } = render(
       <FuturesBreaks plan={plan} searched={searchedAt(56, 0)} />,
     );
+    const region = card();
 
-    expect(figures()[0]).toStrictEqual([
+    expect(figures(region)[0]).toStrictEqual([
       "Retirement age",
       "56 yrs",
       "2 years before the plan retires, spending as planned",
     ]);
     rerender(<FuturesBreaks plan={plan} searched={searchedAt(59, 0)} />);
-    expect(figures()[0]?.[2]).toBe(
+    expect(figures(region)[0]?.[2]).toBe(
       "1 year after the plan retires, spending as planned",
     );
     rerender(<FuturesBreaks plan={plan} searched={searchedAt(58, 0)} />);
-    expect(figures()[0]?.[2]).toBe("As the plan retires, spending as planned");
+    expect(figures(region)[0]?.[2]).toBe(
+      "As the plan retires, spending as planned",
+    );
   });
 
   it("reads retiring as the plan opens as now, and half as much again as the most searched", () => {
     render(<FuturesBreaks plan={plan} searched={searchedAt(38, -50)} />);
+    const region = card();
 
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "9 in 10 futures last retiring this year, or on 150% or more of the spending planned.",
     );
-    expect(figures()).toStrictEqual([
+    expect(figures(region)).toStrictEqual([
       ["Retirement age", "Now", "9 in 10 last retiring this year"],
       ["Spending", "150%+", "9 in 10 last even on half as much again"],
     ]);
@@ -435,28 +443,29 @@ describe("FuturesBreaks", () => {
     const { rerender } = render(
       <FuturesBreaks plan={plan} searched={searchedAt(null, 20)} />,
     );
+    const region = card();
 
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "9 in 10 futures last on 80% of the spending planned.",
     );
-    expect(figures()[0]).toStrictEqual([
+    expect(figures(region)[0]).toStrictEqual([
       "Retirement age",
       "—",
       "Fewer than 9 in 10 last even working to 90",
     ]);
     rerender(<FuturesBreaks plan={plan} searched={searchedAt(null, -50)} />);
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "9 in 10 futures last on 150% or more of the spending planned.",
     );
     rerender(<FuturesBreaks plan={plan} searched={searchedAt(64, null)} />);
-    expect(verdict()).toBe("9 in 10 futures last retiring at 64.");
-    expect(figures()[1]).toStrictEqual([
+    expect(verdict(region)).toBe("9 in 10 futures last retiring at 64.");
+    expect(figures(region)[1]).toStrictEqual([
       "Spending",
       "Under 50%",
       "Fewer than 9 in 10 last even at half the spending",
     ]);
     rerender(<FuturesBreaks plan={plan} searched={searchedAt(null, null)} />);
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "Fewer than 9 in 10 futures last, even working to 90 or on half the spending planned.",
     );
   });
@@ -475,8 +484,9 @@ describe("FuturesBreaks", () => {
       ],
     };
     const { rerender } = render(<FuturesBreaks plan={onConditions} />);
+    const region = card();
 
-    expect(figures()).toStrictEqual([
+    expect(figures(region)).toStrictEqual([
       [
         "Spending",
         "…",
@@ -487,10 +497,10 @@ describe("FuturesBreaks", () => {
     rerender(
       <FuturesBreaks plan={onConditions} searched={searchedAt(undefined, 7)} />,
     );
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "9 in 10 futures last on 93% of the spending planned.",
     );
-    expect(figures()).toStrictEqual([
+    expect(figures(region)).toStrictEqual([
       [
         "Spending",
         "93%",
@@ -504,7 +514,7 @@ describe("FuturesBreaks", () => {
         searched={searchedAt(undefined, null)}
       />,
     );
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "Fewer than 9 in 10 futures last, even on half the spending planned.",
     );
   });
@@ -560,12 +570,13 @@ describe("FuturesBreaks", () => {
         tried={triedAt(64)}
       />,
     );
+    const region = card();
 
-    expect(triedSays().slice(1)).toStrictEqual([
+    expect(triedSays(region).slice(1)).toStrictEqual([
       "… of 1,000 futures last retiring at 64, spending as planned.",
       "",
     ]);
-    expect(triedHeard().slice(1)).toStrictEqual([
+    expect(triedHeard(region).slice(1)).toStrictEqual([
       "… of 1,000 futures last retiring at 64, spending as planned.",
       "",
     ]);
@@ -576,11 +587,11 @@ describe("FuturesBreaks", () => {
         tried={triedAt(64, 812)}
       />,
     );
-    expect(triedSays().slice(1)).toStrictEqual([
+    expect(triedSays(region).slice(1)).toStrictEqual([
       "812 of 1,000 futures last retiring at 64, spending as planned.",
       "812 of 1,000 futures last retiring at 64, spending as planned.",
     ]);
-    expect(triedHeard().slice(1)).toStrictEqual([
+    expect(triedHeard(region).slice(1)).toStrictEqual([
       "812 of 1,000 futures last retiring at 64, spending as planned.",
     ]);
   });
@@ -593,8 +604,9 @@ describe("FuturesBreaks", () => {
         tried={triedAt(38, 640)}
       />,
     );
+    const region = card();
 
-    expect(triedSays()[1]).toBe(
+    expect(triedSays(region)[1]).toBe(
       "640 of 1,000 futures last retiring this year, spending as planned.",
     );
     rerender(
@@ -604,7 +616,7 @@ describe("FuturesBreaks", () => {
         tried={triedAt(90, 951)}
       />,
     );
-    expect(triedSays()[1]).toBe(
+    expect(triedSays(region)[1]).toBe(
       "951 of 1,000 futures last working to 90, spending as planned.",
     );
     rerender(
@@ -614,7 +626,7 @@ describe("FuturesBreaks", () => {
         tried={triedAt(38, 1000)}
       />,
     );
-    expect(triedSays().slice(0, 2)).toStrictEqual([
+    expect(triedSays(region).slice(0, 2)).toStrictEqual([
       "Tried here only; the plan retires this year",
       "1,000 of 1,000 futures last as the plan stands, retiring this year.",
     ]);
@@ -625,7 +637,7 @@ describe("FuturesBreaks", () => {
         tried={triedAt(90, 0)}
       />,
     );
-    expect(triedSays()[1]).toBe(
+    expect(triedSays(region)[1]).toBe(
       "0 of 1,000 futures last as the plan stands, working to 90.",
     );
   });
@@ -715,19 +727,21 @@ describe("FuturesBreaks", () => {
   it("holds the age tried at the plan's own before the search is done, its box and slider disabled and its count an ellipsis, telling a screen reader nothing; and draws none where only the spending is searched", () => {
     const tried = triedAt(64, 812);
     const { rerender } = render(<FuturesBreaks plan={plan} tried={tried} />);
+    const region = card();
+    const box = field("Retirement age to try", region);
+    const thumb = slider("Retirement age to try");
     const held = (): void => {
-      const box = field("Retirement age to try", card());
       expect(box).toBeDisabled();
       expect(box).toHaveValue("58");
-      expect(slider("Retirement age to try")).toBeDisabled();
-      expect(slider("Retirement age to try")).toHaveValue("58");
-      expect(triedSays()).toStrictEqual([
+      expect(thumb).toBeDisabled();
+      expect(thumb).toHaveValue("58");
+      expect(triedSays(region)).toStrictEqual([
         "Tried here only; the plan retires at 58",
         "… of 1,000 futures last as the plan stands, retiring at 58.",
         "",
       ]);
-      expect(triedHeard()).toStrictEqual(triedSays());
-      fireEvent.keyDown(slider("Retirement age to try"), { key: "ArrowRight" });
+      expect(triedHeard(region)).toStrictEqual(triedSays(region));
+      fireEvent.keyDown(thumb, { key: "ArrowRight" });
     };
 
     held();
@@ -755,7 +769,7 @@ describe("FuturesBreaks", () => {
         tried={triedAt(35, 874)}
       />,
     );
-    expect(within(card()).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
     rerender(
       <FuturesBreaks
         plan={{
@@ -774,7 +788,7 @@ describe("FuturesBreaks", () => {
         tried={triedAt(58, 874)}
       />,
     );
-    expect(within(card()).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   // The screen mounts the card afresh once the run is drawn, so what is
@@ -888,11 +902,12 @@ describe("FuturesBreaks", () => {
           tried={triedAt(58, 874)}
         />,
       );
+      const region = card();
 
-      expect(verdict()).toBe(
+      expect(verdict(region)).toBe(
         `9 in 10 futures last ${named}retiring at 61, or on 93% of the spending planned.`,
       );
-      expect(figures()).toStrictEqual([
+      expect(figures(region)).toStrictEqual([
         ["Retirement age", "61 yrs", after],
         [
           "Spending",
@@ -900,7 +915,7 @@ describe("FuturesBreaks", () => {
           `Of the spending planned, from this year on, ${named}retiring at 58`,
         ],
       ]);
-      expect(triedSays()[1]).toBe(
+      expect(triedSays(region)[1]).toBe(
         `874 of 1,000 futures last as the plan stands, ${named}retiring at 58.`,
       );
       rerender(
@@ -910,8 +925,8 @@ describe("FuturesBreaks", () => {
           tried={triedAt(64, 812)}
         />,
       );
-      expect(figures()[0]?.[2]).toBe(as);
-      expect(triedSays()[1]).toBe(
+      expect(figures(region)[0]?.[2]).toBe(as);
+      expect(triedSays(region)[1]).toBe(
         `812 of 1,000 futures last ${named}retiring at 64, spending as planned.`,
       );
     },
@@ -928,16 +943,17 @@ describe("FuturesBreaks", () => {
         tried={triedAt(38, 640)}
       />,
     );
+    const region = card();
 
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "9 in 10 futures last with Robin retiring this year, or on 93% of the spending planned.",
     );
-    expect(figures()[0]).toStrictEqual([
+    expect(figures(region)[0]).toStrictEqual([
       "Retirement age",
       "Now",
       "9 in 10 last with Robin retiring this year",
     ]);
-    expect(triedSays()[1]).toBe(
+    expect(triedSays(region)[1]).toBe(
       "640 of 1,000 futures last with Robin retiring this year, spending as planned.",
     );
     rerender(
@@ -947,15 +963,15 @@ describe("FuturesBreaks", () => {
         tried={triedAt(90, 951)}
       />,
     );
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "9 in 10 futures last on 80% of the spending planned.",
     );
-    expect(figures()[0]).toStrictEqual([
+    expect(figures(region)[0]).toStrictEqual([
       "Retirement age",
       "—",
       "Fewer than 9 in 10 last even with Robin working to 90",
     ]);
-    expect(triedSays()[1]).toBe(
+    expect(triedSays(region)[1]).toBe(
       "951 of 1,000 futures last with Robin working to 90, spending as planned.",
     );
     rerender(
@@ -964,7 +980,7 @@ describe("FuturesBreaks", () => {
         searched={searchedAt(null, null)}
       />,
     );
-    expect(verdict()).toBe(
+    expect(verdict(region)).toBe(
       "Fewer than 9 in 10 futures last, even with Robin working to 90 or on half the spending planned.",
     );
   });
