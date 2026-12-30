@@ -2,7 +2,7 @@ import type { JSX } from "react";
 import type { BarProps } from "recharts";
 import type { MockInstance } from "vitest";
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Bar } from "recharts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,16 +19,6 @@ import { lumpSumAllowance } from "@/lib/tax";
 import { bySlot } from "@/test/dom";
 
 import { ProjectionChart, ProjectionPending } from "./projection-chart";
-
-type BarRender = (props: BarProps) => JSX.Element;
-
-const isMemoizedBar = (component: unknown): component is { type: BarRender } =>
-  typeof component === "object" &&
-  component !== null &&
-  "type" in component &&
-  typeof component.type === "function";
-
-let barSpy: MockInstance<BarRender> | undefined;
 
 // recharts names the layer it draws each series in after the mark, which
 // is what tells the plot's areas from its bars. A layer has no role,
@@ -174,11 +164,24 @@ const unlockingPoints = [
   year: 2031 + place,
 }));
 
+interface MemoizedBar {
+  type: (props: BarProps) => JSX.Element;
+}
+
+const isMemoizedBar = (value: unknown): value is MemoizedBar =>
+  typeof value === "object" &&
+  value !== null &&
+  "type" in value &&
+  typeof value.type === "function";
+
+let barSpy: MockInstance<(props: BarProps) => JSX.Element> | undefined;
+
+const barCalls = (): BarProps[] =>
+  (barSpy?.mock.calls ?? []).map(([props]) => props);
+
 // The props each column drawn in outline was handed, render by render.
 const outlined = (): BarProps[] =>
-  (barSpy?.mock.calls ?? [])
-    .map(([props]) => props)
-    .filter(({ strokeDasharray }) => strokeDasharray === "2 2");
+  barCalls().filter(({ strokeDasharray }) => strokeDasharray === "2 2");
 
 // The vertical rule recharts draws for a ReferenceLine, which carries the
 // year it stands at as an attribute.
@@ -239,6 +242,25 @@ const flatNames = (): (null | string)[] =>
     .getAllByText(/^(Stocks|Flat)/)
     .map((name) => name.textContent);
 
+// Moves the crosshair by arrow key(s) and flushes Recharts's animation frame.
+async function stepChart(
+  chart: HTMLElement,
+  key: "ArrowLeft" | "ArrowRight",
+  times = 1,
+): Promise<void> {
+  for (let count = 0; count < times; count += 1) {
+    fireEvent.keyDown(chart, { key });
+  }
+  await act(
+    async () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
+}
+
 describe("ProjectionChart", () => {
   beforeEach(() => {
     barSpy = isMemoizedBar(Bar) ? vi.spyOn(Bar, "type") : undefined;
@@ -277,9 +299,9 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, "ArrowRight");
 
-    expect(await screen.findByText("2027 · Age 35")).toHaveClass("font-medium");
+    expect(screen.getByText("2027 · Age 35")).toHaveClass("font-medium");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -316,8 +338,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -362,8 +384,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -425,8 +447,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -499,8 +521,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -576,8 +598,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -588,8 +610,8 @@ describe("ProjectionChart", () => {
     expect(tooltip.getByText("−£500")).toHaveClass("figure");
     expect(tooltip.getByText("£7,500")).toHaveClass("figure");
 
-    fireEvent.keyDown(chart, { key: "ArrowLeft" });
-    await screen.findByText("2026 · Age 34");
+    await stepChart(chart, "ArrowLeft");
+    screen.getByText("2026 · Age 34");
 
     expect(within(screen.getByRole("status")).getByText("−£5,000")).toHaveClass(
       "figure",
@@ -635,8 +657,8 @@ describe("ProjectionChart", () => {
     );
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
     const tooltip = (): HTMLElement => screen.getByRole("status");
 
     expect(screen.getByRole("switch", { name: "Liquidity" })).not.toBeChecked();
@@ -699,8 +721,8 @@ describe("ProjectionChart", () => {
     );
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
     const tooltip = (): HTMLElement => screen.getByRole("status");
 
     expect(flatNames()).toStrictEqual([isa.name, "Flat mortgage"]);
@@ -753,9 +775,9 @@ describe("ProjectionChart", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Net worth" }));
     const handed = (key: string): Set<BarProps["dataKey"]> =>
       new Set(
-        (barSpy?.mock.calls ?? [])
-          .filter(([props]) => props.fill === `var(--color-${key})`)
-          .map(([props]) => props.dataKey),
+        barCalls()
+          .filter((props) => props.fill === `var(--color-${key})`)
+          .map((props) => props.dataKey),
       );
 
     expect(handed("account-2").size).toBe(1);
@@ -1067,9 +1089,9 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, "ArrowRight");
 
-    await screen.findByText("2027 · Age 35");
+    screen.getByText("2027 · Age 35");
 
     expect(marks()).toHaveLength(0);
     expect(screen.queryByText("Runs out")).not.toBeInTheDocument();
@@ -1138,9 +1160,9 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, "ArrowRight");
 
-    expect(await screen.findByText("2027 · Age 35")).toHaveClass("font-medium");
+    expect(screen.getByText("2027 · Age 35")).toHaveClass("font-medium");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -1185,9 +1207,9 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, "ArrowRight");
 
-    expect(await screen.findByText("2027 · Age 35")).toHaveClass("font-medium");
+    expect(screen.getByText("2027 · Age 35")).toHaveClass("font-medium");
 
     const tooltip = within(screen.getByRole("status"));
 
@@ -1264,7 +1286,7 @@ describe("ProjectionChart", () => {
   // £55,000 and the net worth £355,000, and the dot stands at each in
   // turn where the wrappers alone would put it at £185,000.
   it("marks every milestone in the plan's years, the chosen one solid with a dot where the basis's total stands", () => {
-    const years = Array.from({ length: 15 }, (_, place) => ({
+    const years = Array.from({ length: 6 }, (_, place) => ({
       age: 34 + place,
       allowances: { 1: lumpSumAllowance },
       balances: { 2: 100000, 3: 20000, 4: 300000, 5: -150000, 6: 100000 },
@@ -1350,8 +1372,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     expect(
       within(screen.getByRole("status")).getByText("Retirement and Sabbatical"),
@@ -1377,8 +1399,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 35");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 35");
 
     expect(
       within(screen.getByRole("status")).getByText(
@@ -1391,14 +1413,22 @@ describe("ProjectionChart", () => {
     ).toHaveClass("figure");
   });
 
-  // The reference household projected to 2050. Its owner, born in 1992,
-  // is 56 entering 2048, short of the pension age all year, and 57
-  // entering 2049, drawing it all year. On the liquidity the chosen
+  // The reference household with its owner born in 1970, projected two
+  // years: 56 entering 2026, short of the pension age all year, and 57
+  // entering 2027, drawing it all year. On the liquidity the chosen
   // milestone's dot stands at the liquid net worth the tiles measure off
   // the same point in both, the pension left out of the stack in the
   // first and counted in it from the second.
   it("stacks to the liquid net worth the tiles measure, a pension from its owner's pension age", () => {
-    const run = { ...kept, plan: { ...retiring, years: 24 } };
+    const run = {
+      ...kept,
+      plan: {
+        ...retiring,
+        born: 1970,
+        owners: [{ ...owners[0], born: 1970 }],
+        years: 2,
+      },
+    };
     const projected = project(run.accounts, run.schedule, run.plan);
     const liquidIn = (year: number): string => {
       const entering = projected.find((point) => point.year === year);
@@ -1417,13 +1447,13 @@ describe("ProjectionChart", () => {
         selected="retirement"
       />
     );
-    const { rerender } = render(chart(2048));
+    const { rerender } = render(chart(2026));
 
-    expect(dots()[0]).toHaveAttribute("y", liquidIn(2048));
+    expect(dots()[0]).toHaveAttribute("y", liquidIn(2026));
 
-    rerender(chart(2049));
+    rerender(chart(2027));
 
-    expect(dots()[0]).toHaveAttribute("y", liquidIn(2049));
+    expect(dots()[0]).toHaveAttribute("y", liquidIn(2027));
   });
 
   // In 2031 the pension stands outlined over the ISA's £100,000, which is
@@ -1460,10 +1490,10 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2032 · Age 57");
-    fireEvent.keyDown(chart, { key: "ArrowLeft" });
-    await screen.findByText("2031 · Age 56");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2032 · Age 57");
+    await stepChart(chart, "ArrowLeft");
+    screen.getByText("2031 · Age 56");
     const tooltip = (): HTMLElement => screen.getByRole("status");
 
     expect(
@@ -1473,8 +1503,8 @@ describe("ProjectionChart", () => {
     expect(within(tooltip()).getAllByText("£100,000")).toHaveLength(2);
     expect(within(tooltip()).queryByText(pension.name)).not.toBeInTheDocument();
 
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2032 · Age 57");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2032 · Age 57");
 
     expect(within(tooltip()).getByText(pension.name)).toBeInTheDocument();
     expect(within(tooltip()).getByText("£170,000")).toHaveClass("figure");
@@ -1598,9 +1628,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2032 · Age 68");
+    await stepChart(chart, "ArrowRight", 2);
+    screen.getByText("2032 · Age 68");
 
     expect(
       screen
@@ -1717,8 +1746,8 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
-    await screen.findByText("2027 · Age 67");
+    await stepChart(chart, "ArrowRight");
+    screen.getByText("2027 · Age 67");
     const tooltip = within(screen.getByRole("status"));
 
     expect(tooltip.getByText(pension.name)).toBeInTheDocument();
@@ -1763,9 +1792,9 @@ describe("ProjectionChart", () => {
 
     const chart = screen.getByRole("application");
     chart.focus();
-    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    await stepChart(chart, "ArrowRight");
 
-    expect(await screen.findByText("2027 · Age 35")).toHaveClass("font-medium");
+    expect(screen.getByText("2027 · Age 35")).toHaveClass("font-medium");
 
     const tooltip = within(screen.getByRole("status"));
 

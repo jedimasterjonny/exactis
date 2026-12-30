@@ -19,6 +19,7 @@ import type { ProjectionPoint } from "@/engine/projection";
 import type { Slice } from "@/hooks/futures.worker";
 
 import { saveAges } from "@/actions/plan";
+import { ProjectionChart } from "@/components/app/organisms/projection-chart";
 import { toast } from "@/components/kit/toast";
 import { accounts as fixture } from "@/data/accounts.fixture";
 import { expenseLines } from "@/data/expenses.fixture";
@@ -27,7 +28,12 @@ import { retiring } from "@/data/income.fixture";
 import { atAge, retiringAt } from "@/data/milestones";
 import { owners, sam, working } from "@/data/owners.fixture";
 import { futureOf } from "@/engine/futures";
-import { liquidOf, project, worthsIn } from "@/engine/projection";
+import {
+  holdsAnything,
+  liquidOf,
+  project,
+  worthsIn,
+} from "@/engine/projection";
 import { forget } from "@/hooks/use-futures";
 import { refused } from "@/lib/answer";
 import { formatGbp } from "@/lib/money";
@@ -80,7 +86,8 @@ const marks = (): (null | string)[] =>
   screen
     .queryAllByText(
       (_content, element) =>
-        element?.classList.contains("recharts-reference-line-line") === true,
+        element?.classList.contains("recharts-reference-line-line") === true ||
+        element?.hasAttribute("data-mark") === true,
       { suggest: false },
     )
     .map((mark) => mark.getAttribute("x"));
@@ -147,6 +154,8 @@ function onConditions(times: number): Plan {
   };
 }
 
+const projectedCache = new Map<string, readonly ProjectionPoint[]>();
+
 // A year of a plan as the engine projects it, over the fixture's
 // schedule or the one given.
 function pointIn(
@@ -154,8 +163,48 @@ function pointIn(
   year: number,
   lines: Schedule,
 ): ProjectionPoint | undefined {
-  return project(accounts, lines, held).find(
-    (candidate) => candidate.year === year,
+  const key = JSON.stringify([held, lines]);
+  let projected = projectedCache.get(key);
+  if (projected === undefined) {
+    projected = project(accounts, lines, held);
+    projectedCache.set(key, projected);
+  }
+  return projected.find((candidate) => candidate.year === year);
+}
+
+// Lightweight ProjectionChart stand-in for tests that assert on tiles,
+// headline, slider/debounce/save, milestone chips, marks, or toasts rather
+// than full Recharts SVG rendering.
+function stubChart(): void {
+  vi.mocked(ProjectionChart).mockImplementation(
+    ({
+      "aria-describedby": describedBy,
+      choices,
+      controls,
+      foot,
+      milestones: marked,
+      points,
+    }) =>
+      points.some(holdsAnything) ? (
+        <div>
+          {controls}
+          <div aria-describedby={describedBy} role="application">
+            <svg>
+              {marked
+                .filter(({ year }) =>
+                  points.some((point) => point.year === year),
+                )
+                .map(({ id, year }) => (
+                  <line data-mark key={id} x={String(year)} />
+                ))}
+            </svg>
+          </div>
+          {choices}
+          {foot === undefined ? null : <p>{foot}</p>}
+        </div>
+      ) : (
+        <p>Nothing to project yet</p>
+      ),
   );
 }
 
@@ -276,7 +325,8 @@ describe("ProjectionBoard", () => {
   // after its key, so the frame is stepped to by hand.
   it("projects every figure at the age moved to, before it is saved", () => {
     vi.useFakeTimers();
-    render(board());
+    const horizon = retiringAt({ ...retiring, years: 10 }, 40);
+    render(board(horizon));
 
     typeAge("34");
 
@@ -288,10 +338,10 @@ describe("ProjectionBoard", () => {
       vi.advanceTimersToNextFrame();
     });
 
-    const moved = totalIn(retiringAt(retiring, 34), 2028);
+    const moved = totalIn(retiringAt(horizon, 34), 2028);
 
     expect(screen.getByText("2028 · Age 36")).toBeInTheDocument();
-    expect(moved).not.toBe(totalIn(retiring, 2028));
+    expect(moved).not.toBe(totalIn(horizon, 2028));
     expect(screen.getByText(moved)).toHaveClass("figure");
     expect(marks()).toStrictEqual(["2026", "2031", "2034"]);
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
@@ -304,6 +354,7 @@ describe("ProjectionBoard", () => {
   // retiring at 50 the plan never runs out but draws on the pension at
   // 56, before its owner's pension age, which is falling short.
   it("says where the plan falls short by drawing a pension early at the age moved to", () => {
+    stubChart();
     render(board(retiring, schedule, { owned: fixture }));
 
     typeAge("50");
@@ -316,6 +367,7 @@ describe("ProjectionBoard", () => {
   // Robin, the plan's owner, beside Sam, who retires at an age of their
   // own: the age shown is Robin's, so the sentence names them.
   it("names the plan's owner where another owner retires at an age of their own", () => {
+    stubChart();
     render(
       board({ ...retiring, owners: [{ ...owners[0], name: "Robin" }, sam] }),
     );
@@ -336,7 +388,8 @@ describe("ProjectionBoard", () => {
   // read.
   it("moves a line tied to retirement with the age moved to, before it is saved", () => {
     vi.useFakeTimers();
-    render(board(retiring, livingFrom(2053, true)));
+    const horizon = { ...retiring, years: 28 };
+    render(board(horizon, livingFrom(2053, true)));
 
     typeAge("52");
 
@@ -349,7 +402,7 @@ describe("ProjectionBoard", () => {
       vi.advanceTimersToNextFrame();
     });
 
-    const early = retiringAt(retiring, 52);
+    const early = retiringAt(horizon, 52);
     const moved = totalIn(early, 2047, livingFrom(2044, false));
 
     expect(screen.getByText("2047 · Age 55")).toBeInTheDocument();
@@ -362,7 +415,8 @@ describe("ProjectionBoard", () => {
   // side of retirement in 2053, and each is marked beside it; the
   // retirement mark moves with the age as the others stay.
   it("marks every milestone the household lists beside retirement", () => {
-    render(board(retiring, schedule, { listed: milestones }));
+    stubChart();
+    render(board({ ...retiring, years: 34 }, schedule, { listed: milestones }));
 
     expect(marks()).toStrictEqual(["2040", "2053", "2059"]);
 
@@ -373,6 +427,7 @@ describe("ProjectionBoard", () => {
 
   it("follows a dragged age at once and saves it once it has settled", () => {
     vi.useFakeTimers();
+    stubChart();
     render(board());
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
@@ -398,7 +453,10 @@ describe("ProjectionBoard", () => {
   // after the scenario is left is refused rather than kept elsewhere.
   it("saves the age to the branch the board was drawn on, by name", () => {
     vi.useFakeTimers();
-    render(board(retiring, schedule, { scenario: "Retire early" }));
+    stubChart();
+    render(
+      board({ ...retiring, years: 30 }, schedule, { scenario: "Retire early" }),
+    );
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
     act(() => {
@@ -415,12 +473,14 @@ describe("ProjectionBoard", () => {
   // waits to be saved: the age names the scenario it was stepped in.
   it("saves a waiting age to the branch it was stepped in, not one opened since", () => {
     vi.useFakeTimers();
+    stubChart();
+    const horizon = { ...retiring, years: 30 };
     const { rerender } = render(
-      board(retiring, schedule, { scenario: "Retire early" }),
+      board(horizon, schedule, { scenario: "Retire early" }),
     );
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
-    rerender(board(retiring, schedule, { scenario: "Move house" }));
+    rerender(board(horizon, schedule, { scenario: "Move house" }));
     act(() => {
       vi.advanceTimersByTime(settle);
     });
@@ -436,6 +496,7 @@ describe("ProjectionBoard", () => {
   // steps is said once, as its save is sent.
   it("says the sentence to a screen reader once a dragged age has settled, and nothing before", () => {
     vi.useFakeTimers();
+    stubChart();
     render(board());
 
     const status = screen.getByRole("status");
@@ -476,7 +537,8 @@ describe("ProjectionBoard", () => {
 
   it("saves a run of arrow steps once, at the age they stop on", () => {
     vi.useFakeTimers();
-    render(board());
+    stubChart();
+    render(board({ ...retiring, years: 31 }));
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
@@ -494,6 +556,7 @@ describe("ProjectionBoard", () => {
   // the age moved to, as the milestone tile does.
   it("moves the tile and the mark to a typed age, and saves it", () => {
     vi.useFakeTimers();
+    stubChart();
     render(board());
 
     typeAge("55");
@@ -514,13 +577,15 @@ describe("ProjectionBoard", () => {
   // somewhere else: its draft was drawn over an age that has gone, and
   // the store's is shown.
   it("shows the store's age once it moves past a draft", () => {
-    const { rerender } = render(board());
+    stubChart();
+    const horizon = { ...retiring, years: 31 };
+    const { rerender } = render(board(horizon));
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
 
     expect(screen.getByText("Net worth · 2054 · age 62")).toBeInTheDocument();
 
-    rerender(board(retiringAt(retiring, 64)));
+    rerender(board(retiringAt(horizon, 64)));
 
     expect(screen.getByText("Net worth · 2056 · age 64")).toBeInTheDocument();
     expect(marks()).toStrictEqual(["2056"]);
@@ -528,10 +593,11 @@ describe("ProjectionBoard", () => {
 
   it("puts the store's age back and says why when the store refuses it", async () => {
     vi.useFakeTimers();
+    stubChart();
     vi.mocked(saveAges).mockResolvedValue(
       refused("A plan's owner retires no later than it ends"),
     );
-    render(board());
+    render(board({ ...retiring, years: 30 }));
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowRight" });
     await act(async () => {
@@ -549,7 +615,8 @@ describe("ProjectionBoard", () => {
 
   it("sends a save still waiting when the board is taken down", () => {
     vi.useFakeTimers();
-    const { unmount } = render(board());
+    stubChart();
+    const { unmount } = render(board({ ...retiring, years: 30 }));
 
     fireEvent.keyDown(slider("Retirement age"), { key: "ArrowLeft" });
     unmount();
@@ -592,7 +659,7 @@ describe("ProjectionBoard", () => {
   // when conditions hold.
   it("says there are no savings for the futures to grow over a plan of a home and its mortgage alone", () => {
     render(
-      board(retiring, schedule, {
+      board({ ...retiring, years: 34 }, schedule, {
         listed: milestones,
         owned: [home, mortgage],
         spread: { inflation: 0, rate: 0 },
@@ -627,6 +694,7 @@ describe("ProjectionBoard", () => {
   // on, so the home counts in the one and not in the other.
   it("draws the futures once, says a milestone reached when conditions hold is coming, and marks it at the median once the run is drawn", async () => {
     stubWorkers();
+    stubChart();
     const planned = { ...retiringAt(retiring, 92), years: 3 };
     const isa: Account = {
       balance: 30000,
@@ -746,6 +814,7 @@ describe("ProjectionBoard", () => {
   // which is said to be coming still.
   it("marks a milestone reached when conditions hold at the median of the futures drawn so far", async () => {
     stubWorkers(Stalled);
+    stubChart();
     const isa: Account = {
       balance: 30000,
       growth: { kind: "plan" },
@@ -796,7 +865,8 @@ describe("ProjectionBoard", () => {
   // reads the plan then, and the chart draws that line solid. Moving
   // the age chooses retirement again, at the age moved to.
   it("reads the plan at the milestone a chip chooses, and at retirement again once the age moves", () => {
-    render(board(retiring, schedule, { listed: milestones }));
+    stubChart();
+    render(board({ ...retiring, years: 30 }, schedule, { listed: milestones }));
 
     fireEvent.click(
       screen.getByRole("button", { name: "Kids leave home 2040" }),
@@ -822,7 +892,8 @@ describe("ProjectionBoard", () => {
   // than running the engine again, since a run the chart has not seen is
   // redrawn column by column, and that held the chip's press back.
   it("reads the milestone a chip chooses without running the engine again", () => {
-    render(board(retiring, schedule, { listed: milestones }));
+    stubChart();
+    render(board({ ...retiring, years: 30 }, schedule, { listed: milestones }));
     vi.mocked(project).mockClear();
 
     fireEvent.click(
@@ -841,6 +912,7 @@ describe("ProjectionBoard", () => {
   // of expenses it never reaches, so there is no milestone to choose and
   // the tile says so.
   it("marks a retirement on conditions where the plan at its own rates reaches them, and says what it is reached on in the age's place", () => {
+    stubChart();
     const reached = onConditions(25);
     const { measured } = futureOf(project(accounts, schedule, reached), {
       accounts,
@@ -895,6 +967,7 @@ describe("ProjectionBoard", () => {
   // as much, it never reaches ten thousand years of them, and runs out
   // at 86 while still working.
   it("says a retirement on conditions reached in the plan's first year, and one never reached by a plan that also runs out", () => {
+    stubChart();
     const spending: Schedule = {
       ...schedule,
       expenses: schedule.expenses.map((line) => ({
@@ -919,6 +992,7 @@ describe("ProjectionBoard", () => {
   // the plan's years: the tile reads the first milestone they reach,
   // and with none, keeps the retirement tile.
   it("reads the first milestone the plan's years reach once retirement is before them, and the retirement tile with none", () => {
+    stubChart();
     const retired = retiringAt(retiring, 28);
     const { rerender } = render(
       board(retired, schedule, { listed: milestones }),
@@ -1011,6 +1085,7 @@ describe("ProjectionBoard", () => {
   // before its own keeps the retirement tile, which carries nothing; the
   // net worth is read against the household's either way.
   it("reads the milestone tile against nothing where either has no milestone in its years", () => {
+    stubChart();
     // A delta in whole pounds, signed, which an axis label, shortened to
     // thousands or millions, never is.
     const deltas = (): readonly string[] =>
@@ -1034,12 +1109,13 @@ describe("ProjectionBoard", () => {
         spread={short}
       />
     );
-    const { rerender } = render(set(retiring, retiringAt(retiring, 28)));
+    const horizon = { ...retiring, years: 30 };
+    const { rerender } = render(set(horizon, retiringAt(horizon, 28)));
 
     expect(screen.getByText("At Retirement")).toBeInTheDocument();
     expect(deltas()).toHaveLength(1);
 
-    rerender(set(retiringAt(retiring, 28), retiring));
+    rerender(set(retiringAt(horizon, 28), horizon));
 
     expect(screen.getByText("Retirement")).toBeInTheDocument();
     expect(deltas()).toHaveLength(1);

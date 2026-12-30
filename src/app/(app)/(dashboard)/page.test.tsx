@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Household } from "@/data/household";
 
+import { ProjectionChart } from "@/components/app/organisms/projection-chart";
 import { accounts } from "@/data/accounts.fixture";
 import { bnyCma, bnyMappings } from "@/data/cma.fixture";
 import { expenseLines } from "@/data/expenses.fixture";
@@ -47,6 +48,8 @@ describe("Dashboard", () => {
     stubWorkers();
     // Each test opens a page of its own, with no run kept from the last.
     forget();
+    // Tests that assert on chart SVG restore the real ProjectionChart.
+    vi.mocked(ProjectionChart).mockReturnValue(<></>);
   });
 
   it("titles the page by its label in the navigation", () => {
@@ -96,10 +99,12 @@ describe("Dashboard", () => {
   // The fixture's CMA is the August 2026 vintage, and a plan running on
   // CMA-derived rates badges the active mode, house(s), and vintage(s).
   it("names the active CMA mode and house vintage(s) when CMA-derived rates are live", async () => {
+    const shortPlan = { ...retiring, years: 2 };
     vi.mocked(getHousehold).mockResolvedValue({
       ...household,
       cma: kept.cma,
       cmaMode: "blackrock",
+      plan: shortPlan,
       rateSet: "cma",
     });
 
@@ -116,6 +121,7 @@ describe("Dashboard", () => {
       bnyMappings,
       cma: null,
       cmaMode: "bny",
+      plan: shortPlan,
       rateSet: "cma",
     });
     rerender(await Dashboard());
@@ -132,6 +138,7 @@ describe("Dashboard", () => {
       bnyMappings,
       cma: kept.cma,
       cmaMode: "average",
+      plan: shortPlan,
       rateSet: "cma",
     });
     rerender(await Dashboard());
@@ -146,6 +153,7 @@ describe("Dashboard", () => {
       bny: { latest: bnyCma, previous: null },
       bnyMappings,
       cmaMode: "lower",
+      plan: shortPlan,
       rateSet: "cma",
     }).household;
     vi.mocked(getHousehold).mockResolvedValue(dualBase);
@@ -173,6 +181,7 @@ describe("Dashboard", () => {
         { age: 30, bonds: 0.2 },
         { age: 65, bonds: 0.6 },
       ],
+      plan: shortPlan,
       rateSet: "cma",
     }).household;
     vi.mocked(getHousehold).mockResolvedValue(lowerBrHousehold);
@@ -221,12 +230,8 @@ describe("Dashboard", () => {
 
     expect(getBaseline).not.toHaveBeenCalled();
     expect(
-      screen.queryAllByText(
-        (_content, element) =>
-          element?.classList.contains("recharts-line") === true,
-        { suggest: false },
-      ),
-    ).toHaveLength(0);
+      vi.mocked(ProjectionChart).mock.lastCall?.[0].against,
+    ).toBeUndefined();
   });
 
   // A scenario open, set against the household retiring three years
@@ -246,13 +251,7 @@ describe("Dashboard", () => {
     render(await Dashboard());
 
     expect(getBaseline).toHaveBeenCalledOnce();
-    expect(
-      screen.getAllByText(
-        (_content, element) =>
-          element?.classList.contains("recharts-line") === true,
-        { suggest: false },
-      ),
-    ).toHaveLength(1);
+    expect(vi.mocked(ProjectionChart).mock.lastCall?.[0].against).toBeDefined();
     expect(screen.getAllByText(/^[+−]£[\d,]+$/)).not.toHaveLength(0);
   });
 
@@ -333,6 +332,11 @@ describe("Dashboard", () => {
   // twice, by the tile and by its chip, among the household's
   // milestones, and the age reads the plan's.
   it("follows the tiles with the store's projection and its milestones to choose from, retirement chosen", async () => {
+    vi.mocked(ProjectionChart).mockRestore();
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...household,
+      plan: { ...retiring, years: 34 },
+    });
     render(await Dashboard());
 
     expect(screen.getByRole("application")).toHaveClass("recharts-surface");
