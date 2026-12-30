@@ -294,6 +294,33 @@ export interface PortfolioQuoteUpdate {
   readonly securityId: string;
 }
 
+// Annualised real (inflation-adjusted) internal rate of return derived
+// by deflating nominal GBP client IRR against compound annualised ONS
+// CPIH (series L522) inflation from the portfolio's opening month to
+// the latest published ONS month on or before the evaluation date, or
+// an explicit reason why no real rate can be reported yet.
+export type PortfolioRealIrr =
+  | {
+      readonly averageInflation: number;
+      readonly from: Month;
+      readonly kind: "ready";
+      readonly rate: number;
+      readonly to: Month;
+    }
+  | {
+      readonly kind: "unavailable";
+      readonly reason: PortfolioRealIrrUnavailableReason;
+    };
+
+// Why inflation-adjusted IRR cannot be computed for a portfolio file.
+export type PortfolioRealIrrUnavailableReason =
+  | "irr-unavailable"
+  | "needs-more-history"
+  | "no-rate-fits"
+  | "non-gbp"
+  | "ons-unavailable"
+  | "outside-cpih-range";
+
 // What reading a binary Portfolio Performance file hands the Portfolio
 // screen: the file name and base currency, the latest quote date across
 // active priced securities (or null when none exist), the securities
