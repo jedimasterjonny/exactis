@@ -3,7 +3,6 @@ import type { JSX } from "react";
 
 import type { Household } from "@/data/household";
 
-import { PlanAssumptions } from "@/components/app/organisms/plan-assumptions";
 import { ScenarioMenu } from "@/components/app/organisms/scenario-menu";
 import { Screen } from "@/components/app/templates/screen";
 import { Badge } from "@/components/kit/badge";
@@ -23,9 +22,9 @@ export const metadata: Metadata = { title: dashboard.label };
 
 // The dashboard, over the accounts, the lines, the milestones, the plan
 // and the spread its rates carry, read from the store behind the
-// session: titled with the age the plan runs to, which the assumptions
-// in the header set, then the sentence saying whether the plan lasts at
-// its own rates, then the tiles, then the projection. The board holds
+// session: titled with the age the plan runs to, then the sentence
+// saying whether the plan lasts at its own rates, then the tiles, then
+// the projection. The board holds
 // the sentence, since it follows the age dragged there, and every
 // tile: the milestone tile, since the milestone it reads is chosen
 // on it and the retirement age set there; the chance of success,
@@ -42,9 +41,9 @@ export const metadata: Metadata = { title: dashboard.label };
 // chance of success, and nothing models an estate. It reads the store
 // from its header down, since the header is titled with the age the
 // plan runs to, so the whole of it renders behind the loading screen
-// beside it rather than the chart alone. The scenarios' menu sits in the
-// header beside the assumptions, given the scenario open and every one
-// kept, open and decided apart, read with the household. While a
+// beside it rather than the chart alone. The scenarios' menu sits in
+// the header, given the scenario open and every one kept, open and
+// decided apart, read with the household. While a
 // scenario is open the household
 // itself is read too, and the board sets the scenario against it: its
 // accounts, milestones, plan, lines and spread, which is all the board
@@ -61,12 +60,7 @@ export default async function Dashboard(): Promise<JSX.Element> {
   const rates = ratesBadgeOf(household);
   return (
     <Screen
-      actions={
-        <>
-          <ScenarioMenu scenario={scenario} scenarios={scenarios} />
-          <PlanAssumptions plan={plan} />
-        </>
-      }
+      actions={<ScenarioMenu scenario={scenario} scenarios={scenarios} />}
       label={sectionLabel(dashboard)}
       meta={
         <>

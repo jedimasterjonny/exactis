@@ -211,7 +211,7 @@ export async function saveDeductions(
 // Writes the order a month's shortfall is drawn in, and hands it back
 // as written. An action answers a POST from anywhere, so it checks the
 // session for itself and parses what it was sent rather than trusting
-// the form; a name the dialog does not offer fails there, as only a bug
+// the form; a name the screen does not offer fails there, as only a bug
 // or a forgery could send one.
 export async function saveDrawdown(draft: Drawdown): Promise<Answer<Drawdown>> {
   await requireSession();

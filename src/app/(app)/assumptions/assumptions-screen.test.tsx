@@ -104,6 +104,7 @@ const baseProps: ComponentProps<typeof AssumptionsScreen> = {
   hasGlide: false,
   mappings: slimMappings,
   open: undefined,
+  planTab: <div>Plan content</div>,
   portfolioStatus: {
     fileName: "northstar.portfolio",
     kind: "synced",
@@ -131,6 +132,19 @@ describe("AssumptionsScreen", () => {
       }),
     ).toHaveAttribute("aria-selected", "true");
     unmount();
+
+    const { unmount: unmountPlan } = render(
+      <AssumptionsScreen {...baseProps} open="horizon-and-drawdown" />,
+    );
+    expect(
+      within(screen.getByRole("tablist")).getByRole("tab", {
+        name: "Horizon & drawdown",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(screen.getByRole("tabpanel")).getByText("Plan content"),
+    ).toBeInTheDocument();
+    unmountPlan();
 
     render(<AssumptionsScreen {...baseProps} open="unknown" />);
     expect(

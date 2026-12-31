@@ -36,6 +36,7 @@ interface AssumptionsScreenProps {
   readonly hasGlide: boolean;
   readonly mappings: readonly Mapping[];
   readonly open?: string | undefined;
+  readonly planTab: ReactNode;
   readonly portfolioStatus: PortfolioTargetStatus;
   readonly rates: Rates;
   readonly rateSet: Chosen;
@@ -49,6 +50,7 @@ const tabLabels = [
   "Target allocation",
   "Glide path",
   "State pension",
+  "Horizon & drawdown",
 ] as const;
 
 type TabLabel = (typeof tabLabels)[number];
@@ -71,6 +73,7 @@ export function AssumptionsScreen({
   hasGlide,
   mappings,
   open,
+  planTab,
   portfolioStatus,
   rates,
   rateSet,
@@ -142,6 +145,7 @@ export function AssumptionsScreen({
         },
         { children: glideTab, label: "Glide path" },
         { children: statePensionTab, label: "State pension" },
+        { children: planTab, label: "Horizon & drawdown" },
       ]}
       value={tab}
     />
@@ -151,7 +155,9 @@ export function AssumptionsScreen({
 function initialTabOf(open: string | undefined): TabLabel {
   return (
     tabLabels.find(
-      (label) => label.toLowerCase().replaceAll(" ", "-") === open,
+      (label) =>
+        label.toLowerCase().replaceAll("&", "and").replaceAll(" ", "-") ===
+        open,
     ) ?? "Rates"
   );
 }

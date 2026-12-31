@@ -441,6 +441,34 @@ describe("Assumptions", () => {
     ).toBeInTheDocument();
   });
 
+  it("hands the plan to the Horizon & drawdown tab, opened by click or address", async () => {
+    vi.mocked(getHousehold).mockResolvedValue({
+      ...householdWithoutTargets,
+      plan: { ...retiring, drawdown: "pension-before-isa" },
+    });
+
+    const { unmount } = render(await page());
+
+    fireEvent.click(
+      within(tablist()).getByRole("tab", { name: "Horizon & drawdown" }),
+    );
+    expect(
+      within(panel()).getByRole("textbox", { name: "Plan end age" }),
+    ).toHaveValue("91");
+    unmount();
+
+    render(await page({ tab: "horizon-and-drawdown" }));
+
+    const planPanel = panel();
+
+    expect(
+      within(planPanel).getByRole("textbox", { name: "Plan end age" }),
+    ).toHaveValue("91");
+    expect(
+      within(planPanel).getByRole("combobox", { name: "Drawdown order" }),
+    ).toHaveValue("pension-before-isa");
+  });
+
   it("hands the rates typed the split typed while there is no glide path", async () => {
     vi.mocked(getHousehold).mockResolvedValue(householdWithoutTargets);
 
