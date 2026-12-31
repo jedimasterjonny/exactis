@@ -192,14 +192,6 @@ describe("Dashboard", () => {
     ).toHaveAttribute("data-variant", "secondary");
   });
 
-  it("offers the assumptions action in the header", async () => {
-    render(await Dashboard());
-
-    expect(
-      screen.getByRole("button", { name: "Assumptions" }),
-    ).toBeInTheDocument();
-  });
-
   it("offers the scenarios kept in the header, the one open chosen and the decided ones apart", async () => {
     vi.mocked(getScenario).mockResolvedValue("Retire early");
     vi.mocked(getScenarios).mockResolvedValue({

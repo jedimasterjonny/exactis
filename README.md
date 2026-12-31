@@ -33,8 +33,8 @@ Identity-Aware Proxy.
   lower of the two, with BNY re-expressed onto the 20-year inflation basis and
   both houses compared side by side) and a target allocation synced from the
   household's stored `.portfolio` file, with server-side in-place retargeting of
-  LifeStrategy weights back to the file; the glide path; and each owner's State
-  Pension.
+  LifeStrategy weights back to the file; the glide path; each owner's State
+  Pension; and the plan's end age and drawdown order.
 - Month end — the balances cut on the 25th, or the working day before, with the
   active capital market assumptions (BlackRock, BNY Investments, or both), the
   inflation curve, the house price index and the stored `.portfolio` file

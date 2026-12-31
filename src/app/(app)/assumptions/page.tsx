@@ -8,6 +8,7 @@ import type { RateSet as Chosen } from "@/data/rates";
 
 import { SourceDates } from "@/components/app/atoms/source-dates";
 import { GlidePath } from "@/components/app/organisms/glide-path";
+import { PlanAssumptions } from "@/components/app/organisms/plan-assumptions";
 import { StatePension } from "@/components/app/organisms/state-pension";
 import { Screen } from "@/components/app/templates/screen";
 import { holdWhileLive } from "@/data/household";
@@ -38,7 +39,7 @@ const modeNames: Record<CmaMode, string> = {
 };
 
 // The assumptions the plan runs on, under a strip saying how old each
-// source they rest on is, in four tabs, the CMA's rates set beside the
+// source they rest on is, in five tabs, the CMA's rates set beside the
 // household's sources as they stood thirty days before, to say what has
 // moved them since.
 export default async function Assumptions({
@@ -106,6 +107,7 @@ export default async function Assumptions({
         hasGlide={hasGlide}
         mappings={mappings}
         open={typeof tab === "string" ? tab : undefined}
+        planTab={<PlanAssumptions plan={plan} />}
         portfolioStatus={portfolioStatus}
         rates={rates}
         rateSet={rateSet}

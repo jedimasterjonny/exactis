@@ -130,10 +130,10 @@ export interface Plan {
   readonly years: number;
 }
 
-// The ages the plan is set to, as the dashboard sets them: the age it
-// runs to, from which the years it runs forward are worked out from the
-// month it starts in, so the plan ends at the same age wherever it
-// starts, and the age its owner retires at. The store keeps the end age
+// The ages the plan is set to, as the dashboard and assumptions screen
+// set them: the age it runs to, from which the years it runs forward
+// are worked out from the month it starts in, so the plan ends at the
+// same age wherever it starts, and the age its owner retires at. The store keeps the end age
 // with the plan and the retirement age on the owner, since each owner
 // retires at an age of their own.
 export interface PlanAges {
