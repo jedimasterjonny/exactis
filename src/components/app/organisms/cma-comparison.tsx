@@ -1,9 +1,10 @@
 "use client";
 
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 
 import { useId } from "react";
 
+import type { WorksheetRow } from "@/components/app/atoms/worksheet";
 import type {
   CmaHouse,
   CmaMode,
@@ -36,6 +37,7 @@ interface CmaComparisonProps {
 }
 
 const columns = ["BlackRock", "BNY", "BNY − BR"] as const;
+const dashed: readonly string[] = ["—", "—", "—"];
 
 // Side-by-side comparison of BlackRock (20y) and BNY (10y) evaluated on
 // the common twenty-year plan inflation basis with identical
@@ -55,7 +57,6 @@ export function CmaComparison({
   split,
   targets,
 }: CmaComparisonProps): JSX.Element | null {
-  const id = useId();
   if (bny === null || cma === null) {
     return null;
   }
@@ -66,22 +67,16 @@ export function CmaComparison({
   if ("short" in compared) {
     if (curve === null && compared.short === "No inflation curve is pulled") {
       return (
-        <section aria-labelledby={id} className="grid gap-4">
-          <h3 className="label text-muted-foreground" id={id}>
-            Sources compared
-          </h3>
+        <ComparisonSection>
           <Note>
             Pull a BoE curve to compare BlackRock and BNY in real terms.
           </Note>
-        </section>
+        </ComparisonSection>
       );
     }
     const action = jumpActionOf(compared.short, cmaMode);
     return (
-      <section aria-labelledby={id} className="grid gap-4">
-        <h3 className="label text-muted-foreground" id={id}>
-          Sources compared
-        </h3>
+      <ComparisonSection>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Note>{`${compared.short}.`}</Note>
           {onOpenTargets !== undefined && action !== null && (
@@ -96,94 +91,124 @@ export function CmaComparison({
             </Button>
           )}
         </div>
-      </section>
+      </ComparisonSection>
     );
   }
   return (
-    <section aria-labelledby={id} className="grid gap-4">
-      <div className="grid gap-1">
-        <h3 className="label text-muted-foreground" id={id}>
-          Sources compared
-        </h3>
-        <p className="text-sm text-muted-foreground">
-          {`BlackRock over 20y inflation (${formatPercent(compared.blackrock.horizonInflation)}), BNY over 10y inflation (${formatPercent(compared.bny.horizonInflation)})`}
-        </p>
-      </div>
+    <ComparisonSection
+      caption={`BlackRock over 20y inflation (${formatPercent(compared.blackrock.horizonInflation)}), BNY over 10y inflation (${formatPercent(compared.bny.horizonInflation)})`}
+    >
       <Worksheet
         columns={columns}
         label="Sources compared, worked out"
-        rows={[
-          {
-            figures:
-              compared.blackrock.held.stocks.parts.length === 0
-                ? ["—", "—", "—"]
-                : [
-                    formatPercent(compared.real.blackrock.stocks),
-                    formatPercent(compared.real.bny.stocks),
-                    formatSignedPoints(
-                      compared.real.bny.stocks - compared.real.blackrock.stocks,
-                      2,
-                    ),
-                  ],
-            label: "Stocks real",
-          },
-          {
-            figures:
-              compared.blackrock.held.bonds.parts.length === 0
-                ? ["—", "—", "—"]
-                : [
-                    formatPercent(compared.real.blackrock.bonds),
-                    formatPercent(compared.real.bny.bonds),
-                    formatSignedPoints(
-                      compared.real.bny.bonds - compared.real.blackrock.bonds,
-                      2,
-                    ),
-                  ],
-            label: "Bonds real",
-          },
-          {
-            figures: compared.hasBothRisks
-              ? [
-                  formatPoints(compared.rebalancing.blackrock.portfolio),
-                  formatPoints(compared.rebalancing.bny.portfolio),
-                  formatSignedPoints(
-                    compared.rebalancing.bny.portfolio -
-                      compared.rebalancing.blackrock.portfolio,
-                    3,
-                  ),
-                ]
-              : ["—", "—", "—"],
-            label: "Rebalancing",
-          },
-          {
-            detail: liveDetailOf(cmaMode, compared, deductions),
-            figures: [
-              formatPercent(compared.real.blackrock.portfolio),
-              formatPercent(compared.real.bny.portfolio),
-              formatSignedPoints(
-                compared.real.bny.portfolio - compared.real.blackrock.portfolio,
-                2,
-              ),
-            ],
-            isResult: true,
-            label: "Portfolio real",
-          },
-          {
-            figures: compared.hasBothRisks
-              ? [
-                  formatPercent(Number(compared.volatility.blackrock)),
-                  formatPercent(Number(compared.volatility.bny)),
-                  formatSignedPoints(
-                    Number(compared.volatility.bny) -
-                      Number(compared.volatility.blackrock),
-                    2,
-                  ),
-                ]
-              : ["—", "—", "—"],
-            label: "Portfolio volatility",
-          },
-        ]}
+        rows={comparisonRows(compared, cmaMode, deductions)}
       />
+    </ComparisonSection>
+  );
+}
+
+function comparedFigures(
+  values: null | readonly [number, number],
+  {
+    format = formatPercent,
+    places = 2,
+  }: {
+    readonly format?: (value: number) => string;
+    readonly places?: 2 | 3;
+  } = {},
+): readonly string[] {
+  if (values === null) {
+    return dashed;
+  }
+  const [blackrock, bny] = values;
+  return [
+    format(blackrock),
+    format(bny),
+    formatSignedPoints(bny - blackrock, places),
+  ];
+}
+
+function comparisonRows(
+  compared: ComparedHouses,
+  cmaMode: CmaMode,
+  deductions: Deductions,
+): readonly WorksheetRow[] {
+  return [
+    {
+      figures: comparedFigures(
+        compared.blackrock.held.stocks.parts.length === 0
+          ? null
+          : [compared.real.blackrock.stocks, compared.real.bny.stocks],
+      ),
+      label: "Stocks real",
+    },
+    {
+      figures: comparedFigures(
+        compared.blackrock.held.bonds.parts.length === 0
+          ? null
+          : [compared.real.blackrock.bonds, compared.real.bny.bonds],
+      ),
+      label: "Bonds real",
+    },
+    {
+      figures: comparedFigures(
+        compared.hasBothRisks
+          ? [
+              compared.rebalancing.blackrock.portfolio,
+              compared.rebalancing.bny.portfolio,
+            ]
+          : null,
+        { format: formatPoints, places: 3 },
+      ),
+      label: "Rebalancing",
+    },
+    {
+      detail: liveDetailOf(cmaMode, compared, deductions),
+      figures: comparedFigures([
+        compared.real.blackrock.portfolio,
+        compared.real.bny.portfolio,
+      ]),
+      isResult: true,
+      label: "Portfolio real",
+    },
+    {
+      figures: comparedFigures(
+        compared.hasBothRisks
+          ? [
+              Number(compared.volatility.blackrock),
+              Number(compared.volatility.bny),
+            ]
+          : null,
+      ),
+      label: "Portfolio volatility",
+    },
+  ];
+}
+
+function ComparisonSection({
+  caption,
+  children,
+}: {
+  readonly caption?: string;
+  readonly children: ReactNode;
+}): JSX.Element {
+  const id = useId();
+  const heading = (
+    <h3 className="label text-muted-foreground" id={id}>
+      Sources compared
+    </h3>
+  );
+  return (
+    <section aria-labelledby={id} className="grid gap-4">
+      {caption === undefined ? (
+        heading
+      ) : (
+        <div className="grid gap-1">
+          {heading}
+          <p className="text-sm text-muted-foreground">{caption}</p>
+        </div>
+      )}
+      {children}
     </section>
   );
 }
