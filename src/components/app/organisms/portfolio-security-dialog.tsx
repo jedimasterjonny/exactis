@@ -26,8 +26,14 @@ import { TextField } from "@/components/app/molecules/text-field";
 import { EditDialog } from "@/components/app/organisms/edit-dialog";
 import { maxPortfolioScaled, withSyncNote } from "@/data/portfolio";
 import { useSender } from "@/hooks/use-sender";
-import { counted } from "@/lib/count";
 import { formatDay } from "@/lib/months";
+import {
+  currencyOptionsOf,
+  defaultCurrencyOf,
+  editSuccessToast,
+  isPositiveScaled,
+  usedByTransactionsNote,
+} from "@/lib/portfolio-dialogs";
 
 interface PortfolioSecurityDialogProps {
   readonly canRecordOpening?: boolean;
@@ -45,8 +51,6 @@ interface PortfolioSecurityDialogProps {
   readonly today: string;
   readonly version: number;
 }
-
-const currencies = ["GBP", "GBX", "USD", "EUR"] as const;
 
 // The dialog for adding or editing a security in the household's stored
 // .portfolio catalogue. In edit mode quote currency is read-only to
@@ -68,7 +72,9 @@ export function PortfolioSecurityDialog({
   const isEditing = security !== undefined;
   const [name, setName] = useState(security?.name ?? "");
   const [currency, setCurrency] = useState<string>(
-    () => security?.currency ?? currencyOf(defaultCurrency),
+    () =>
+      security?.currency ??
+      defaultCurrencyOf(defaultCurrency, { isPenceAllowed: true }),
   );
   const [isin, setIsin] = useState(security?.isin ?? "");
   const [ticker, setTicker] = useState(security?.ticker ?? "");
@@ -81,7 +87,11 @@ export function PortfolioSecurityDialog({
   const willRecordOpening =
     !isEditing && canRecordOpening && isRecordingOpening;
 
-  const currencyOptions = currencyOptionsOf(currency);
+  const currencyOptions = currencyOptionsOf({
+    current: currency,
+    emptyLabel: "None",
+    isPenceAllowed: true,
+  });
   const isSplitCategory = security?.isSplitCategory === true;
   const categoryOptions = categoryOptionsOf(categories, security);
   const effectiveCategoryId =
@@ -124,6 +134,7 @@ export function PortfolioSecurityDialog({
           editSuccessToast({
             isInitiallyRetired,
             isRetired,
+            kind: "security",
             name: draft.name,
             syncWarning: result.syncWarning,
           }),
@@ -136,7 +147,7 @@ export function PortfolioSecurityDialog({
       currency,
       ...(trimmedIsin !== "" && { isin: trimmedIsin }),
       latestPrice:
-        latestPrice !== null && Math.round(latestPrice * 1e8) >= 1
+        latestPrice !== null && isPositiveScaled(latestPrice)
           ? latestPrice
           : null,
       name: name.trim(),
@@ -284,7 +295,7 @@ export function PortfolioSecurityDialog({
         </Note>
       )}
       {isEditing && txCount > 0 && (
-        <Note>{`Used by ${counted(txCount, "transaction")} — retire it instead`}</Note>
+        <Note>{usedByTransactionsNote(txCount)}</Note>
       )}
     </EditDialog>
   );
@@ -301,50 +312,4 @@ function categoryOptionsOf(
     { label: "Unassigned", value: "" },
     ...categories.map((item) => ({ label: item.name, value: item.id })),
   ];
-}
-
-function currencyOf(code: string | undefined): string {
-  return currencies.find((currency) => currency === code) ?? "GBP";
-}
-
-function currencyOptionsOf(current: string): readonly Option<string>[] {
-  if (currencies.some((code) => code === current)) {
-    return currencies.map((code) => ({ label: code, value: code }));
-  }
-  return [
-    ...currencies.map((code) => ({ label: code, value: code })),
-    { label: current === "" ? "None" : current, value: current },
-  ];
-}
-
-function editSuccessToast({
-  isInitiallyRetired,
-  isRetired,
-  name,
-  syncWarning,
-}: {
-  readonly isInitiallyRetired: boolean;
-  readonly isRetired: boolean;
-  readonly name: string;
-  readonly syncWarning: string | undefined;
-}): { readonly description: string; readonly title: string } {
-  if (!isInitiallyRetired && isRetired) {
-    return {
-      description: withSyncNote(`${name} marked as retired`, syncWarning),
-      title: "Security retired",
-    };
-  }
-  if (isInitiallyRetired && !isRetired) {
-    return {
-      description: withSyncNote(
-        `${name} restored to active securities`,
-        syncWarning,
-      ),
-      title: "Security restored",
-    };
-  }
-  return {
-    description: withSyncNote(`${name} updated`, syncWarning),
-    title: "Security saved",
-  };
 }
