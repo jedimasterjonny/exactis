@@ -570,4 +570,140 @@ describe("TaxYearAllowances", () => {
       "£20,000 paid in · £0.25 planned to 5 Apr · £20,000.25 of £20,000 allowance",
     );
   });
+
+  it("renders compact mode with Full breakdown link, concise stale warning, and without account sub-rows or notes", () => {
+    const staleLinked = allowancesOf({
+      freshness: {
+        latestQuoteDate: "2026-10-01",
+        latestTransactionDate: "2026-10-01",
+        savedOn: "2026-10-02",
+      },
+      isStale: true,
+      wrappers: [
+        wrapperOf({
+          accounts: [
+            {
+              id: 1,
+              name: "S&S ISA",
+              planned: 4000,
+              source: "portfolio",
+              used: 12_000,
+              warnings: ["Includes cash transfer from retired account Old ISA"],
+            },
+          ],
+          ownerId: 1,
+          ownerName: "Alex",
+        }),
+        wrapperOf({
+          accounts: [
+            {
+              id: 2,
+              name: "Sam SIPP",
+              planned: 6000,
+              source: "portfolio",
+              used: 20_000,
+              warnings: [],
+            },
+          ],
+          kind: "tax-deferred",
+          limit: 60_000,
+          ownerId: 2,
+          ownerName: "Sam",
+          planned: 6000,
+          remainingByEnd: 34_000,
+          remainingNow: 40_000,
+          source: "portfolio",
+          total: 26_000,
+          used: 20_000,
+        }),
+      ],
+    });
+
+    const { rerender } = render(
+      <TaxYearAllowances
+        allowances={staleLinked}
+        isCompact
+        isInScenario
+        label="Sect. VII.v"
+        ownerCount={2}
+      />,
+    );
+
+    const region = screen.getByRole("region", { name: "Tax-year allowances" });
+    expect(within(region).getByText("Sect. VII.v")).toHaveClass("label");
+    expect(
+      within(region).getByRole("link", { name: "Full breakdown" }),
+    ).toHaveAttribute("href", "/accounts#allowances");
+    expect(
+      within(region).queryByRole("link", { name: "Upload on Portfolio" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(region).queryByRole("link", { name: "Open Portfolio" }),
+    ).not.toBeInTheDocument();
+    expect(within(region).queryByRole("note")).not.toBeInTheDocument();
+    expect(within(region).getByRole("group", { name: "Alex" })).toBeVisible();
+    expect(within(region).getByRole("group", { name: "Sam" })).toBeVisible();
+    expect(paragraphsIn(region)).toStrictEqual([
+      "Caution: Portfolio file is behind the latest month end — deposits since 1 Oct 2026 are not counted.",
+      "£12,000 paid in · £4,000 planned to 5 Apr · £4,000 left of £20,000",
+      "£20,000 paid in · £6,000 planned to 5 Apr · £34,000 left of £60,000",
+    ]);
+
+    rerender(
+      <TaxYearAllowances
+        allowances={allowancesOf({
+          freshness: {
+            latestQuoteDate: "2026-10-01",
+            latestTransactionDate: null,
+            savedOn: "2026-10-02",
+          },
+          hasPortfolio: true,
+          isStale: true,
+        })}
+        isCompact
+        label="Sect. VII.ii"
+        ownerCount={1}
+      />,
+    );
+
+    expect(
+      within(region).getByRole("link", { name: "Full breakdown" }),
+    ).toHaveAttribute("href", "/accounts#allowances");
+    expect(paragraphsIn(region)).toStrictEqual([
+      "Caution: Portfolio file is behind the latest month end (saved 2 Oct 2026).",
+      "£12,000 paid in · £4,000 planned to 5 Apr · £4,000 left of £20,000",
+    ]);
+
+    rerender(
+      <TaxYearAllowances
+        allowances={allowancesOf({
+          freshness: null,
+          hasPortfolio: false,
+          isStale: false,
+          wrappers: [
+            wrapperOf({
+              accounts: [
+                {
+                  id: 1,
+                  name: "Stocks & shares ISA",
+                  planned: 4000,
+                  source: "plan",
+                  used: 12_000,
+                  warnings: [],
+                },
+              ],
+              source: "plan",
+            }),
+          ],
+        })}
+        isCompact
+        label="Sect. VII.v"
+        ownerCount={1}
+      />,
+    );
+
+    expect(paragraphsIn(region)).toStrictEqual([
+      "£12,000 estimated so far · £4,000 planned to 5 Apr · £4,000 left of £20,000",
+    ]);
+  });
 });
