@@ -73,17 +73,10 @@ export function OwnerList({
   lines,
   owners,
 }: OwnerListProps): JSX.Element {
-  // The owner the dialog opened on, or none for a new one, which goes
-  // with the save, so the store refuses one over an owner changed since.
-  const openedRef = useRef<null | Owner>(null);
   const { amend, dialogOf, dismiss, entry, open } = useEditor<
     OwnerValues,
     Owner
-  >({
-    describe: (owner) => owner.name,
-    noun: "Owner",
-    save: async (id, values) => saveOwner(id, values, openedRef.current),
-  });
+  >({ describe: (owner) => owner.name, noun: "Owner", save: saveOwner });
   const { ask, doomed, questionOf } = useRemover<Owner>({
     describe: (owner) => owner.name,
     noun: "Owner",
@@ -109,8 +102,7 @@ export function OwnerList({
       values.retirement === "retirement"
         ? openingOwner.retirement
         : values.retirement;
-    openedRef.current = owner;
-    open(values, owner?.id ?? null);
+    open(values, owner);
   }
 
   return (

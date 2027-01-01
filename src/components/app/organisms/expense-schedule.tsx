@@ -3,7 +3,6 @@
 import type { JSX } from "react";
 
 import { Plus } from "lucide-react";
-import { useRef } from "react";
 
 import type { Account } from "@/data/accounts";
 import type { ExpenseLine } from "@/data/expenses";
@@ -78,17 +77,14 @@ export function ExpenseSchedule({
       mortgageLine(paying, mortgage, { month: plan.month, year: plan.from }),
   });
   const groups = groupNamesOf(lines.filter(({ pays }) => pays === undefined));
-  // The line the dialog opened on, or none for a new one, which goes
-  // with the save, so the store refuses one over a line changed since.
-  const openedRef = useRef<ExpenseLine | null>(null);
   const { amend, dialogOf, dismiss, entry, open } = useEditor<
     Draft,
     ExpenseLine
   >({
     describe: (line) => `${line.name} · ${spanOf(line)}`,
     noun: "Expense line",
-    save: async (id, values) =>
-      saveExpenseLine(id, withTrimmedGroup(values), openedRef.current),
+    save: async (id, values, opened) =>
+      saveExpenseLine(id, withTrimmedGroup(values), opened),
   });
   const { ask, doomed, questionOf } = useRemover<ExpenseLine>({
     describe: (line) => line.name,
@@ -114,7 +110,6 @@ export function ExpenseSchedule({
       latest.paid.lastYear + 1 <= end
         ? latest.paid.lastYear + 1
         : null;
-    openedRef.current = null;
     open(
       {
         ...base,
@@ -147,9 +142,9 @@ export function ExpenseSchedule({
   // A row opens its line as it is, with its id so a save writes back to
   // it.
   function edit(line: ExpenseLine): void {
-    const { id, ...values } = line;
-    openedRef.current = line;
-    open(values, id);
+    const values: Omit<ExpenseLine, "id"> & { id?: number } = { ...line };
+    delete values.id;
+    open(values, line);
   }
 
   return (
@@ -158,7 +153,6 @@ export function ExpenseSchedule({
         actions={
           <Button
             onClick={() => {
-              openedRef.current = null;
               open(blank(plan), null);
             }}
             size="sm"

@@ -3,7 +3,6 @@
 import type { JSX } from "react";
 
 import { Plus } from "lucide-react";
-import { useRef } from "react";
 
 import type { Account } from "@/data/accounts";
 import type { IncomeKind, IncomeLine, IncomeLineDraft } from "@/data/income";
@@ -113,17 +112,14 @@ export function IncomeSchedule({
   const groups = groupNamesOf(
     lines.filter(({ kind }) => kind !== "state-pension"),
   );
-  // The line the dialog opened on, or none for a new one, which goes
-  // with the save, so the store refuses one over a line changed since.
-  const openedRef = useRef<IncomeLine | null>(null);
   const { amend, dialogOf, dismiss, entry, open } = useEditor<
     Draft,
     IncomeLine
   >({
     describe: (line) => `${line.name} · ${spanOf(line)}`,
     noun: "Income line",
-    save: async (id, values) =>
-      saveIncomeLine(id, withTrimmedGroup(values), openedRef.current),
+    save: async (id, values, opened) =>
+      saveIncomeLine(id, withTrimmedGroup(values), opened),
   });
   const { ask, doomed, questionOf } = useRemover<IncomeLine>({
     describe: (line) => line.name,
@@ -159,7 +155,6 @@ export function IncomeSchedule({
         ? "retirement"
         : null;
     const lastYear = isBeforeRetirement ? retirement - 1 : null;
-    openedRef.current = null;
     open(
       {
         ...base,
@@ -230,9 +225,9 @@ export function IncomeSchedule({
   // A row opens its line as it is, with its id so a save writes back to
   // it. A saved line feeds its pension by id, so it opens none.
   function edit(line: IncomeLine): void {
-    const { id, ...values } = line;
-    openedRef.current = line;
-    open({ ...values, opens: null }, id);
+    const values: Omit<IncomeLine, "id"> & { id?: number } = { ...line };
+    delete values.id;
+    open({ ...values, opens: null }, line);
   }
 
   return (
@@ -241,7 +236,6 @@ export function IncomeSchedule({
         actions={
           <Button
             onClick={() => {
-              openedRef.current = null;
               open(blank(plan, firstOwnerOf(owners)), null);
             }}
             size="sm"
