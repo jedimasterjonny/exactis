@@ -27,8 +27,16 @@ import { Badge } from "@/components/kit/badge";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { ageIn } from "@/data/plan";
 import { axisOf } from "@/lib/axis";
+import {
+  axisWidth,
+  defaultMargin,
+  gbpYAxisProps,
+  rightMargin,
+  ringedDot,
+  yearXAxisProps,
+} from "@/lib/chart";
 import { listed } from "@/lib/list";
-import { formatAxisGbp, formatGbp, formatPercent } from "@/lib/money";
+import { formatGbp, formatPercent } from "@/lib/money";
 import { monthName } from "@/lib/months";
 import { outcomeInks, outcomeNames } from "@/lib/outcomes";
 import { heldLede } from "@/lib/story";
@@ -50,12 +58,6 @@ interface Lived {
   readonly span: readonly [number, number];
   readonly year: number;
 }
-
-// The width the pounds' axis takes, held as the fan's is, and the room
-// kept right of the plot, which the portfolio's strip beneath is inset
-// by so its years fall under the plot's.
-const axisWidth = 57;
-const rightMargin = 12;
 
 // What the chart draws, said beneath it, before the run is in as after.
 const caption =
@@ -143,25 +145,11 @@ export function FutureStory({
               <ComposedChart
                 aria-describedby={captionId}
                 data={[...lived]}
-                margin={{ bottom: 0, left: 0, right: rightMargin, top: 8 }}
+                margin={defaultMargin}
                 title="What this future is worth as each year opens"
               >
-                <XAxis
-                  axisLine={false}
-                  dataKey="year"
-                  minTickGap={40}
-                  tickLine={false}
-                  tickMargin={8}
-                />
-                <YAxis
-                  allowDataOverflow
-                  axisLine={false}
-                  domain={axis.domain}
-                  tickFormatter={formatAxisGbp}
-                  tickLine={false}
-                  ticks={axis.ticks}
-                  width={axisWidth}
-                />
+                <XAxis {...yearXAxisProps} />
+                <YAxis {...gbpYAxisProps(axis)} allowDataOverflow />
                 <ChartTooltip
                   content={(props) => (
                     <LivedTooltip
@@ -200,7 +188,7 @@ export function FutureStory({
                   type="monotone"
                 />
                 <Line
-                  activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                  activeDot={ringedDot}
                   dataKey="lived"
                   dot={false}
                   isAnimationActive={false}

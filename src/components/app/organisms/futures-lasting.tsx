@@ -17,6 +17,7 @@ import {
 import { ChartTip } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { runLength } from "@/engine/futures";
+import { ringedDot } from "@/lib/chart";
 import { formatCount } from "@/lib/count";
 
 interface FuturesLastingProps {
@@ -168,7 +169,7 @@ export function FuturesLasting({
                 y={900}
               />
               <Line
-                activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                activeDot={ringedDot}
                 dataKey="lasted"
                 dot={false}
                 isAnimationActive={false}

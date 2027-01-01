@@ -22,6 +22,7 @@ import {
   ChartTipRow,
 } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
+import { defaultMargin, hollowInkDot, solidInkDot } from "@/lib/chart";
 import { formatWholePercent } from "@/lib/money";
 import { atOf, formatMonthShort, labelOf } from "@/lib/months";
 
@@ -80,22 +81,6 @@ const solidAt = ({ dot, share }: Placed): null | number =>
 const hollowAt = ({ dot, share }: Placed): null | number =>
   dot === "hollow" ? share : null;
 
-// The dots: a reading over a year solid in ink, as the progress chart's
-// net worth is, and one over less hollow, the card's colour inside an
-// ink ring.
-const solid = {
-  fill: "var(--foreground)",
-  r: 4,
-  stroke: "var(--card)",
-  strokeWidth: 2,
-};
-const hollow = {
-  fill: "var(--card)",
-  r: 4,
-  stroke: "var(--foreground)",
-  strokeWidth: 2,
-};
-
 // Where each month end's invested balances landed among the futures of
 // a close up to a year before, the fan of each flattened to the same
 // height: the share of the futures from none at the foot to all at the
@@ -125,11 +110,7 @@ export function TrackRecord({ rows, title }: TrackRecordProps): JSX.Element {
   return (
     <div className={cn("flex flex-col", plotBox)}>
       <ChartContainer className="aspect-auto min-h-0 flex-1" config={{}}>
-        <ComposedChart
-          data={placed}
-          margin={{ bottom: 0, left: 0, right: 12, top: 8 }}
-          title={title}
-        >
+        <ComposedChart data={placed} margin={defaultMargin} title={title}>
           <CartesianGrid vertical={false} />
           <XAxis
             axisLine={false}
@@ -175,7 +156,7 @@ export function TrackRecord({ rows, title }: TrackRecordProps): JSX.Element {
           />
           <ReferenceLine stroke="var(--chart-1)" strokeWidth={1} y={0.5} />
           <Line
-            activeDot={solid}
+            activeDot={solidInkDot}
             dataKey={shareAt}
             dot={false}
             isAnimationActive={false}
@@ -186,14 +167,14 @@ export function TrackRecord({ rows, title }: TrackRecordProps): JSX.Element {
           <Line
             activeDot={false}
             dataKey={solidAt}
-            dot={solid}
+            dot={solidInkDot}
             isAnimationActive={false}
             stroke="none"
           />
           <Line
             activeDot={false}
             dataKey={hollowAt}
-            dot={hollow}
+            dot={hollowInkDot}
             isAnimationActive={false}
             stroke="none"
           />
