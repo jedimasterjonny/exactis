@@ -10,6 +10,7 @@ import {
   formatDay,
   formatMonth,
   formatMonthShort,
+  formatMonthSpan,
   isOnOrBefore,
   isToCome,
   labelOf,
@@ -117,6 +118,11 @@ describe("formatDated", () => {
     );
     expect(formatDated("2026-09-04", "2026-09-04")).toBe("4 Sep 2026 · today");
   });
+
+  it("writes a future day plainly without a negative age", () => {
+    expect(formatDated("2026-09-05", "2026-09-04")).toBe("5 Sep 2026");
+    expect(formatDated("2026-10-01", "2026-09-04")).toBe("1 Oct 2026");
+  });
 });
 
 describe("formatMonth", () => {
@@ -130,6 +136,14 @@ describe("formatMonthShort", () => {
   it("names a month cut short, with its year", () => {
     expect(formatMonthShort({ month: 8, year: 2026 })).toBe("Sep 2026");
     expect(formatMonthShort({ month: 0, year: 2017 })).toBe("Jan 2017");
+  });
+});
+
+describe("formatMonthSpan", () => {
+  it("names a single month, a year, or another count of months", () => {
+    expect(formatMonthSpan(1)).toBe("the month");
+    expect(formatMonthSpan(5)).toBe("the 5 months");
+    expect(formatMonthSpan(12)).toBe("the year");
   });
 });
 

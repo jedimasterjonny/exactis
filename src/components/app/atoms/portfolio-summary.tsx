@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 
 import { formatCurrency } from "@/lib/money";
-import { formatDated, formatDay } from "@/lib/months";
+import { formatDated } from "@/lib/months";
 
 interface PortfolioSummaryProps {
   readonly holdingsCount: number;
@@ -41,7 +41,10 @@ export function PortfolioSummary({
     {
       isFigure: false,
       name: "Quotes to",
-      value: quotesValueOf(latestQuoteDate, today),
+      value:
+        latestQuoteDate === null
+          ? "No quotes yet"
+          : formatDated(latestQuoteDate, today),
     },
   ];
   return (
@@ -54,15 +57,4 @@ export function PortfolioSummary({
       ))}
     </dl>
   );
-}
-
-// The quote freshness reading: plain date when ahead of today (timezone
-// skew), relative age otherwise, or a plain note when no quotes exist.
-function quotesValueOf(latestQuoteDate: null | string, today: string): string {
-  if (latestQuoteDate === null) {
-    return "No quotes yet";
-  }
-  return latestQuoteDate > today
-    ? formatDay(latestQuoteDate)
-    : formatDated(latestQuoteDate, today);
 }

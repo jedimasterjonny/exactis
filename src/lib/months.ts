@@ -69,9 +69,14 @@ export function daysBetween(from: string, to: string): number {
 }
 
 // The day an ISO date names and how old it is on the day given, as a
-// strip of dates writes each: "1 Sep 2026 · 3 days old", or "· today"
-// for the day itself.
+// strip of dates writes each: "1 Sep 2026 · 3 days old", "· today" for
+// the day itself, or just "1 Sep 2026" when the day falls ahead of
+// today, so timezone skew or inspecting an earlier close never shows a
+// negative age.
 export function formatDated(date: string, today: string): string {
+  if (date > today) {
+    return formatDay(date);
+  }
   const days = daysBetween(date, today);
   const age = days === 0 ? "today" : `${counted(days, "day")} old`;
   return `${formatDay(date)} · ${age}`;
@@ -95,6 +100,15 @@ export function formatMonth({ month, year }: Month): string {
 // A month as a table names it, its name cut short: "Sep 2026".
 export function formatMonthShort({ month, year }: Month): string {
   return `${monthName(month, "short")} ${String(year)}`;
+}
+
+// A span of months as prose names it: "the month" for one, "the year"
+// for twelve, or "the N months" otherwise.
+export function formatMonthSpan(months: number): string {
+  if (months === 1) {
+    return "the month";
+  }
+  return months === 12 ? "the year" : `the ${String(months)} months`;
 }
 
 // Whether a month falls in or before another: an earlier year, or the

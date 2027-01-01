@@ -5,7 +5,7 @@ import type { Curve } from "@/data/inflation";
 import type { Targets } from "@/data/targets";
 
 import { vintageMonth } from "@/data/cma";
-import { formatDated, formatDay } from "@/lib/months";
+import { formatDated } from "@/lib/months";
 
 interface SourceDatesProps {
   readonly bny?: null | Vintages;
@@ -33,41 +33,39 @@ export function SourceDates({
   targets,
   today,
 }: SourceDatesProps): JSX.Element {
-  const dated = (day: string): string =>
-    day > today ? formatDay(day) : formatDated(day, today);
   const sources = [
     {
       name: "BlackRock CMA",
       value:
         cma === null
           ? "Not pulled yet"
-          : `${vintageMonth(cma.latest)}, data ${dated(cma.latest.asOf)}`,
+          : `${vintageMonth(cma.latest)}, data ${formatDated(cma.latest.asOf, today)}`,
     },
     ...(bny === null
       ? []
       : [
           {
             name: "BNY CMA",
-            value: `${vintageMonth(bny.latest, "bny")} edition, updated ${dated(bny.latest.asOf)}`,
+            value: `${vintageMonth(bny.latest, "bny")} edition, updated ${formatDated(bny.latest.asOf, today)}`,
           },
         ]),
     {
       name: "BoE curve",
-      value: curve === null ? "Not pulled yet" : dated(curve.asOf),
+      value: curve === null ? "Not pulled yet" : formatDated(curve.asOf, today),
     },
     {
       name: "Target allocation",
       value:
         targets === null
           ? "Not synced yet"
-          : `Synced ${dated(targets.importedOn)}`,
+          : `Synced ${formatDated(targets.importedOn, today)}`,
     },
     {
       name: "Fees and yield",
       value:
         deductions.setOn === undefined
           ? "Not dated"
-          : `Set ${dated(deductions.setOn)}`,
+          : `Set ${formatDated(deductions.setOn, today)}`,
     },
   ];
   return (

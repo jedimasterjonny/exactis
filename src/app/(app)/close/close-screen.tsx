@@ -50,6 +50,7 @@ import {
   formatDay,
   formatMonth,
   formatMonthShort,
+  formatMonthSpan,
   monthAfter,
   monthName,
   monthsBack,
@@ -598,15 +599,6 @@ function headlineOf(
     : `${since} has moved ${shiftOf(now.retires - standing.retires).toLowerCase()}, to ${String(now.retires)}.`;
 }
 
-// How long since the close a reading is against, as its verdict opens:
-// the month, the year, or the months between.
-function horizonOf(months: number): string {
-  if (months === 1) {
-    return "the month";
-  }
-  return months === 12 ? "the year" : `the ${String(months)} months`;
-}
-
 // What the invested balances are, with how many of them were left out.
 function investedOf(left: number): string {
   const invested =
@@ -701,7 +693,7 @@ function LandedSince({
     <>
       <LandedCard caption={`Since the close of ${formatMonth(asOf)}`}>
         <p className="heading text-xl text-balance">
-          {`Over ${horizonOf(landed.months)} since ${formatMonth(asOf)}'s close, the invested balances landed in the ${bandOf(landed)} of the futures its plan drew.`}
+          {`Over ${formatMonthSpan(landed.months)} since ${formatMonth(asOf)}'s close, the invested balances landed in the ${bandOf(landed)} of the futures its plan drew.`}
         </p>
         <p className="text-sm text-muted-foreground">
           {`${formatGbp(actual)} invested on ${formatDay(cutOf(now.asOf))}. The middle future of the ${formatCount(runLength)} came to ${banded.format(bands.middle)}; the middle half ran from ${banded.format(bands.bottomQuarter)} to ${banded.format(bands.topQuarter)}, and the middle 80% from ${banded.format(bands.bottomTenth)} to ${banded.format(bands.topTenth)}.`}
@@ -1358,14 +1350,14 @@ function viewOf(
       isShort: landed.months < 12,
       lines: [
         `${above}, in the ${landed.band}`,
-        `Over ${horizonOf(landed.months)} since ${formatMonthShort(close)}'s close`,
+        `Over ${formatMonthSpan(landed.months)} since ${formatMonthShort(close)}'s close`,
       ],
       month,
       note: place === "latest" ? "This month's, as read above" : null,
       share: landed.share,
     },
     table: {
-      detail: `${above}, over ${horizonOf(landed.months)} since ${formatMonth(close)}'s close`,
+      detail: `${above}, over ${formatMonthSpan(landed.months)} since ${formatMonth(close)}'s close`,
       figures: [
         `${landed.band.charAt(0).toUpperCase()}${landed.band.slice(1)}`,
         ...kept,
