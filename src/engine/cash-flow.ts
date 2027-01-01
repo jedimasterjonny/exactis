@@ -51,14 +51,16 @@ import {
 } from "@/lib/tax";
 
 // A month of a year's money, in the pounds of that month and unrounded,
-// formatted where it is rendered: what comes in, what goes out, in sum
-// and line by line, what each pension is fed, the income tax and the
-// National Insurance the month pays, what each account is paid, what
-// each pension paid out of taxed money claims back on it, what is left
-// after all of it, and what landed under each allowance, by the owner
-// and the kind it is held for, which the projection adds to what the
-// tax year has used.
+// formatted where it is rendered: each owner's yearly ISA and pension
+// allowances as the month reads them, what comes in, what goes out, in
+// sum and line by line, what each pension is fed, the income tax and
+// the National Insurance the month pays, what each account is paid,
+// what each pension paid out of taxed money claims back on it, what is
+// left after all of it, and what landed under each allowance, by the
+// owner and the kind it is held for, which the projection adds to what
+// the tax year has used.
 export interface CashFlow extends Taxed {
+  readonly allowances: ReadonlyMap<string, number>;
   readonly expenses: number;
   readonly fed: readonly Fed[];
   readonly fixed: readonly Paid[];
@@ -184,13 +186,14 @@ interface Pay {
 }
 
 // What the payments out of the month are held to as they are made:
-// what is left of each allowance, in what lands, and what is left of
-// each owner's relief, in what lands with it, which opens at what a
-// twelfth of that owner's own earnings in a year relieves, by the
-// owner's id, with
-// the relief each pension has claimed so far, and what has landed under
-// each allowance in the month.
+// each owner's yearly ISA and pension allowance (tapered or money
+// purchase), what is left of each allowance, in what lands, and what is
+// left of each owner's relief, in what lands with it, which opens at
+// what a twelfth of that owner's own earnings in a year relieves, by
+// the owner's id, with the relief each pension has claimed so far, and
+// what has landed under each allowance in the month.
 interface Purse {
+  readonly allowances: Rooms;
   readonly landed: Rooms;
   readonly relief: Paid[];
   readonly reliefs: Rooms;
@@ -230,10 +233,14 @@ interface Purse {
 // each owner has given up by salary sacrifice since April, for the
 // April 2029 £2,000 National Insurance cap, opened the same way: what
 // the tax year has left for a month the projection carries, and a
-// twelfth of the cap for a month read on its own.
+// twelfth of the cap for a month read on its own. Setting isSinceApril
+// tells remainingIn that used and sacrificed already include every
+// month since April, skipping the pro-rata deduction for months before
+// the plan opened.
 interface Reading {
   readonly at: Month;
   readonly drawn?: ReadonlySet<number>;
+  readonly isSinceApril?: boolean;
   readonly plan: Plan;
   readonly reserve?: number;
   readonly sacrificed?: ReadonlyMap<number, number>;
@@ -319,6 +326,15 @@ const standings = new WeakMap<
   WeakMap<Schedule, Standing>
 >();
 
+// The map key used by CashFlow.allowances and CashFlow.landed for an
+// owner's ISA or pension allowance.
+export function allowanceKey(
+  owner: number,
+  kind: "tax-deferred" | "tax-free",
+): string {
+  return roomOf({ kind, owner });
+}
+
 // A month's money, from the accounts, the two schedules and the reading
 // of the month. It first refuses what the store could not have handed
 // it, once for the accounts, schedule and plan it is handed together:
@@ -347,10 +363,10 @@ const standings = new WeakMap<
 // it, and a pension's relief to what its owner earns while under 75,
 // nothing from age 75. It hands back the
 // month in its own pounds, line by line and summed, with what each
-// pension was fed and claims in relief, what landed under each allowance
-// and what each owner is taxed on and whether they work, for the
-// projection to carry, and what is left, below nothing by what the
-// month must draw. The rules, and
+// pension was fed and claims in relief, each owner's yearly ISA and
+// pension allowance, what landed under each allowance and what each
+// owner is taxed on and whether they work, for the projection to carry,
+// and what is left, below nothing by what the month must draw. The rules, and
 // why, are under The month, Lines and milestones, Salaries and what they
 // feed, The tax on the month, Debts, Pensions kept paid, The allowances
 // and relief, Today's money and What is refused, and where in README.md
@@ -459,6 +475,7 @@ export function cashFlow(
     const taxed = taxedWith(fed);
     const month = leftWith(fed, taxed);
     const purse: Purse = {
+      allowances: new Map(),
       landed: new Map(),
       relief: [],
       reliefs: new Map(),
@@ -470,6 +487,7 @@ export function cashFlow(
       const isa = roomOf({ kind: "tax-free", owner: id });
       const pension = roomOf({ kind: "tax-deferred", owner: id });
       const theirs = running.filter((line) => line.owner === id);
+      const pensionLimit = allowanceIn(id, theirs, { fed, reading });
       purse.relievable.set(
         String(id),
         relievableOn(
@@ -477,11 +495,10 @@ export function cashFlow(
           ageIn(at.year, owner),
         ),
       );
+      purse.allowances.set(isa, isaAllowance);
+      purse.allowances.set(pension, pensionLimit);
       purse.rooms.set(isa, openedAt(isa, isaAllowance, reading));
-      purse.rooms.set(
-        pension,
-        openedAt(pension, allowanceIn(id, theirs, { fed, reading }), reading),
-      );
+      purse.rooms.set(pension, openedAt(pension, pensionLimit, reading));
     }
     for (const entry of fed) {
       landIn(purse, entry.account, entry.amount);
@@ -509,6 +526,7 @@ export function cashFlow(
   );
   const { left, takes } = spareMoney(accounts, rest, { fed, purse });
   return {
+    allowances: purse.allowances,
     earned: taxed.earned,
     expenses,
     fed: fed.map(({ account, amount, line, sacrificed }) => ({
@@ -547,6 +565,9 @@ export function inTodaysMoney(
   const prices = pricesIn(plan, at);
   const read = (amount: number): number => amount / prices;
   return {
+    allowances: new Map(
+      [...flow.allowances].map(([held, amount]) => [held, read(amount)]),
+    ),
     earned: flow.earned.map((entry) => ({
       ...entry,
       profit: read(entry.profit),
@@ -1044,20 +1065,27 @@ function reliefIn(purse: Purse, account: Account): number {
 
 // What is left of a yearly limit in a month the projection carries: the
 // year's limit with any months of the plan's first tax year before it
-// opened taken to have used a twelfth each, less what the tax year has
+// opened taken to have used a twelfth each (unless isSinceApril says
+// alreadyUsed already covers from April), less what the tax year has
 // used since April, and never below nothing.
 function remainingIn(
   limit: number,
   alreadyUsed: number,
-  { at, plan }: Pick<Reading, "at" | "plan">,
+  {
+    at,
+    isSinceApril = false,
+    plan,
+  }: Pick<Reading, "at" | "isSinceApril" | "plan">,
 ): number {
-  const before = Math.max(
-    0,
-    monthsBetween(
-      { month: april, year: taxYearOf(at) },
-      { month: plan.month, year: plan.from },
-    ),
-  );
+  const before = isSinceApril
+    ? 0
+    : Math.max(
+        0,
+        monthsBetween(
+          { month: april, year: taxYearOf(at) },
+          { month: plan.month, year: plan.from },
+        ),
+      );
   return Math.max(0, limit * (1 - before / 12) - alreadyUsed);
 }
 

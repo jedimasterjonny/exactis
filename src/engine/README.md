@@ -202,10 +202,11 @@ paid in its own right. From April 2029, each owner's National Insurance
 exemption is capped at £2,000 a tax year in nominal pounds across all of their
 salaries, in the order the salaries are listed, carried across the tax year as
 the allowances are (a twelfth a month in a month read on its own, and the months
-of a plan's first tax year before it opened taken to have used a twelfth each):
-what is sacrificed past £2,000 still comes off taxable income and earns any
-employer match, but pays employee Class 1 National Insurance and credits no
-employer National Insurance into the pension.
+of a plan's first tax year before it opened taken to have used a twelfth each
+unless the caller supplies what was already sacrificed since April): what is
+sacrificed past £2,000 still comes off taxable income and earns any employer
+match, but pays employee Class 1 National Insurance and credits no employer
+National Insurance into the pension.
 
 An employer that matches the sacrifice pays its match into the same pension,
 pound for pound with the sacrifice up to the share of the base the line states,
@@ -391,11 +392,13 @@ bonus month fills what the months before it left, and a month short of spare
 money leaves its share to the months after it. The months of the plan's first
 tax year before it opens hold nothing the run paid, and are taken to have used a
 twelfth each, since the household has part-spent that year already, rather than
-leave the months left of it the whole year's room. A month read on its own
-carries nothing and opens each allowance at a twelfth of the year's, the room a
-month has at an even pace: it knows nothing of the months either side of it, and
-opened at what is left of the year instead, a month read in April would open the
-whole year's room in one month.
+leave the months left of it the whole year's room; a caller that already holds
+what landed since April may pass it as the tax year's full carry and skip that
+pro-rata deduction. A month read on its own carries nothing and opens each
+allowance at a twelfth of the year's, the room a month has at an even pace: it
+knows nothing of the months either side of it, and opened at what is left of the
+year instead, a month read in April would open the whole year's room in one
+month.
 
 A fixed sum or the spare money past the room is not paid, since each is a
 payment the plan chooses rather than one it owes, and stays in the month to pay
