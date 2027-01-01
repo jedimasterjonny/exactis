@@ -48,6 +48,7 @@ function cashOf(
     balanceGbp: 1000,
     currency: "GBP",
     id,
+    inflows: [],
     isRetired: false,
     lastTransactionDate: "2026-09-10",
     name,
