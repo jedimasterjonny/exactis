@@ -18,6 +18,11 @@ import type { Balance, ProgressPoint } from "@/data/progress";
 import type { Month } from "@/data/schedule";
 import type { PlannedMonth } from "@/lib/planned";
 
+import {
+  ChartTip,
+  ChartTipHeader,
+  ChartTipRow,
+} from "@/components/app/atoms/chart-tip";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { CardContent } from "@/components/kit/card";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
@@ -366,40 +371,36 @@ function RowTooltip({
   }
   const state = states[row.state];
   return (
-    <div className="grid min-w-48 gap-1.5 chart-tip" role="status">
-      <span className="grid gap-0.5">
-        <span className="font-medium">{formatMonthShort(row.month)}</span>
-        {state !== undefined && (
-          <span className="text-muted-foreground">{state}</span>
-        )}
-      </span>
+    <ChartTip className="grid min-w-48 gap-1.5">
+      <ChartTipHeader detail={state} title={formatMonthShort(row.month)} />
       {row.state !== "planned" &&
         [...held.toReversed(), ...owed]
           .filter((key) => row.point[key] !== 0)
           .map((key) => (
-            <span className="flex items-center gap-2" key={key}>
-              <span
-                aria-hidden
-                className={cn(
-                  "h-0.5 w-3 rounded-full forced-color-adjust-none",
-                  balanceFills[key],
-                )}
-              />
-              <span className="text-muted-foreground">{balanceNames[key]}</span>
-              <span className="ml-auto figure font-medium">
-                {formatBalance(row.point[key])}
-              </span>
-            </span>
+            <ChartTipRow
+              key={key}
+              label={balanceNames[key]}
+              swatch={
+                <span
+                  aria-hidden
+                  className={cn(
+                    "h-0.5 w-3 rounded-full forced-color-adjust-none",
+                    balanceFills[key],
+                  )}
+                />
+              }
+              value={formatBalance(row.point[key])}
+            />
           ))}
-      <span className="flex items-center gap-2 border-t pt-1.5">
-        <span className="font-medium">Net worth</span>
-        <span className="ml-auto figure font-medium">
-          {formatGbp(
-            row.state === "planned" ? row.plan : netWorthOf(row.point),
-          )}
-        </span>
-      </span>
-    </div>
+      <ChartTipRow
+        className="border-t pt-1.5"
+        isEmphasized
+        label="Net worth"
+        value={formatGbp(
+          row.state === "planned" ? row.plan : netWorthOf(row.point),
+        )}
+      />
+    </ChartTip>
   );
 }
 

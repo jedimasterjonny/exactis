@@ -17,6 +17,7 @@ import {
 import type { Plan } from "@/data/plan";
 import type { Anchor } from "@/data/rates";
 
+import { ChartTip } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { ageIn, endAge, yearAt } from "@/data/plan";
 import { bondsAt } from "@/data/rates";
@@ -174,11 +175,11 @@ function RowTooltip({
     return null;
   }
   return (
-    <div className="grid gap-0.5 chart-tip" role="status">
+    <ChartTip className="grid gap-0.5">
       <span className="label text-muted-foreground">{`Age ${String(row.age)} · ${String(yearAt(row.age, plan))}`}</span>
       <span className="figure">{`Bonds ${formatPercent(row.bonds)}`}</span>
       <span className="figure">{`Equities ${formatPercent(row.stocks)}`}</span>
-    </div>
+    </ChartTip>
   );
 }
 

@@ -20,6 +20,11 @@ import type { Plan } from "@/data/plan";
 import type { Tie } from "@/data/schedule";
 import type { Future, FutureYear } from "@/engine/futures";
 
+import {
+  ChartTip,
+  ChartTipHeader,
+  ChartTipRow,
+} from "@/components/app/atoms/chart-tip";
 import { MilestoneChips } from "@/components/app/molecules/milestone-chips";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { CardContent } from "@/components/kit/card";
@@ -400,45 +405,39 @@ function FanTooltip({
     .filter((marker) => marker.year === year.year)
     .map(({ name }) => name);
   return (
-    <div className="grid min-w-48 gap-1.5 chart-tip" role="status">
-      <span className="grid gap-0.5">
-        <span className="font-medium">
-          {`${String(year.year)} · Age ${String(ageIn(year.year, plan))}`}
-        </span>
-        {falling.length > 0 && (
-          <span className="text-muted-foreground">
-            {listed.format(falling)}
-          </span>
-        )}
-      </span>
+    <ChartTip className="grid min-w-48 gap-1.5">
+      <ChartTipHeader
+        detail={listed.format(falling)}
+        title={`${String(year.year)} · Age ${String(ageIn(year.year, plan))}`}
+      />
       {readings.map(({ fill, key, name }) => (
-        <span className="flex items-center gap-2" key={key}>
+        <ChartTipRow
+          isEmphasized={key === "middle"}
+          key={key}
+          label={name}
+          swatch={
+            <span
+              aria-hidden
+              className={cn(
+                "size-2 rounded-full forced-color-adjust-none",
+                fill,
+              )}
+            />
+          }
+          value={formatGbp(year[key])}
+        />
+      ))}
+      <ChartTipRow
+        className="border-t pt-1.5"
+        label="Out of money"
+        swatch={
           <span
             aria-hidden
-            className={cn("size-2 rounded-full forced-color-adjust-none", fill)}
+            className="size-2 rounded-full bg-destructive forced-colors:bg-[CanvasText]"
           />
-          <span
-            className={
-              key === "middle" ? "font-medium" : "text-muted-foreground"
-            }
-          >
-            {name}
-          </span>
-          <span className="ml-auto figure font-medium">
-            {formatGbp(year[key])}
-          </span>
-        </span>
-      ))}
-      <span className="flex items-center gap-2 border-t pt-1.5">
-        <span
-          aria-hidden
-          className="size-2 rounded-full bg-destructive forced-colors:bg-[CanvasText]"
-        />
-        <span className="text-muted-foreground">Out of money</span>
-        <span className="ml-auto figure font-medium">
-          {formatWholePercent(year.outOfMoney / run)}
-        </span>
-      </span>
-    </div>
+        }
+        value={formatWholePercent(year.outOfMoney / run)}
+      />
+    </ChartTip>
   );
 }

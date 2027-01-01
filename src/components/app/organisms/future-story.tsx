@@ -18,6 +18,11 @@ import type { Plan } from "@/data/plan";
 import type { Future, FutureYear, Outcome } from "@/engine/futures";
 import type { Story } from "@/lib/story";
 
+import {
+  ChartTip,
+  ChartTipHeader,
+  ChartTipRow,
+} from "@/components/app/atoms/chart-tip";
 import { Badge } from "@/components/kit/badge";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { ageIn } from "@/data/plan";
@@ -335,43 +340,31 @@ function LivedTooltip({
     .filter((mark) => mark.year === year.year)
     .map(({ name }) => name);
   return (
-    <div className="grid min-w-48 gap-1.5 chart-tip" role="status">
-      <span className="grid gap-0.5">
-        <span className="font-medium">
-          {`${String(year.year)} · Age ${String(ageIn(year.year, plan))}`}
-        </span>
-        {falling.length > 0 && (
-          <span className="text-muted-foreground">
-            {listed.format(falling)}
-          </span>
-        )}
-      </span>
-      <span className="flex items-center gap-2">
-        <span className="font-medium">This future</span>
-        <span className="ml-auto figure font-medium">
-          {formatGbp(year.lived)}
-        </span>
-      </span>
-      <span className="flex items-center gap-2">
-        <span className="text-muted-foreground">
-          {"At the plan's own rates"}
-        </span>
-        <span className="ml-auto figure font-medium">
-          {formatGbp(year.planned)}
-        </span>
-      </span>
+    <ChartTip className="grid min-w-48 gap-1.5">
+      <ChartTipHeader
+        detail={listed.format(falling)}
+        title={`${String(year.year)} · Age ${String(ageIn(year.year, plan))}`}
+      />
+      <ChartTipRow
+        isEmphasized
+        label="This future"
+        value={formatGbp(year.lived)}
+      />
+      <ChartTipRow
+        label="At the plan's own rates"
+        value={formatGbp(year.planned)}
+      />
       {year.rate !== undefined && (
-        <span className="flex items-center gap-2 border-t pt-1.5">
-          <span className="text-muted-foreground">
-            {year.year === plan.from && plan.month > 0
+        <ChartTipRow
+          className="border-t pt-1.5"
+          label={
+            year.year === plan.from && plan.month > 0
               ? `Portfolio return from ${monthName(plan.month, "long")}`
-              : "Portfolio return"}
-          </span>
-          <span className="ml-auto figure font-medium">
-            {formatPercent(year.rate)}
-          </span>
-        </span>
+              : "Portfolio return"
+          }
+          value={formatPercent(year.rate)}
+        />
       )}
-    </div>
+    </ChartTip>
   );
 }

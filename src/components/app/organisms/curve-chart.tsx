@@ -15,6 +15,7 @@ import {
 
 import type { Curve } from "@/data/inflation";
 
+import { ChartTip } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { houseHorizon } from "@/data/cma";
 import { horizon, maturities } from "@/data/inflation";
@@ -149,8 +150,8 @@ function CurveTooltip({
     return null;
   }
   return (
-    <div className="chart-tip" role="status">
+    <ChartTip>
       <span className="figure">{`${String(years)}y ${formatCurveRate(curve.implied[years])}`}</span>
-    </div>
+    </ChartTip>
   );
 }
