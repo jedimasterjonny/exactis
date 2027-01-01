@@ -15,6 +15,7 @@ import {
 } from "recharts";
 
 import { ChartTip } from "@/components/app/atoms/chart-tip";
+import { ProgressBar } from "@/components/app/atoms/progress-bar";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { runLength } from "@/engine/futures";
 import { ringedDot } from "@/lib/chart";
@@ -96,20 +97,11 @@ export function FuturesLasting({
               : "Counting the futures on each share of the spending…"}
           </div>
           {done !== undefined && (
-            <div
+            <ProgressBar
               aria-labelledby={countingId}
-              aria-valuemax={100}
-              aria-valuemin={0}
-              aria-valuenow={done}
-              className="h-1 w-full max-w-84 overflow-hidden rounded-full bg-input forced-colors:outline"
-              role="progressbar"
-            >
-              <div
-                className="h-full rounded-full bg-chart-1 ease-linear motion-safe:transition-[width] forced-colors:bg-[CanvasText]"
-                data-slot="counting-fill"
-                style={{ width: `${String(done)}%` }}
-              />
-            </div>
+              fillSlot="counting-fill"
+              value={done}
+            />
           )}
         </div>
       ) : (
