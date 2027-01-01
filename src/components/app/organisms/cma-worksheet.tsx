@@ -42,7 +42,7 @@ import {
 import { horizon, inflationOf } from "@/data/inflation";
 import { movesBetween } from "@/data/moves";
 import { nominalRate, realRate, resultsOf } from "@/data/rates";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatCurveRate, formatPercent, formatPoints } from "@/lib/money";
 import { formatDay } from "@/lib/months";
 

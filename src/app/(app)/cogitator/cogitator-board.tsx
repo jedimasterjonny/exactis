@@ -38,7 +38,7 @@ import {
   TableRow,
 } from "@/components/kit/table";
 import { counted } from "@/lib/count";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import {
   formatGbp,
   formatPercent,

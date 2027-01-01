@@ -396,7 +396,7 @@ function Balance({
   const facts = [
     `Was ${formatGbp(account.balance)}`,
     paid === 0 ? `nothing ${verb}` : `${formatGbp(paid)} ${verb}`,
-    isChecked ? `${pounds(now - account.balance - paid)} moved` : since,
+    isChecked ? `${formatGbp(now - account.balance - paid)} moved` : since,
   ];
   return (
     <div className="grid content-start gap-1">
@@ -725,13 +725,6 @@ function portfolioStatusOf(
     : evaluatePrefillForMonth(entry, months);
 }
 
-// A sum that can come to a fraction of a pound either side of nothing,
-// to the pound, nothing written as nothing rather than as minus nothing.
-function pounds(amount: number): string {
-  const whole = Math.round(amount);
-  return formatGbp(whole === 0 ? 0 : whole);
-}
-
 function prefillCandidatesOf(
   held: readonly Row[],
   draft: Draft,
@@ -1055,7 +1048,7 @@ function Worksheet({
           { figure: formatGbp(paid), label: "Paid in" },
           {
             detail: "Markets, interest and the unexpected",
-            figure: pounds(moved),
+            figure: formatGbp(moved),
             label: "Moved",
           },
         ]}

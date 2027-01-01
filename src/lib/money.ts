@@ -252,12 +252,23 @@ const signedPoints = {
   }),
 };
 
+// A signed figure already expressed in percentage points (0.15 reads
+// "+0.15pp", −1.15 reads "−1.15pp", and a figure rounding to nothing
+// reads "0.00pp" / "0.000pp" unsigned), unlike formatSignedPoints which
+// takes a rate fraction.
+export function formatSignedPercentagePoints(
+  value: number,
+  places: keyof typeof signedPoints = 2,
+): string {
+  const text = signedPoints[places].format(value);
+  return `${text.replace(/^-/, "−")}pp`;
+}
+
 export function formatSignedPoints(
   value: number,
   places: keyof typeof signedPoints = 2,
 ): string {
-  const text = signedPoints[places].format(value * 100);
-  return `${text.replace(/^-/, "−")}pp`;
+  return formatSignedPercentagePoints(value * 100, places);
 }
 
 function decimalCurrencyOptions(

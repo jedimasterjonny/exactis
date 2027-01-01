@@ -27,7 +27,7 @@ import { openingOwner } from "@/data/owners";
 import { earliestYear, latestYear, oldestAge } from "@/data/plan";
 import { useEditor } from "@/hooks/use-editor";
 import { useRemover } from "@/hooks/use-remover";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { plan as planScreen } from "@/lib/nav";
 
 interface OwnerListProps {

@@ -14,6 +14,7 @@ import {
   resultsOf,
 } from "@/data/rates";
 import { rules } from "@/data/rules";
+import { listed } from "@/lib/list";
 import { monthName } from "@/lib/months";
 
 // What a Portfolio Performance securities account's own holdings derive
@@ -321,9 +322,6 @@ export const houseHorizon: Readonly<Record<CmaHouse, CmaHorizon>> = {
 export const openingDeductions: Deductions = { dividends: 0.02, fees: 0.002 };
 
 export const sleeves = ["bonds", "stocks"] as const;
-
-// Names as a sentence lists them, "A, B and C".
-const listed = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 const zeroRebalancing: Across = { bonds: 0, portfolio: 0, stocks: 0 };
 

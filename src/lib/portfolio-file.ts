@@ -52,6 +52,7 @@ import {
 import { answerOf, Refusal } from "@/lib/answer";
 import { counted } from "@/lib/count";
 import { sumOf } from "@/lib/ledger";
+import { listed as listFormat } from "@/lib/list";
 import { formatPercent } from "@/lib/money";
 import { overallClientIrr } from "@/lib/portfolio-irr";
 import { buildPerformanceBasis } from "@/lib/portfolio-performance";
@@ -283,9 +284,6 @@ const tolerance = 1e-9;
 // What a count of shares and a price are both written in:
 // hundred-millionths.
 const scaled = 1e8;
-
-// List formatter for naming referencing accounts in delete refusals.
-const listFormat = new Intl.ListFormat("en-GB");
 
 // What a pound is in each currency the reader prices on its own,
 // sterling and pence. Any other is priced at a rate read off the file's

@@ -3,6 +3,8 @@ import type { JSX } from "react";
 import { cn } from "cn";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 
+import { formatSignedGbp, formatSignedPercentagePoints } from "@/lib/money";
+
 export type DeltaFormat = "currency" | "points";
 
 interface DeltaValueProps {
@@ -12,25 +14,13 @@ interface DeltaValueProps {
 
 type Direction = "down" | "flat" | "up";
 
-// exceptZero signs only what is non-zero after rounding, so a delta that
-// rounds away is flat rather than a signed zero, and NaN is flat too. Money
-// is never abbreviated and never carries pence in a delta.
-const formatters: Record<DeltaFormat, Intl.NumberFormat> = {
-  currency: new Intl.NumberFormat("en-GB", {
-    currency: "GBP",
-    maximumFractionDigits: 0,
-    signDisplay: "exceptZero",
-    style: "currency",
-  }),
-  points: new Intl.NumberFormat("en-GB", {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-    signDisplay: "exceptZero",
-  }),
+// Both formatters use signDisplay: "exceptZero" and replace Intl's
+// hyphen-minus with U+2212, so a delta that rounds away (or is NaN)
+// carries neither "+" nor "−" and renders as a flat dash.
+const formatters: Record<DeltaFormat, (value: number) => string> = {
+  currency: formatSignedGbp,
+  points: formatSignedPercentagePoints,
 };
-
-// A percentage-point difference is written pp, never %.
-const suffixes: Record<DeltaFormat, string> = { currency: "", points: "pp" };
 
 const toneClasses: Record<Direction, string> = {
   down: "text-destructive",
@@ -45,7 +35,7 @@ export function DeltaValue({
   format = "currency",
   value,
 }: DeltaValueProps): JSX.Element {
-  const text = formatters[format].format(value);
+  const text = formatters[format](value);
   const direction = directionOf(text);
   return (
     <span
@@ -58,28 +48,16 @@ export function DeltaValue({
       {direction === "down" && (
         <ArrowDownRight aria-hidden className="size-3.5" />
       )}
-      {content(direction, text, suffixes[format])}
+      {direction === "flat" ? "—" : text}
     </span>
   );
-}
-
-function content(direction: Direction, text: string, suffix: string): string {
-  switch (direction) {
-    case "down":
-      // Intl's hyphen-minus is replaced with the real minus.
-      return `−${text.slice(1)}${suffix}`;
-    case "flat":
-      return "—";
-    case "up":
-      return `${text}${suffix}`;
-  }
 }
 
 function directionOf(text: string): Direction {
   if (text.startsWith("+")) {
     return "up";
   }
-  if (text.startsWith("-")) {
+  if (text.startsWith("−")) {
     return "down";
   }
   return "flat";

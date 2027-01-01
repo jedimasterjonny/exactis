@@ -19,7 +19,7 @@ import { StatTile } from "@/components/app/molecules/stat-tile";
 import { PerformanceChart } from "@/components/app/organisms/performance-chart";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { CardContent, CardFooter } from "@/components/kit/card";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import {
   formatGbp,
   formatPercent,

@@ -21,7 +21,8 @@ import { EditDialog } from "@/components/app/organisms/edit-dialog";
 import { SacrificeFields } from "@/components/app/organisms/sacrifice-fields";
 import { isOwned, isPension, takesSpare, toValues } from "@/data/accounts";
 import { useMountedEditor } from "@/hooks/use-editor";
-import { feeding, listed } from "@/lib/feeders";
+import { feeding } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { ownerFor } from "@/lib/owners";
 import { isWithinAllowance } from "@/lib/tax";
 
