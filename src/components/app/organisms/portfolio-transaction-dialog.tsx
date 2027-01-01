@@ -6,7 +6,6 @@ import { useState } from "react";
 
 import type {
   CashAccount,
-  EditPortfolioTransaction,
   Holding,
   NewPortfolioTransaction,
   PortfolioTransaction,
@@ -112,6 +111,9 @@ interface TypeSpec {
   readonly isAmountOptional: boolean;
 }
 
+const missingAccountHint = "Selected account is no longer available";
+const missingSecurityHint = "Selected security is no longer available";
+
 // The dialog for adding or editing any of Portfolio Performance's fifteen
 // transaction types in the household's stored .portfolio file. In edit
 // mode the transaction type is locked, any currently-referenced retired
@@ -205,24 +207,27 @@ export function PortfolioTransactionDialog({
   const resolvedOtherAccount = resolveSelection(otherAccountId, selectableCash);
   const resolvedSecurity = resolveSelection(securityId, selectableHoldings);
 
-  const spec = typeSpecOf(type);
-  const hasSecurity = spec.hasShares || spec.accounts === "cash-and-security";
-  const fromCash = selectableCash.find(
-    (account) => account.id === resolvedAccount.id,
-  );
-  const toCash = selectableCash.find(
-    (account) => account.id === resolvedOtherAccount.id,
-  );
-  const chosenSecurity = selectableHoldings.find(
-    (holding) => holding.id === resolvedSecurity.id,
-  );
-
-  const effectiveCurrency = currencyForType(spec.accounts, {
+  const {
+    chosenSecurity,
+    effectiveCurrency,
+    fromCash,
+    fxCurrency,
+    fxPairKey,
+    hasManualFx,
+    isAutoSterlingPence,
+    spec,
+  } = currencyAndFxOf({
+    accountId: resolvedAccount.id,
     baseCurrency,
     deliveryCurrency,
     existingCurrency: transaction?.currency,
-    fromCashCurrency: fromCash?.currency,
+    otherAccountId: resolvedOtherAccount.id,
+    securityId: resolvedSecurity.id,
+    selectableCash,
+    selectableHoldings,
+    type,
   });
+  const hasSecurity = spec.hasShares || spec.accounts === "cash-and-security";
 
   if (lastCurrency !== effectiveCurrency) {
     setLastCurrency(effectiveCurrency);
@@ -234,23 +239,9 @@ export function PortfolioTransactionDialog({
     }
   }
 
-  const fxCurrency = fxCurrencyOf({
-    accounts: spec.accounts,
-    effectiveCurrency,
-    hasCosts: spec.hasCosts,
-    securityCurrency: chosenSecurity?.currency,
-    toCashCurrency: toCash?.currency,
-  });
-  const isAutoSterlingPence =
-    effectiveCurrency === "GBP" && fxCurrency === "GBX";
-  const hasManualFx = fxCurrency !== undefined && !isAutoSterlingPence;
-  const fxPairKey = fxPairKeyOf(type, effectiveCurrency, fxCurrency);
-
   if (fxPair !== fxPairKey) {
     setFxPair(fxPairKey);
-    setFxDriver("amount");
-    setFxTypedAmount(null);
-    setFxTypedRate(null);
+    changeFxAmount(null);
   }
 
   const baseSecuritiesOptions = accountOptionsOf(
@@ -349,18 +340,6 @@ export function PortfolioTransactionDialog({
     setFxTypedAmount(null);
   }
 
-  function clearAmount(): void {
-    setHasEditedAmount(true);
-    setHandoffAnnouncement("");
-    setAmount(null);
-  }
-
-  function clearFx(): void {
-    setFxDriver("amount");
-    setFxTypedAmount(null);
-    setFxTypedRate(null);
-  }
-
   function selectTradePortfolio(nextPortfolioId: string): void {
     setPortfolioId(nextPortfolioId);
     if (isEditing) {
@@ -388,15 +367,15 @@ export function PortfolioTransactionDialog({
     setShares(null);
     if (nextType === "cash-transfer") {
       setOtherAccountId(
-        distinctOtherCashId(resolvedAccount.id, otherAccountId, selectableCash),
+        distinctOtherCashId(resolvedAccount.id, selectableCash, otherAccountId),
       );
     }
     if (nextType === "security-transfer") {
       setOtherPortfolioId(
         distinctOtherId(
           resolvedPortfolio.id,
-          otherPortfolioId,
           selectableSecurities,
+          otherPortfolioId,
         ),
       );
     }
@@ -422,12 +401,12 @@ export function PortfolioTransactionDialog({
       type,
     });
 
-    if (transaction !== undefined) {
-      const editDraft: EditPortfolioTransaction = {
-        ...draft,
-        id: transaction.id,
-      };
-      send(async () => editPortfolioTransaction(version, editDraft), {
+    send(
+      async () =>
+        transaction !== undefined
+          ? editPortfolioTransaction(version, { ...draft, id: transaction.id })
+          : addPortfolioTransaction(version, draft),
+      {
         failure: "Transaction not saved",
         onAccepted: (result) => {
           onSaved(draft, result.version);
@@ -439,23 +418,8 @@ export function PortfolioTransactionDialog({
           ),
           title: "Transaction saved",
         }),
-      });
-      return;
-    }
-
-    send(async () => addPortfolioTransaction(version, draft), {
-      failure: "Transaction not saved",
-      onAccepted: (result) => {
-        onSaved(draft, result.version);
       },
-      success: (result) => ({
-        description: withSyncNote(
-          `${typeLabel} · ${subjectName} · ${formatDay(draft.date)}`,
-          result.syncWarning,
-        ),
-        title: "Transaction saved",
-      }),
-    });
+    );
   }
 
   return (
@@ -533,14 +497,9 @@ export function PortfolioTransactionDialog({
               shares,
             })}
             label="Shares"
-            max={maxPortfolioScaled}
-            min={0}
-            onCleared={() => {
-              setShares(null);
-            }}
-            onValueChange={setShares}
-            onValueCommitted={setShares}
-            value={shares}
+            {...clearableFieldProps(shares, setShares, {
+              max: maxPortfolioScaled,
+            })}
           />
         </FieldRow>
       )}
@@ -572,10 +531,8 @@ export function PortfolioTransactionDialog({
         hasManualFx={hasManualFx}
         isAutoSterlingPence={isAutoSterlingPence}
         onAmountChange={changeAmount}
-        onAmountCleared={clearAmount}
         onFeesChange={setFees}
         onFxAmountChange={changeFxAmount}
-        onFxCleared={clearFx}
         onFxRateChange={changeFxRate}
         onTaxesChange={setTaxes}
         resolvedFx={resolvedFx}
@@ -654,55 +611,59 @@ function AccountFields({
   readonly securityId: string;
   readonly securityOptions: readonly Option<string>[];
 }): JSX.Element {
-  const missingAccount = "Selected account is no longer available";
   const securitiesHint = requiredSelectHint(securitiesCount, {
     emptyHint: "Add a securities account first",
     isMissing: isPortfolioMissing,
-    missingHint: missingAccount,
+    missingHint: missingAccountHint,
   });
   const cashHint = requiredSelectHint(cashCount, {
     emptyHint: "Add a cash account first",
     isMissing: isAccountMissing,
-    missingHint: missingAccount,
+    missingHint: missingAccountHint,
   });
   const securityHint = requiredSelectHint(securityCount, {
     emptyHint: "Add a security first",
     isMissing: isSecurityMissing,
-    missingHint: "Selected security is no longer available",
+    missingHint: missingSecurityHint,
   });
-  const primaryCashOptions = withEmptyPlaceholder(
-    cashOptions,
-    accountId,
-    "Select an account",
+  const cashAccountField = (
+    <SelectField
+      hint={cashHint}
+      isDisabled={cashCount === 0}
+      label="Cash account"
+      onValueChange={onAccountChange}
+      options={withEmptyPlaceholder(
+        cashOptions,
+        accountId,
+        "Select an account",
+      )}
+      value={accountId}
+    />
   );
-  const destinationCashOptions = withEmptyPlaceholder(
-    cashOptions,
-    otherAccountId,
-    "Select an account",
-  );
-  const primaryPortfolioOptions = withEmptyPlaceholder(
-    securitiesOptions,
-    portfolioId,
-    "Select an account",
-  );
-  const destinationPortfolioOptions = withEmptyPlaceholder(
-    securitiesOptions,
-    otherPortfolioId,
-    "Select an account",
+  const securitiesAccountField = (
+    <SelectField
+      hint={securitiesHint ?? portfolioUnselectedHint}
+      isDisabled={securitiesCount === 0}
+      label="Securities account"
+      onValueChange={
+        layout === "securities-and-cash"
+          ? onTradePortfolioChange
+          : onPortfolioChange
+      }
+      options={withEmptyPlaceholder(
+        securitiesOptions,
+        portfolioId,
+        "Select an account",
+      )}
+      value={portfolioId}
+    />
   );
 
   switch (layout) {
     case "cash-and-security":
       return (
         <FieldRow layout="pair">
-          <SelectField
-            hint={cashHint}
-            isDisabled={cashCount === 0}
-            label="Cash account"
-            onValueChange={onAccountChange}
-            options={primaryCashOptions}
-            value={accountId}
-          />
+          {cashAccountField}
           <SelectField
             hint={securityHint}
             isDisabled={securityCount === 0}
@@ -714,77 +675,32 @@ function AccountFields({
         </FieldRow>
       );
     case "cash-only":
-      return (
-        <SelectField
-          hint={cashHint}
-          isDisabled={cashCount === 0}
-          label="Cash account"
-          onValueChange={onAccountChange}
-          options={primaryCashOptions}
-          value={accountId}
-        />
-      );
+      return cashAccountField;
     case "cash-transfer":
       return (
-        <FieldRow layout="pair">
-          <SelectField
-            hint={transferSourceHint(
-              cashCount,
-              isAccountMissing,
-              "cash accounts",
-            )}
-            isDisabled={cashCount < 2}
-            label="From cash account"
-            onValueChange={onAccountChange}
-            options={primaryCashOptions}
-            value={accountId}
-          />
-          <SelectField
-            hint={transferDestinationHint(cashCount, {
-              isMissing: isOtherAccountMissing,
-              isSameAccount: accountId !== "" && accountId === otherAccountId,
-              kind: "cash accounts",
-            })}
-            isDisabled={cashCount < 2}
-            label="To cash account"
-            onValueChange={onOtherAccountChange}
-            options={destinationCashOptions}
-            value={otherAccountId}
-          />
-        </FieldRow>
+        <TransferAccountFields
+          count={cashCount}
+          fromId={accountId}
+          isFromMissing={isAccountMissing}
+          isToMissing={isOtherAccountMissing}
+          kind="cash account"
+          onFromChange={onAccountChange}
+          onToChange={onOtherAccountChange}
+          options={cashOptions}
+          toId={otherAccountId}
+        />
       );
     case "securities-and-cash":
       return (
         <FieldRow layout="pair">
-          <SelectField
-            hint={securitiesHint ?? portfolioUnselectedHint}
-            isDisabled={securitiesCount === 0}
-            label="Securities account"
-            onValueChange={onTradePortfolioChange}
-            options={primaryPortfolioOptions}
-            value={portfolioId}
-          />
-          <SelectField
-            hint={cashHint}
-            isDisabled={cashCount === 0}
-            label="Cash account"
-            onValueChange={onAccountChange}
-            options={primaryCashOptions}
-            value={accountId}
-          />
+          {securitiesAccountField}
+          {cashAccountField}
         </FieldRow>
       );
     case "securities-and-currency":
       return (
         <FieldRow layout="pair">
-          <SelectField
-            hint={securitiesHint ?? portfolioUnselectedHint}
-            isDisabled={securitiesCount === 0}
-            label="Securities account"
-            onValueChange={onPortfolioChange}
-            options={primaryPortfolioOptions}
-            value={portfolioId}
-          />
+          {securitiesAccountField}
           <SelectField
             label="Currency"
             onValueChange={onDeliveryCurrencyChange}
@@ -795,33 +711,17 @@ function AccountFields({
       );
     case "securities-transfer":
       return (
-        <FieldRow layout="pair">
-          <SelectField
-            hint={transferSourceHint(
-              securitiesCount,
-              isPortfolioMissing,
-              "securities accounts",
-            )}
-            isDisabled={securitiesCount < 2}
-            label="From securities account"
-            onValueChange={onPortfolioChange}
-            options={primaryPortfolioOptions}
-            value={portfolioId}
-          />
-          <SelectField
-            hint={transferDestinationHint(securitiesCount, {
-              isMissing: isOtherPortfolioMissing,
-              isSameAccount:
-                portfolioId !== "" && portfolioId === otherPortfolioId,
-              kind: "securities accounts",
-            })}
-            isDisabled={securitiesCount < 2}
-            label="To securities account"
-            onValueChange={onOtherPortfolioChange}
-            options={destinationPortfolioOptions}
-            value={otherPortfolioId}
-          />
-        </FieldRow>
+        <TransferAccountFields
+          count={securitiesCount}
+          fromId={portfolioId}
+          isFromMissing={isPortfolioMissing}
+          isToMissing={isOtherPortfolioMissing}
+          kind="securities account"
+          onFromChange={onPortfolioChange}
+          onToChange={onOtherPortfolioChange}
+          options={securitiesOptions}
+          toId={otherPortfolioId}
+        />
       );
   }
 }
@@ -859,10 +759,8 @@ function AmountAndFxFields({
   hasManualFx,
   isAutoSterlingPence,
   onAmountChange,
-  onAmountCleared,
   onFeesChange,
   onFxAmountChange,
-  onFxCleared,
   onFxRateChange,
   onTaxesChange,
   resolvedFx,
@@ -882,10 +780,8 @@ function AmountAndFxFields({
   readonly hasManualFx: boolean;
   readonly isAutoSterlingPence: boolean;
   readonly onAmountChange: (value: null | number) => void;
-  readonly onAmountCleared: () => void;
   readonly onFeesChange: (value: null | number) => void;
   readonly onFxAmountChange: (value: null | number) => void;
-  readonly onFxCleared: () => void;
   readonly onFxRateChange: (value: null | number) => void;
   readonly onTaxesChange: (value: null | number) => void;
   readonly resolvedFx: ResolvedFx;
@@ -923,38 +819,19 @@ function AmountAndFxFields({
             hint={spec.amountHint}
             key={`${type}-${effectiveCurrency}`}
             label={spec.amountLabel}
-            max={maxPortfolioMoney}
-            min={0}
-            onCleared={onAmountCleared}
-            onValueChange={onAmountChange}
-            onValueCommitted={onAmountChange}
-            value={amount}
+            {...clearableFieldProps(amount, onAmountChange)}
           />
           <CurrencyField
             currency={effectiveCurrency}
             key={`fees-${effectiveCurrency}`}
             label="Fees"
-            max={maxPortfolioMoney}
-            min={0}
-            onCleared={() => {
-              onFeesChange(null);
-            }}
-            onValueChange={onFeesChange}
-            onValueCommitted={onFeesChange}
-            value={fees}
+            {...clearableFieldProps(fees, onFeesChange)}
           />
           <CurrencyField
             currency={effectiveCurrency}
             key={`taxes-${effectiveCurrency}`}
             label="Taxes"
-            max={maxPortfolioMoney}
-            min={0}
-            onCleared={() => {
-              onTaxesChange(null);
-            }}
-            onValueChange={onTaxesChange}
-            onValueCommitted={onTaxesChange}
-            value={taxes}
+            {...clearableFieldProps(taxes, onTaxesChange)}
           />
         </FieldRow>
         {hasManualFx && fxCurrency !== undefined && (
@@ -965,23 +842,17 @@ function AmountAndFxFields({
               hint={grossSettlementHint}
               key={`fx-amount-${fxCurrency}`}
               label={`Gross value (${fxCurrency})`}
-              max={maxPortfolioMoney}
-              min={0}
-              onCleared={onFxCleared}
-              onValueChange={onFxAmountChange}
-              onValueCommitted={onFxAmountChange}
-              value={resolvedFx.amount}
+              {...clearableFieldProps(resolvedFx.amount, onFxAmountChange)}
             />
             <ExchangeRateField
               hint={fxRateHint}
               key={`fx-rate-${effectiveCurrency}-${fxCurrency}`}
               label={`Exchange rate (${effectiveCurrency} per ${fxCurrency})`}
-              max={maxPortfolioMoney}
-              min={0}
-              onCleared={onFxCleared}
-              onValueChange={onFxRateChange}
-              onValueCommitted={onFxRateChange}
-              value={resolvedFx.rate}
+              {...clearableFieldProps(resolvedFx.rate, onFxRateChange, {
+                onCleared: () => {
+                  onFxAmountChange(null);
+                },
+              })}
             />
           </FieldRow>
         )}
@@ -998,24 +869,14 @@ function AmountAndFxFields({
           currency={effectiveCurrency}
           key={`cash-transfer-from-${effectiveCurrency}`}
           label={`Amount sent (${effectiveCurrency})`}
-          max={maxPortfolioMoney}
-          min={0}
-          onCleared={onAmountCleared}
-          onValueChange={onAmountChange}
-          onValueCommitted={onAmountChange}
-          value={amount}
+          {...clearableFieldProps(amount, onAmountChange)}
         />
         <CurrencyField
           currency={fxCurrency}
           hint={fxRateHint}
           key={`cash-transfer-to-${fxCurrency}`}
           label={`Amount received (${fxCurrency})`}
-          max={maxPortfolioMoney}
-          min={0}
-          onCleared={onFxCleared}
-          onValueChange={onFxAmountChange}
-          onValueCommitted={onFxAmountChange}
-          value={resolvedFx.amount}
+          {...clearableFieldProps(resolvedFx.amount, onFxAmountChange)}
         />
       </FieldRow>
     );
@@ -1026,12 +887,7 @@ function AmountAndFxFields({
         hint={spec.amountHint}
         key={`${type}-${effectiveCurrency}`}
         label={spec.amountLabel}
-        max={maxPortfolioMoney}
-        min={0}
-        onCleared={onAmountCleared}
-        onValueChange={onAmountChange}
-        onValueCommitted={onAmountChange}
-        value={amount}
+        {...clearableFieldProps(amount, onAmountChange)}
       />
     );
   }
@@ -1138,6 +994,35 @@ function cashAccountOptionsOf(
       }));
 }
 
+function clearableFieldProps(
+  value: null | number,
+  onChange: (next: null | number) => void,
+  {
+    max = maxPortfolioMoney,
+    onCleared,
+  }: { readonly max?: number; readonly onCleared?: () => void } = {},
+): {
+  readonly max: number;
+  readonly min: number;
+  readonly onCleared: () => void;
+  readonly onValueChange: (next: null | number) => void;
+  readonly onValueCommitted: (next: number) => void;
+  readonly value: null | number;
+} {
+  return {
+    max,
+    min: 0,
+    onCleared:
+      onCleared ??
+      ((): void => {
+        onChange(null);
+      }),
+    onValueChange: onChange,
+    onValueCommitted: onChange,
+    value,
+  };
+}
+
 function crossRateOf(
   gbpRates: Readonly<Record<string, number>> | undefined,
   effectiveCurrency: string,
@@ -1152,6 +1037,75 @@ function crossRateOf(
     foreignGbp > 0
     ? foreignGbp / effectiveGbp
     : undefined;
+}
+
+function currencyAndFxOf({
+  accountId,
+  baseCurrency,
+  deliveryCurrency,
+  existingCurrency,
+  otherAccountId,
+  securityId,
+  selectableCash,
+  selectableHoldings,
+  type,
+}: {
+  readonly accountId: string;
+  readonly baseCurrency: string;
+  readonly deliveryCurrency: string;
+  readonly existingCurrency: string | undefined;
+  readonly otherAccountId: string;
+  readonly securityId: string;
+  readonly selectableCash: readonly CashAccount[];
+  readonly selectableHoldings: readonly Holding[];
+  readonly type: TransactionType;
+}): {
+  readonly chosenSecurity: Holding | undefined;
+  readonly effectiveCurrency: string;
+  readonly fromCash: CashAccount | undefined;
+  readonly fxCurrency: string | undefined;
+  readonly fxPairKey: string;
+  readonly hasManualFx: boolean;
+  readonly isAutoSterlingPence: boolean;
+  readonly spec: TypeSpec;
+} {
+  const spec = typeSpecOf(type);
+  const fromCash = selectableCash.find((account) => account.id === accountId);
+  const toCash = selectableCash.find(
+    (account) => account.id === otherAccountId,
+  );
+  const chosenSecurity = selectableHoldings.find(
+    (holding) => holding.id === securityId,
+  );
+  const effectiveCurrency = currencyForType(spec.accounts, {
+    baseCurrency,
+    deliveryCurrency,
+    existingCurrency,
+    fromCashCurrency: fromCash?.currency,
+  });
+  const fxCurrency = fxCurrencyOf({
+    accounts: spec.accounts,
+    effectiveCurrency,
+    hasCosts: spec.hasCosts,
+    securityCurrency: chosenSecurity?.currency,
+    toCashCurrency: toCash?.currency,
+  });
+  const isAutoSterlingPence =
+    effectiveCurrency === "GBP" && fxCurrency === "GBX";
+  const fxPairKey =
+    fxCurrency !== undefined && !isAutoSterlingPence
+      ? `${type}:${effectiveCurrency}:${fxCurrency}`
+      : "";
+  return {
+    chosenSecurity,
+    effectiveCurrency,
+    fromCash,
+    fxCurrency,
+    fxPairKey,
+    hasManualFx: fxPairKey !== "",
+    isAutoSterlingPence,
+    spec,
+  };
 }
 
 function currencyForType(
@@ -1210,33 +1164,25 @@ function dialogTitleOf({
 
 function distinctOtherCashId(
   fromId: string,
-  currentOtherId: string,
   accounts: readonly CashAccount[],
+  currentOtherId = "",
 ): string {
   const fromCurrency = accounts.find(
     (account) => account.id === fromId,
   )?.currency;
-  const currentOther = accounts.find(
-    (account) => account.id === currentOtherId,
+  const sameCurrency = accounts.filter(
+    (account) => account.currency === fromCurrency,
   );
-  if (
-    currentOther !== undefined &&
-    currentOther.id !== fromId &&
-    currentOther.currency === fromCurrency
-  ) {
-    return currentOther.id;
-  }
-  return (
-    accounts.find(
-      (account) => account.id !== fromId && account.currency === fromCurrency,
-    )?.id ?? distinctOtherId(fromId, currentOtherId, accounts)
-  );
+  const sameCurrencyId = distinctOtherId(fromId, sameCurrency, currentOtherId);
+  return sameCurrencyId !== ""
+    ? sameCurrencyId
+    : distinctOtherId(fromId, accounts, currentOtherId);
 }
 
 function distinctOtherId(
   fromId: string,
-  currentOtherId: string,
   accounts: readonly { readonly id: string }[],
+  currentOtherId = "",
 ): string {
   if (
     currentOtherId !== "" &&
@@ -1388,17 +1334,6 @@ function fxCurrencyOf({
     : undefined;
 }
 
-function fxPairKeyOf(
-  type: TransactionType,
-  effectiveCurrency: string,
-  fxCurrency: string | undefined,
-): string {
-  return fxCurrency !== undefined &&
-    !(effectiveCurrency === "GBP" && fxCurrency === "GBX")
-    ? `${type}:${effectiveCurrency}:${fxCurrency}`
-    : "";
-}
-
 function fxRateHintOf({
   effectiveCurrency,
   fxCurrency,
@@ -1499,22 +1434,16 @@ function hasValidAccounts(
     case "cash-only":
       return accountId !== "";
     case "cash-transfer":
-      return (
-        activeCashCount >= 2 &&
-        accountId !== "" &&
-        otherAccountId !== "" &&
-        accountId !== otherAccountId
-      );
+      return isValidTransferPair(activeCashCount, accountId, otherAccountId);
     case "securities-and-cash":
       return portfolioId !== "" && accountId !== "";
     case "securities-and-currency":
       return portfolioId !== "";
     case "securities-transfer":
-      return (
-        activeSecuritiesCount >= 2 &&
-        portfolioId !== "" &&
-        otherPortfolioId !== "" &&
-        portfolioId !== otherPortfolioId
+      return isValidTransferPair(
+        activeSecuritiesCount,
+        portfolioId,
+        otherPortfolioId,
       );
   }
 }
@@ -1586,27 +1515,21 @@ function initialDialogStateOf({
     transaction !== undefined
       ? transaction.currency
       : defaultCurrencyOf(initialDraft?.currency ?? baseCurrency);
-  const spec = typeSpecOf(type);
-  const currency = currencyForType(spec.accounts, {
+  const {
+    effectiveCurrency: currency,
+    fxCurrency,
+    fxPairKey: fxPair,
+  } = currencyAndFxOf({
+    accountId: defaults.accountId,
     baseCurrency,
     deliveryCurrency,
     existingCurrency: transaction?.currency,
-    fromCashCurrency: selectableCash.find(
-      (account) => account.id === defaults.accountId,
-    )?.currency,
+    otherAccountId: defaults.otherAccountId,
+    securityId: defaults.securityId,
+    selectableCash,
+    selectableHoldings,
+    type,
   });
-  const fxCurrency = fxCurrencyOf({
-    accounts: spec.accounts,
-    effectiveCurrency: currency,
-    hasCosts: spec.hasCosts,
-    securityCurrency: selectableHoldings.find(
-      (holding) => holding.id === defaults.securityId,
-    )?.currency,
-    toCashCurrency: selectableCash.find(
-      (account) => account.id === defaults.otherAccountId,
-    )?.currency,
-  });
-  const fxPair = fxPairKeyOf(type, currency, fxCurrency);
   const fxTypedAmount =
     transaction?.grossValue !== undefined &&
     fxPair !== "" &&
@@ -1672,8 +1595,7 @@ function initialSelectionOf({
         "");
   const otherPortfolioId =
     validOptionId(initialDraft?.otherPortfolioId, activeSecurities) ??
-    activeSecurities.find((account) => account.id !== portfolioId)?.id ??
-    "";
+    distinctOtherId(portfolioId, activeSecurities);
   const referenceCashId = activeSecurities.find(
     (account) => account.id === portfolioId,
   )?.referenceAccountId;
@@ -1685,17 +1607,9 @@ function initialSelectionOf({
     validOptionId(initialDraft?.accountId, activeCash) ??
     validOptionId(referenceCashId, activeCash) ??
     defaultCashId;
-  const fromCurrency = activeCash.find(
-    (account) => account.id === accountId,
-  )?.currency;
   const otherAccountId =
     validOptionId(initialDraft?.otherAccountId, activeCash) ??
-    activeCash.find(
-      (account) =>
-        account.id !== accountId && account.currency === fromCurrency,
-    )?.id ??
-    activeCash.find((account) => account.id !== accountId)?.id ??
-    "";
+    distinctOtherCashId(accountId, activeCash);
   const securityId =
     initialDraft?.securityId === ""
       ? ""
@@ -1709,6 +1623,14 @@ function initialSelectionOf({
     portfolioId,
     securityId,
   };
+}
+
+function isValidTransferPair(
+  count: number,
+  fromId: string,
+  toId: string,
+): boolean {
+  return count >= 2 && fromId !== "" && toId !== "" && fromId !== toId;
 }
 
 function portfolioUnselectedHintOf(
@@ -1849,7 +1771,7 @@ function shareSecurityHintOf({
   const requiredHint = requiredSelectHint(holdingsCount, {
     emptyHint: "Add a security first",
     isMissing,
-    missingHint: "Selected security is no longer available",
+    missingHint: missingSecurityHint,
   });
   if (requiredHint !== undefined) {
     return requiredHint;
@@ -1895,36 +1817,73 @@ function sharesHintOf({
   return hasHandoffAmount ? "Enter executed shares" : undefined;
 }
 
-function transferDestinationHint(
+function TransferAccountFields({
+  count,
+  fromId,
+  isFromMissing,
+  isToMissing,
+  kind,
+  onFromChange,
+  onToChange,
+  options,
+  toId,
+}: {
+  readonly count: number;
+  readonly fromId: string;
+  readonly isFromMissing: boolean;
+  readonly isToMissing: boolean;
+  readonly kind: "cash account" | "securities account";
+  readonly onFromChange: (id: string) => void;
+  readonly onToChange: (id: string) => void;
+  readonly options: readonly Option<string>[];
+  readonly toId: string;
+}): JSX.Element {
+  const isDisabled = count < 2;
+  return (
+    <FieldRow layout="pair">
+      <SelectField
+        hint={transferAccountHint(count, { isMissing: isFromMissing, kind })}
+        isDisabled={isDisabled}
+        label={`From ${kind}`}
+        onValueChange={onFromChange}
+        options={withEmptyPlaceholder(options, fromId, "Select an account")}
+        value={fromId}
+      />
+      <SelectField
+        hint={transferAccountHint(count, {
+          isMissing: isToMissing,
+          isSameAccount: fromId !== "" && fromId === toId,
+          kind,
+        })}
+        isDisabled={isDisabled}
+        label={`To ${kind}`}
+        onValueChange={onToChange}
+        options={withEmptyPlaceholder(options, toId, "Select an account")}
+        value={toId}
+      />
+    </FieldRow>
+  );
+}
+
+function transferAccountHint(
   count: number,
   {
     isMissing,
-    isSameAccount,
+    isSameAccount = false,
     kind,
   }: {
     readonly isMissing: boolean;
-    readonly isSameAccount: boolean;
-    readonly kind: "cash accounts" | "securities accounts";
+    readonly isSameAccount?: boolean;
+    readonly kind: "cash account" | "securities account";
   },
 ): string | undefined {
   if (count < 2) {
-    return `Add at least two ${kind} first`;
+    return `Add at least two ${kind}s first`;
   }
   if (isMissing) {
-    return "Selected account is no longer available";
+    return missingAccountHint;
   }
   return isSameAccount ? "Choose a different destination account" : undefined;
-}
-
-function transferSourceHint(
-  count: number,
-  isMissing: boolean,
-  kind: "cash accounts" | "securities accounts",
-): string | undefined {
-  if (count < 2) {
-    return `Add at least two ${kind} first`;
-  }
-  return isMissing ? "Selected account is no longer available" : undefined;
 }
 
 // Declarative form layout for every Portfolio Performance transaction type.
