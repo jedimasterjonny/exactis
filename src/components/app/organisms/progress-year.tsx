@@ -15,7 +15,12 @@ import {
 } from "@/lib/balances";
 import { counted } from "@/lib/count";
 import { formatGbp, formatSignedGbp } from "@/lib/money";
-import { formatMonthShort, monthName, monthsBetween } from "@/lib/months";
+import {
+  formatMonthShort,
+  formatMonthSpan,
+  monthName,
+  monthsBetween,
+} from "@/lib/months";
 
 interface ProgressYearProps {
   readonly headlineId?: string;
@@ -59,7 +64,7 @@ export function ProgressYear({
     name: balanceNames[key],
     note: `${formatBalance(to[key])} now`,
   });
-  const span = `${spanOf(months)} to ${monthName(to.month.month, "long")}`;
+  const span = `${formatMonthSpan(months)} to ${monthName(to.month.month, "long")}`;
   return (
     <Card aria-label="What the year came to" role="region">
       <CardContent className="grid gap-6 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-x-10 xl:grid-cols-[auto_minmax(0,1fr)_20rem]">
@@ -135,14 +140,6 @@ function against(moved: number, before: readonly number[]): string {
   return beaten === 0
     ? `, no more than in ${years}`
     : `, more than in ${String(beaten)} of the ${String(before.length)} earlier years`;
-}
-
-// The months a move was read over, as the sentence names them.
-function spanOf(months: number): string {
-  if (months === 12) {
-    return "the year";
-  }
-  return months === 1 ? "the month" : `the ${String(months)} months`;
 }
 
 // What the move came to, as the card's heading says it: how far net

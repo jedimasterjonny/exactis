@@ -19,7 +19,7 @@ import { Screen } from "@/components/app/templates/screen";
 import { Badge } from "@/components/kit/badge";
 import { buttonVariants } from "@/components/kit/button";
 import { formatGbp } from "@/lib/money";
-import { formatDated, formatDay, monthName } from "@/lib/months";
+import { formatDated, monthName } from "@/lib/months";
 import {
   cogitator,
   portfolio as portfolioScreen,
@@ -160,8 +160,8 @@ export function CogitatorScreen({
             >
               <Briefcase aria-hidden />
               {portfolio.latestQuoteDate !== null
-                ? `Quotes to ${formatPortfolioDate(portfolio.latestQuoteDate, today)}`
-                : `Saved ${formatPortfolioDate(portfolio.savedOn, today)}`}
+                ? `Quotes to ${formatDated(portfolio.latestQuoteDate, today)}`
+                : `Saved ${formatDated(portfolio.savedOn, today)}`}
             </Badge>
             {targets !== null && `${formatGbp(held)} held`}
             <Link
@@ -180,7 +180,7 @@ export function CogitatorScreen({
                   variant="secondary"
                 >
                   <Briefcase aria-hidden />
-                  {`Synced ${formatPortfolioDate(targets.importedOn, today)}`}
+                  {`Synced ${formatDated(targets.importedOn, today)}`}
                 </Badge>
                 {`${formatGbp(held)} held`}
               </>
@@ -209,13 +209,6 @@ export function CogitatorScreen({
       />
     </Screen>
   );
-}
-
-// Formats a portfolio freshness date with relative age unless timezone
-// skew puts the date ahead of today, in which case the date is shown
-// plainly rather than with a negative day count.
-function formatPortfolioDate(date: string, today: string): string {
-  return date > today ? formatDay(date) : formatDated(date, today);
 }
 
 // What the amount field says of the figure it opened on: the close it

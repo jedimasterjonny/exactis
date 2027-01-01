@@ -101,12 +101,6 @@ export function SourcePulls({
   );
 }
 
-// Guards against a negative day count when a source's dated day falls
-// after today (for example when inspecting an earlier month end).
-function dated(day: string, today: string): string {
-  return day > today ? formatDay(day) : formatDated(day, today);
-}
-
 // The portfolio source row: upload link when none is stored, open link
 // with Not synced and refusal note when unreadable, open link with
 // Stale when behind the month's cut, and sync actions or open link when
@@ -207,7 +201,7 @@ function rowOf(
         line:
           bny === null
             ? "Not pulled yet"
-            : `${vintageMonth(bny.latest, "bny")} edition, updated ${dated(bny.latest.asOf, today)}`,
+            : `${vintageMonth(bny.latest, "bny")} edition, updated ${formatDated(bny.latest.asOf, today)}`,
         name: "BNY CMA",
         pull: <CmaPull house="bny" />,
       };
@@ -218,7 +212,7 @@ function rowOf(
         line:
           cma === null
             ? "Not pulled yet"
-            : `${vintageMonth(cma.latest)}, data ${dated(cma.latest.asOf, today)}`,
+            : `${vintageMonth(cma.latest)}, data ${formatDated(cma.latest.asOf, today)}`,
         name: "BlackRock CMA",
         pull: <CmaPull house="blackrock" />,
       };
@@ -226,7 +220,8 @@ function rowOf(
     case "curve": {
       return {
         ...staleBadge,
-        line: curve === null ? "Not pulled yet" : dated(curve.asOf, today),
+        line:
+          curve === null ? "Not pulled yet" : formatDated(curve.asOf, today),
         name: "BoE curve",
         pull: <CurvePull />,
       };
