@@ -14,6 +14,8 @@ describe("SectionCard", () => {
     const region = screen.getByRole("region", { name: "Accounts" });
 
     expect(region).toHaveClass("pb-0");
+    expect(region).not.toHaveAttribute("id");
+    expect(region).not.toHaveClass("scroll-mt-4");
     expect(within(region).getByText("Sect. II.i")).toHaveClass("label");
     expect(
       within(region).getByRole("heading", { level: 2, name: "Accounts" }),
@@ -93,5 +95,28 @@ describe("SectionCard", () => {
     );
     expect(header).toHaveClass("gap-4");
     expect(header).not.toContainElement(within(region).getByRole("paragraph"));
+  });
+
+  it("forwards an optional anchor id with scroll margin without colliding with the heading id", () => {
+    render(
+      <SectionCard
+        id="allowances"
+        label="Sect. III.iii"
+        title="Tax-year allowances"
+      >
+        <p>Summary</p>
+      </SectionCard>,
+    );
+
+    const region = screen.getByRole("region", { name: "Tax-year allowances" });
+    const heading = within(region).getByRole("heading", {
+      level: 2,
+      name: "Tax-year allowances",
+    });
+
+    expect(region).toHaveAttribute("id", "allowances");
+    expect(region).toHaveClass("scroll-mt-4", "sm:scroll-mt-8");
+    expect(heading.id).not.toBe("allowances");
+    expect(region).toHaveAttribute("aria-labelledby", heading.id);
   });
 });

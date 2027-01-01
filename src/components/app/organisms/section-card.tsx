@@ -1,5 +1,6 @@
 import type { JSX, ReactNode } from "react";
 
+import { cn } from "cn";
 import { useId } from "react";
 
 import type { Slot } from "@/lib/slot";
@@ -14,6 +15,7 @@ interface SectionCardProps {
   readonly children: ReactNode;
   readonly className?: string;
   readonly controls?: Slot;
+  readonly id?: string;
   readonly label: string;
   readonly title: string;
 }
@@ -36,17 +38,26 @@ export function SectionCard({
   children,
   className,
   controls,
+  id,
   label,
   title,
 }: SectionCardProps): JSX.Element {
-  const id = useId();
+  const headingId = useId();
   return (
-    <Card aria-labelledby={id} className={className} role="region">
+    <Card
+      aria-labelledby={headingId}
+      className={cn(
+        id !== undefined && "scroll-mt-4 sm:scroll-mt-8",
+        className,
+      )}
+      id={id}
+      role="region"
+    >
       <CardHeader className={controls === undefined ? undefined : "gap-4"}>
         <SectionHeader
           actions={actions}
           captionId={captionId}
-          id={id}
+          id={headingId}
           label={label}
           title={title}
         >
