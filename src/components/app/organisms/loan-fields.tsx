@@ -12,8 +12,10 @@ import {
   RateField,
   YearField,
 } from "@/components/app/molecules/figure-field";
-import { MonthField } from "@/components/app/molecules/month-field";
-import { SelectField } from "@/components/app/molecules/select-field";
+import {
+  MonthField,
+  SelectField,
+} from "@/components/app/molecules/select-field";
 import { counted } from "@/lib/count";
 import { clearsIn, termTo } from "@/lib/loans";
 import { formatMonth } from "@/lib/months";

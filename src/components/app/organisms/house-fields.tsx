@@ -25,8 +25,10 @@ import {
   RateField,
   YearField,
 } from "@/components/app/molecules/figure-field";
-import { MonthField } from "@/components/app/molecules/month-field";
-import { SelectField } from "@/components/app/molecules/select-field";
+import {
+  MonthField,
+  SelectField,
+} from "@/components/app/molecules/select-field";
 import { TextField } from "@/components/app/molecules/text-field";
 import { LoanFields } from "@/components/app/organisms/loan-fields";
 import { Button } from "@/components/kit/button";
