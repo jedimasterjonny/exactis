@@ -6,7 +6,7 @@ import type { Account } from "@/data/accounts";
 import type { Agreement, CarDraft, CarValues } from "@/data/cars";
 import type { Secured } from "@/data/secured";
 import type { Entry } from "@/hooks/use-editor";
-import type { LoanFigure, WorkedOut } from "@/lib/figures";
+import type { WorkedLoan, WorkedOut } from "@/lib/figures";
 import type { PlanMonth } from "@/lib/loans";
 
 import { saveCar } from "@/actions/accounts";
@@ -14,7 +14,14 @@ import { CarFields } from "@/components/app/organisms/car-fields";
 import { EditDialog } from "@/components/app/organisms/edit-dialog";
 import { carOf, clearsAfter, derive, isSound } from "@/data/cars";
 import { useMountedEditor } from "@/hooks/use-editor";
-import { isSettled, kept, movesLoan, settled, workedOn } from "@/lib/figures";
+import {
+  isSettled,
+  loanPatch,
+  outOf,
+  settled,
+  workedOn,
+  workPatch,
+} from "@/lib/figures";
 
 interface CarDialogProps {
   readonly car: null | Secured;
@@ -24,16 +31,10 @@ interface CarDialogProps {
   readonly plan: PlanMonth;
 }
 
-// What the dialog holds while it is open: the car as the fields hold it,
-// which of the finance's three figures is worked out from the other two,
-// which the fields offer as a choice, and whether that figure is held as
-// the draft has it, as it is from the moment it is chosen until
-// something it is worked out from is typed, so a choice alone changes no
-// figure, as the house dialog holds it.
-interface Draft extends CarDraft {
-  readonly isHeld: boolean;
-  readonly worked: LoanFigure;
-}
+// What the dialog holds while it is open: the car as the fields hold
+// it, beside the worked-loan state that tracks which figure is worked
+// out and whether it is held.
+type Draft = CarDraft & WorkedLoan;
 
 // A new car: on a PCP, since that is the case with the most to work out,
 // worth nothing with no floor and owing nothing yet, over a term of
@@ -119,17 +120,10 @@ export function CarDialog({
         figure={figure}
         initial={entry.initial}
         onAmend={(patch) => {
-          amend(entry, {
-            ...patch,
-            isHeld: entry.draft.isHeld && !movesLoan(patch),
-          });
+          amend(entry, loanPatch(entry.draft, patch));
         }}
         onWork={(next) => {
-          amend(entry, {
-            ...kept({ figure, worked }),
-            isHeld: true,
-            worked: next,
-          });
+          amend(entry, workPatch({ figure, worked }, next));
         }}
         plan={plan}
         worked={worked}
@@ -205,11 +199,7 @@ function workedOut(
   readonly clears: null | number;
   readonly values: CarValues;
 } {
-  const { worked } = draft;
-  const out = {
-    figure: draft.isHeld ? draft[worked] : derive(draft, worked),
-    worked,
-  };
+  const out = outOf(draft, derive);
   const values = valuesOf(draft, out);
   return {
     ...out,

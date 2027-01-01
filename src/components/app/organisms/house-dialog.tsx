@@ -11,7 +11,7 @@ import type {
 } from "@/data/houses";
 import type { Secured } from "@/data/secured";
 import type { Entry } from "@/hooks/use-editor";
-import type { LoanFigure, WorkedOut } from "@/lib/figures";
+import type { WorkedLoan, WorkedOut } from "@/lib/figures";
 import type { PlanMonth } from "@/lib/loans";
 
 import { saveHouse } from "@/actions/accounts";
@@ -19,7 +19,14 @@ import { EditDialog } from "@/components/app/organisms/edit-dialog";
 import { HouseFields } from "@/components/app/organisms/house-fields";
 import { derive, houseOf, isSound, openingPurchase } from "@/data/houses";
 import { useMountedEditor } from "@/hooks/use-editor";
-import { isSettled, kept, movesLoan, settled, workedOn } from "@/lib/figures";
+import {
+  isSettled,
+  loanPatch,
+  outOf,
+  settled,
+  workedOn,
+  workPatch,
+} from "@/lib/figures";
 
 // What the dialog holds while it is open: the house as the fields hold
 // it, with each sub-account as the dialog holds it.
@@ -34,18 +41,10 @@ interface HouseDialogProps {
   readonly plan: PlanMonth;
 }
 
-// A sub-account as the dialog holds it while it is open: as the fields
-// hold it, which of its three figures is worked out from the other two,
-// which the fields offer as a choice, and whether that figure is held
-// as the draft has it, as it is from the moment it is chosen until
-// something it is worked out from is typed, so a choice alone changes
-// no figure: worked out afresh from a term that is a part of a month,
-// which the payments round up to a whole one, a rate or a payment would
-// move with nothing typed, and be saved so.
-interface Working extends PartDraft {
-  readonly isHeld: boolean;
-  readonly worked: LoanFigure;
-}
+// A sub-account as the dialog holds it while it is open: the part as
+// the fields hold it, beside the worked-loan state that tracks which
+// figure is worked out and whether it is held.
+type Working = PartDraft & WorkedLoan;
 
 // A new sub-account: opened from no loan and owing nothing yet, over a
 // term of twenty-five years at no rate, working out the payment from
@@ -124,12 +123,15 @@ export function HouseDialog({
   }
   const { canSave, parts, values } = workedOut(entry.draft);
 
-  // The sub-accounts with the one the key names changed, the rest as
+  // The sub-accounts with the one the key names patched, the rest as
   // they are.
-  const changed = (key: number, change: (part: Working) => Working): void => {
+  const changed = (
+    key: number,
+    patch: (part: Working) => Partial<Working>,
+  ): void => {
     amend(entry, {
       parts: entry.draft.parts.map((part) =>
-        part.key === key ? change(part) : part,
+        part.key === key ? { ...part, ...patch(part) } : part,
       ),
     });
   };
@@ -169,11 +171,7 @@ export function HouseDialog({
           amend(entry, patch);
         }}
         onAmendPart={(key, patch) => {
-          changed(key, (part) => ({
-            ...part,
-            ...patch,
-            isHeld: part.isHeld && !movesLoan(patch),
-          }));
+          changed(key, (part) => loanPatch(part, patch));
         }}
         onRemove={(key) => {
           amend(entry, {
@@ -181,12 +179,7 @@ export function HouseDialog({
           });
         }}
         onWork={(key, next) => {
-          changed(key, (part) => ({
-            ...part,
-            ...kept(outOf(part)),
-            isHeld: true,
-            worked: next,
-          }));
+          changed(key, (part) => workPatch(outOf(part, derive), next));
         }}
         plan={plan}
       />
@@ -226,13 +219,6 @@ function openingOf(house: null | Secured, plan: PlanMonth): Entry<Draft> {
   return { draft, id: house.asset.id, initial: draft };
 }
 
-// Which figure a sub-account works out and what it came to: the
-// figure as the draft holds it while it is held, or worked out afresh.
-function outOf(part: Working): WorkedOut {
-  const { worked } = part;
-  return { figure: part.isHeld ? part[worked] : derive(part, worked), worked };
-}
-
 // What the dialog shows of a draft: each sub-account with what its
 // figure came to, the house the draft would save, and whether it can
 // be: a sound house each of whose sub-accounts' figures are settled.
@@ -247,7 +233,10 @@ function workedOut(draft: Draft): {
   readonly values: HouseValues;
 } {
   const isMortgaged = draft.status === "mortgaged";
-  const parts = draft.parts.map((part) => ({ ...part, ...outOf(part) }));
+  const parts = draft.parts.map((part) => ({
+    ...part,
+    ...outOf(part, derive),
+  }));
   const values: HouseValues = {
     bought: draft.bought,
     ceiling: draft.ceiling,
