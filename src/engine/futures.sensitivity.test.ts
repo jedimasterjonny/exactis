@@ -12,7 +12,7 @@ import { owners, working } from "@/data/owners.fixture";
 import { statePensionLines } from "@/data/state-pension";
 import { chancePoints } from "@/lib/money";
 
-import type { FactorSpec, Future, Sensitivity, Trial } from "./futures";
+import type { Future, Sensitivity, Trial } from "./futures";
 
 import {
   breaksIn,
@@ -640,11 +640,7 @@ describe("sensitivity trials and factors", () => {
         expenses: [living],
         income: [salary, ...statePensionLines(ownerWithSp, fullPlan)],
       };
-      const specs: readonly FactorSpec[] = factorsOf(
-        [isa],
-        fullSchedule,
-        fullPlan,
-      );
+      const specs = factorsOf([isa], fullSchedule, fullPlan);
 
       expect(specs.map(({ group, id }) => [id, group])).toStrictEqual([
         ["return", "ranked"],

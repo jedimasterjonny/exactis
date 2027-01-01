@@ -58,7 +58,7 @@ export const kept: Kept = {
 
 // The household before anything is saved, its balances as of the same
 // month as the reference's.
-export const blank: Kept = nothingKeptIn(kept.asOf);
+export const blank = nothingKeptIn(kept.asOf);
 
 // The day the household is read on, in the month its plan runs from,
 // the one after its balances' month, when the plan's owner, born in

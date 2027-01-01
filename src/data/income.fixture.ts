@@ -118,4 +118,4 @@ export const plan: Plan = {
 
 // The plan with its owner retiring at 61, as the reference household's
 // ages have it, where the plan above has them retire at 92.
-export const retiring: Plan = retiringAt(plan, 61);
+export const retiring = retiringAt(plan, 61);

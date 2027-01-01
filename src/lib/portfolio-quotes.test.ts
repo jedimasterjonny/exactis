@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 
-import type { FetchedQuote, QuotableSecurity } from "./portfolio-quotes";
+import type { QuotableSecurity } from "./portfolio-quotes";
 
 import { fetchYahooQuotes, yahooFeeds } from "./portfolio-quotes";
 
@@ -240,7 +240,7 @@ describe("fetchYahooQuotes", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    const results: readonly FetchedQuote[] = await fetchYahooQuotes([
+    const results = await fetchYahooQuotes([
       makeSecurity({
         currency: "GBP",
         feed: "YAHOO",

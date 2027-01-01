@@ -6,7 +6,7 @@ import { cmaFile } from "@/lib/cma-workbook.fixture";
 
 // The August 2026 BlackRock vintage as the reader reads it out of the
 // workbook the fixture writes. For tests.
-export const cma: Cma = readCma(cmaFile());
+export const cma = readCma(cmaFile());
 
 // An invented 2026 BNY Investments ten-year GBP vintage with an exact
 // symmetric pairwise correlation matrix across its equity and fixed

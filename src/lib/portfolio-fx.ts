@@ -1,6 +1,6 @@
 import { strFromU8 } from "fflate";
 
-import type { PortfolioFxPoint, PortfolioFxSeries } from "@/data/portfolio";
+import type { PortfolioFxSeries } from "@/data/portfolio";
 
 import { isIsoCalendarDate } from "@/data/portfolio";
 import { downloadBounded } from "@/lib/download";
@@ -31,7 +31,7 @@ export function createInterpolatingLookup(
   series: PortfolioFxSeries,
 ): (targetDay: number) => number {
   let cursor = 0;
-  let current: PortfolioFxPoint = series[0];
+  let current = series[0];
   return (targetDay: number): number => {
     for (
       let next = series[cursor + 1];
@@ -61,7 +61,7 @@ export function createStepLookup(
   series: PortfolioFxSeries,
 ): (targetDay: number) => number {
   let cursor = 0;
-  let current: PortfolioFxPoint = series[0];
+  let current = series[0];
   return (targetDay: number): number => {
     for (
       let next = series[cursor + 1];
