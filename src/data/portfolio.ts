@@ -1022,6 +1022,29 @@ export function roundPence(value: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
+// Wraps a row edit/delete callback so it is omitted when read-only or
+// unprovided, and otherwise supplies the target row's [next, previous]
+// neighbour keys for deterministic focus restoration.
+export function rowFocusAction<TItem extends { readonly id: string }>({
+  handler,
+  isReadOnly,
+  orderedKeys,
+  prefix,
+}: {
+  readonly handler:
+    ((item: TItem, fallbackFocusIds: readonly string[]) => void) | undefined;
+  readonly isReadOnly: boolean;
+  readonly orderedKeys: readonly string[];
+  readonly prefix: string;
+}): ((item: TItem) => void) | undefined {
+  if (isReadOnly || handler === undefined) {
+    return undefined;
+  }
+  return (item: TItem): void => {
+    handler(item, neighboursOf(orderedKeys, `${prefix}:${item.id}`));
+  };
+}
+
 // Which way a transaction's amount moves cash: in (+), out (−), or
 // neutral (deliveries and internal transfers).
 export function transactionDirectionOf(

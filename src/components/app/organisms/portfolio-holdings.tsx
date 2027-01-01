@@ -14,7 +14,7 @@ import { HoldingsTable } from "@/components/app/organisms/holdings-table";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { Button } from "@/components/kit/button";
 import { CardContent, CardFooter } from "@/components/kit/card";
-import { holdingsViewOf, neighboursOf } from "@/data/portfolio";
+import { holdingsViewOf, rowFocusAction } from "@/data/portfolio";
 import { formatCurrency } from "@/lib/money";
 
 interface PortfolioHoldingsProps {
@@ -146,26 +146,18 @@ export function PortfolioHoldings({
     >
       {rows.length > 0 ? (
         <HoldingsTable
-          onDelete={
-            isReadOnly || onDeleteSecurity === undefined
-              ? undefined
-              : (holding): void => {
-                  onDeleteSecurity(
-                    holding,
-                    neighboursOf(visibleRowIds, `holding:${holding.id}`),
-                  );
-                }
-          }
-          onEdit={
-            isReadOnly || onEditSecurity === undefined
-              ? undefined
-              : (holding): void => {
-                  onEditSecurity(
-                    holding,
-                    neighboursOf(visibleRowIds, `holding:${holding.id}`),
-                  );
-                }
-          }
+          onDelete={rowFocusAction({
+            handler: onDeleteSecurity,
+            isReadOnly,
+            orderedKeys: visibleRowIds,
+            prefix: "holding",
+          })}
+          onEdit={rowFocusAction({
+            handler: onEditSecurity,
+            isReadOnly,
+            orderedKeys: visibleRowIds,
+            prefix: "holding",
+          })}
           rows={rows}
         />
       ) : (

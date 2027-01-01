@@ -67,6 +67,14 @@ export interface PortfolioTradeHandoff {
   readonly type: "purchase" | "sale";
 }
 
+type DeleteSubject =
+  | { readonly holding: Holding; readonly kind: "security" }
+  | { readonly kind: "account"; readonly target: EditingPortfolioAccount }
+  | {
+      readonly kind: "transaction";
+      readonly transaction: PortfolioTransaction;
+    };
+
 interface DeleteTarget {
   readonly cancelFocusIds?: readonly string[];
   readonly fallbackFocusIds: readonly string[];
@@ -118,6 +126,24 @@ interface ResolvedHandoff {
   readonly draft: PortfolioTransactionDraft;
   readonly suggestedCategory?: SuggestedCategory;
 }
+
+const deleteKinds: Record<
+  DeleteTarget["kind"],
+  { readonly label: string; readonly place: string; readonly rowPrefix: string }
+> = {
+  cash: { label: "Account", place: "the portfolio file", rowPrefix: "cash" },
+  securities: {
+    label: "Account",
+    place: "the portfolio file",
+    rowPrefix: "securities",
+  },
+  security: { label: "Security", place: "the catalogue", rowPrefix: "holding" },
+  transaction: {
+    label: "Transaction",
+    place: "the portfolio file",
+    rowPrefix: "transaction",
+  },
+};
 
 // The Portfolio screen backed by the household's versioned binary
 // Portfolio Performance (.portfolio) file stored in Postgres. Before a
@@ -301,30 +327,52 @@ function deleteCopyOf(target: DeleteTarget): {
   readonly successBody: string;
   readonly successTitle: string;
 } {
-  switch (target.kind) {
-    case "cash":
-    case "securities":
-      return {
-        confirmBody: `Removes ${target.name} from the portfolio file. It cannot be brought back.`,
-        failure: "Account not deleted",
-        successBody: `${target.name} removed from the portfolio file`,
-        successTitle: "Account deleted",
-      };
+  const { label, place } = deleteKinds[target.kind];
+  return {
+    confirmBody: `Removes ${target.name} from ${place}. It cannot be brought back.`,
+    failure: `${label} not deleted`,
+    successBody: `${target.name} removed from ${place}`,
+    successTitle: `${label} deleted`,
+  };
+}
+
+function deleteItemOf(
+  subject: DeleteSubject,
+): Omit<DeleteTarget, "cancelFocusIds" | "fallbackFocusIds"> {
+  switch (subject.kind) {
+    case "account": {
+      const { account, kind } = subject.target;
+      return { id: account.id, kind, name: account.name, title: account.name };
+    }
     case "security":
       return {
-        confirmBody: `Removes ${target.name} from the catalogue. It cannot be brought back.`,
-        failure: "Security not deleted",
-        successBody: `${target.name} removed from the catalogue`,
-        successTitle: "Security deleted",
+        id: subject.holding.id,
+        kind: "security",
+        name: subject.holding.name,
+        title: subject.holding.name,
       };
     case "transaction":
       return {
-        confirmBody: `Removes ${target.name} from the portfolio file. It cannot be brought back.`,
-        failure: "Transaction not deleted",
-        successBody: `${target.name} removed from the portfolio file`,
-        successTitle: "Transaction deleted",
+        id: subject.transaction.id,
+        kind: "transaction",
+        name: transactionSummaryOf(subject.transaction),
+        title: transactionTypeLabels[subject.transaction.type].toLowerCase(),
       };
   }
+}
+
+function deleteTargetOf(
+  subject: DeleteSubject,
+  fallbackFocusIds: readonly string[],
+  isFromEditor = false,
+): DeleteTarget {
+  const item = deleteItemOf(subject);
+  const rowId = `${deleteKinds[item.kind].rowPrefix}:${item.id}`;
+  return {
+    ...(isFromEditor && { cancelFocusIds: [rowId, ...fallbackFocusIds] }),
+    fallbackFocusIds,
+    ...item,
+  };
 }
 
 // The starting tab from an optional ?tab= query parameter or trade handoff.
@@ -494,11 +542,13 @@ function OwnedPortfolioTabs({
   if (isOpeningHandoffInvalid) {
     setOpeningSecurityHandoff(null);
   }
-  const isOpeningSecurityReady =
+  const readyOpeningHandoff =
     openingSecurityHandoff !== null &&
     !isOpeningHandoffInvalid &&
-    version >= openingSecurityHandoff.afterVersion;
-  const isOverlayOpen = isOtherOverlayOpen || isOpeningSecurityReady;
+    version >= openingSecurityHandoff.afterVersion
+      ? openingSecurityHandoff
+      : null;
+  const isOverlayOpen = isOtherOverlayOpen || readyOpeningHandoff !== null;
 
   useEffect(() => {
     const pending = pendingFocusRef.current;
@@ -585,25 +635,18 @@ function OwnedPortfolioTabs({
     );
   }
 
-  function handleAccountAdded(): void {
-    setAddingAccount(null);
-  }
-
-  function handleAccountEdited(
-    target: EditingPortfolioAccount,
+  function queueRetiredFocus(
+    rowId: string,
+    isInitiallyRetired: boolean,
     outcome: { readonly isRetired: boolean; readonly version: number },
   ): void {
-    if (!target.account.isRetired && outcome.isRetired) {
+    if (!isInitiallyRetired && outcome.isRetired) {
       pendingFocusRef.current = {
         afterVersion: outcome.version,
         tab: activeTab,
-        targets: [
-          `${target.kind}:${target.account.id}`,
-          ...editFallbackFocusRef.current,
-        ],
+        targets: [rowId, ...editFallbackFocusRef.current],
       };
     }
-    setEditingAccount(null);
   }
 
   function handleSecurityAdded(outcome: {
@@ -634,82 +677,30 @@ function OwnedPortfolioTabs({
     }
   }
 
-  function handleSecurityEdited(
-    target: Holding,
-    outcome: { readonly isRetired: boolean; readonly version: number },
-  ): void {
-    if (!target.isRetired && outcome.isRetired) {
-      pendingFocusRef.current = {
-        afterVersion: outcome.version,
-        tab: activeTab,
-        targets: [`holding:${target.id}`, ...editFallbackFocusRef.current],
-      };
-    }
-    setEditingSecurity(null);
-  }
-
-  function openAccountEditor(
-    target: EditingPortfolioAccount,
+  function openEditor<TTarget>(
+    setTarget: (target: TTarget) => void,
+    target: TTarget,
     fallbackFocusIds: readonly string[],
   ): void {
     editFallbackFocusRef.current = fallbackFocusIds;
-    setEditingAccount(target);
+    setTarget(target);
   }
 
-  function openCashEditor(
-    account: CashAccount,
+  function requestDelete(
+    subject: DeleteSubject,
     fallbackFocusIds: readonly string[],
+    isFromEditor = false,
   ): void {
-    openAccountEditor({ account, kind: "cash" }, fallbackFocusIds);
+    setDeleting(deleteTargetOf(subject, fallbackFocusIds, isFromEditor));
   }
 
-  function openSecuritiesEditor(
-    account: SecuritiesAccount,
-    fallbackFocusIds: readonly string[],
-  ): void {
-    openAccountEditor({ account, kind: "securities" }, fallbackFocusIds);
-  }
-
-  function openSecurityEditor(
-    holding: Holding,
-    fallbackFocusIds: readonly string[],
-  ): void {
-    editFallbackFocusRef.current = fallbackFocusIds;
-    setEditingSecurity(holding);
-  }
-
-  function openTransactionEditor(
-    transaction: PortfolioTransaction,
-    fallbackFocusIds: readonly string[],
-  ): void {
-    editFallbackFocusRef.current = fallbackFocusIds;
-    setEditingTransaction(transaction);
-  }
-
-  function requestSecurityDelete(
-    holding: Holding,
-    fallbackFocusIds: readonly string[],
-  ): void {
-    setDeleting({
-      fallbackFocusIds,
-      id: holding.id,
-      kind: "security",
-      name: holding.name,
-      title: holding.name,
-    });
-  }
-
-  function requestTransactionDelete(
-    transaction: PortfolioTransaction,
-    fallbackFocusIds: readonly string[],
-  ): void {
-    setDeleting({
-      fallbackFocusIds,
-      id: transaction.id,
-      kind: "transaction",
-      name: transactionSummaryOf(transaction),
-      title: transactionTypeLabels[transaction.type].toLowerCase(),
-    });
+  function finishOpeningTrade(afterVersion: number, securityId: string): void {
+    pendingFocusRef.current = {
+      afterVersion,
+      tab: "Holdings",
+      targets: [`holding:${securityId}`],
+    };
+    setOpeningSecurityHandoff(null);
   }
 
   function handleTransactionSaved(draft: NewPortfolioTransaction): void {
@@ -753,6 +744,28 @@ function OwnedPortfolioTabs({
     onActiveTabChange("Holdings");
   }
 
+  const accountDialogProps = {
+    cashAccounts: snapshot.cashAccounts,
+    defaultCurrency: snapshot.baseCurrency,
+    securitiesAccounts: snapshot.securitiesAccounts,
+    version,
+  };
+  const securityDialogProps = {
+    categories: snapshot.categories,
+    defaultCurrency: snapshot.baseCurrency,
+    today,
+    version,
+  };
+  const transactionDialogProps = {
+    baseCurrency: snapshot.baseCurrency,
+    cashAccounts: snapshot.cashAccounts,
+    gbpRates: snapshot.gbpRates,
+    holdings: snapshot.holdings,
+    securitiesAccounts: snapshot.securitiesAccounts,
+    today,
+    version,
+  };
+
   return (
     <>
       <ScreenTabs
@@ -770,8 +783,12 @@ function OwnedPortfolioTabs({
                 onAddSecurity={() => {
                   setIsAddingSecurity(true);
                 }}
-                onDeleteSecurity={requestSecurityDelete}
-                onEditSecurity={openSecurityEditor}
+                onDeleteSecurity={(holding, ids) => {
+                  requestDelete({ holding, kind: "security" }, ids);
+                }}
+                onEditSecurity={(holding, ids) => {
+                  openEditor(setEditingSecurity, holding, ids);
+                }}
                 onShowingZeroSharesChange={setIsShowingZeroShares}
                 onUpdateQuotes={() => {
                   setIsUpdatingQuotes(true);
@@ -805,8 +822,16 @@ function OwnedPortfolioTabs({
                 onAddSecurities={() => {
                   setAddingAccount("securities");
                 }}
-                onEditCash={openCashEditor}
-                onEditSecurities={openSecuritiesEditor}
+                onEditCash={(account, ids) => {
+                  openEditor(setEditingAccount, { account, kind: "cash" }, ids);
+                }}
+                onEditSecurities={(account, ids) => {
+                  openEditor(
+                    setEditingAccount,
+                    { account, kind: "securities" },
+                    ids,
+                  );
+                }}
                 onOpenCash={openCashInTransactions}
                 onOpenSecurities={openSecuritiesInHoldings}
                 readOnlyId={isInScenario ? scenarioNoteId : undefined}
@@ -828,8 +853,12 @@ function OwnedPortfolioTabs({
                 onAddTransaction={() => {
                   setIsAddingTransaction(true);
                 }}
-                onDeleteTransaction={requestTransactionDelete}
-                onEditTransaction={openTransactionEditor}
+                onDeleteTransaction={(transaction, ids) => {
+                  requestDelete({ kind: "transaction", transaction }, ids);
+                }}
+                onEditTransaction={(transaction, ids) => {
+                  openEditor(setEditingTransaction, transaction, ids);
+                }}
                 onSecurityChange={setTransactionsSecurityId}
                 onShowingInactiveChange={setIsShowingInactiveTransactions}
                 onTypeChange={setTransactionsType}
@@ -845,228 +874,183 @@ function OwnedPortfolioTabs({
         ]}
         value={activeTab}
       />
-      {!isInScenario && addingAccount !== null && (
-        <PortfolioAccountDialog
-          cashAccounts={snapshot.cashAccounts}
-          defaultCurrency={snapshot.baseCurrency}
-          kind={addingAccount}
-          onDismiss={() => {
-            setAddingAccount(null);
-          }}
-          onSaved={handleAccountAdded}
-          securitiesAccounts={snapshot.securitiesAccounts}
-          version={version}
-        />
-      )}
-      {!isInScenario && editingAccount !== null && (
-        <PortfolioAccountDialog
-          cashAccounts={snapshot.cashAccounts}
-          defaultCurrency={snapshot.baseCurrency}
-          editing={editingAccount}
-          key={editingAccount.account.id}
-          kind={editingAccount.kind}
-          onDelete={() => {
-            const target = editingAccount;
-            setEditingAccount(null);
-            setDeleting({
-              cancelFocusIds: [
-                `${target.kind}:${target.account.id}`,
-                ...editFallbackFocusRef.current,
-              ],
-              fallbackFocusIds: editFallbackFocusRef.current,
-              id: target.account.id,
-              kind: target.kind,
-              name: target.account.name,
-              title: target.account.name,
-            });
-          }}
-          onDismiss={() => {
-            setEditingAccount(null);
-          }}
-          onSaved={(outcome) => {
-            handleAccountEdited(editingAccount, outcome);
-          }}
-          securitiesAccounts={snapshot.securitiesAccounts}
-          version={version}
-        />
-      )}
-      {!isInScenario && isAddingSecurity && (
-        <PortfolioSecurityDialog
-          canRecordOpening={activeSecurities.length > 0}
-          categories={snapshot.categories}
-          defaultCurrency={snapshot.baseCurrency}
-          onDismiss={() => {
-            setIsAddingSecurity(false);
-          }}
-          onSaved={handleSecurityAdded}
-          today={today}
-          version={version}
-        />
-      )}
-      {!isInScenario && editingSecurity !== null && (
-        <PortfolioSecurityDialog
-          categories={snapshot.categories}
-          defaultCurrency={snapshot.baseCurrency}
-          key={editingSecurity.id}
-          onDelete={() => {
-            const target = editingSecurity;
-            setEditingSecurity(null);
-            setDeleting({
-              cancelFocusIds: [
-                `holding:${target.id}`,
-                ...editFallbackFocusRef.current,
-              ],
-              fallbackFocusIds: editFallbackFocusRef.current,
-              id: target.id,
-              kind: "security",
-              name: target.name,
-              title: target.name,
-            });
-          }}
-          onDismiss={() => {
-            setEditingSecurity(null);
-          }}
-          onSaved={(outcome) => {
-            handleSecurityEdited(editingSecurity, outcome);
-          }}
-          security={editingSecurity}
-          today={today}
-          version={version}
-        />
-      )}
-      {!isInScenario && deleting !== null && (
-        <ConfirmDialog
-          isBusy={isDeleting}
-          onCancel={() => {
-            if (deleting.cancelFocusIds !== undefined) {
-              pendingFocusRef.current = {
-                afterVersion: version,
-                tab: activeTab,
-                targets: deleting.cancelFocusIds,
-              };
-            }
-            setDeleting(null);
-          }}
-          onConfirm={() => {
-            confirmDelete(deleting);
-          }}
-          title={`Delete ${deleting.title}?`}
-        >
-          {deleteCopyOf(deleting).confirmBody}
-        </ConfirmDialog>
-      )}
-      {!isInScenario && isOpeningSecurityReady && (
-        <PortfolioTransactionDialog
-          baseCurrency={snapshot.baseCurrency}
-          cashAccounts={snapshot.cashAccounts}
-          gbpRates={snapshot.gbpRates}
-          holdings={snapshot.holdings}
-          initialDraft={openingTradeDraftOf(
-            openingSecurityHandoff,
-            activeSecurities,
-            activeCash,
+      {!isInScenario && (
+        <>
+          {addingAccount !== null && (
+            <PortfolioAccountDialog
+              kind={addingAccount}
+              onDismiss={() => {
+                setAddingAccount(null);
+              }}
+              onSaved={() => {
+                setAddingAccount(null);
+              }}
+              {...accountDialogProps}
+            />
           )}
-          key={`opening:${openingSecurityHandoff.securityId}`}
-          onDismiss={() => {
-            pendingFocusRef.current = {
-              afterVersion: version,
-              tab: "Holdings",
-              targets: [`holding:${openingSecurityHandoff.securityId}`],
-            };
-            setOpeningSecurityHandoff(null);
-          }}
-          onSaved={(draft, nextVersion) => {
-            pendingFocusRef.current = {
-              afterVersion: nextVersion,
-              tab: "Holdings",
-              targets: [`holding:${openingSecurityHandoff.securityId}`],
-            };
-            setOpeningSecurityHandoff(null);
-            handleTransactionSaved(draft);
-          }}
-          securitiesAccounts={snapshot.securitiesAccounts}
-          today={today}
-          version={version}
-        />
-      )}
-      {!isInScenario && (isAddingTransaction || handoff !== null) && (
-        <PortfolioTransactionDialog
-          baseCurrency={snapshot.baseCurrency}
-          cashAccounts={snapshot.cashAccounts}
-          gbpRates={snapshot.gbpRates}
-          holdings={snapshot.holdings}
-          key={handoff !== null ? "handoff" : "manual"}
-          onDismiss={closeTransactionDialog}
-          onSaved={handleTransactionSaved}
-          securitiesAccounts={snapshot.securitiesAccounts}
-          today={today}
-          version={version}
-          {...(handoff !== null && {
-            ...(handoff.amountGbp !== undefined && {
-              handoffAmountGbp: handoff.amountGbp,
-            }),
-            initialDraft: handoff.draft,
-            ...(handoff.suggestedCategory !== undefined && {
-              suggestedCategory: handoff.suggestedCategory,
-            }),
-          })}
-        />
-      )}
-      {!isInScenario && editingTransaction !== null && (
-        <PortfolioTransactionDialog
-          baseCurrency={snapshot.baseCurrency}
-          cashAccounts={snapshot.cashAccounts}
-          gbpRates={snapshot.gbpRates}
-          holdings={snapshot.holdings}
-          key={editingTransaction.id}
-          onDelete={() => {
-            const target = editingTransaction;
-            setEditingTransaction(null);
-            setDeleting({
-              cancelFocusIds: [
-                `transaction:${target.id}`,
-                ...editFallbackFocusRef.current,
-              ],
-              fallbackFocusIds: editFallbackFocusRef.current,
-              id: target.id,
-              kind: "transaction",
-              name: transactionSummaryOf(target),
-              title: transactionTypeLabels[target.type].toLowerCase(),
-            });
-          }}
-          onDismiss={() => {
-            setEditingTransaction(null);
-          }}
-          onSaved={(draft, nextVersion) => {
-            pendingFocusRef.current = {
-              afterVersion: nextVersion,
-              tab: activeTab,
-              targets: [
-                `transaction:${editingTransaction.id}`,
-                ...editFallbackFocusRef.current,
-              ],
-            };
-            handleTransactionSaved(draft);
-            setEditingTransaction(null);
-          }}
-          securitiesAccounts={snapshot.securitiesAccounts}
-          today={today}
-          transaction={editingTransaction}
-          version={version}
-        />
-      )}
-      {!isInScenario && isUpdatingQuotes && (
-        <PortfolioQuotesDialog
-          holdings={snapshot.holdings}
-          onDismiss={() => {
-            setIsUpdatingQuotes(false);
-          }}
-          onSaved={() => {
-            setIsUpdatingQuotes(false);
-          }}
-          today={today}
-          version={version}
-        />
+          {editingAccount !== null && (
+            <PortfolioAccountDialog
+              editing={editingAccount}
+              key={editingAccount.account.id}
+              kind={editingAccount.kind}
+              onDelete={() => {
+                setEditingAccount(null);
+                requestDelete(
+                  { kind: "account", target: editingAccount },
+                  editFallbackFocusRef.current,
+                  true,
+                );
+              }}
+              onDismiss={() => {
+                setEditingAccount(null);
+              }}
+              onSaved={(outcome) => {
+                queueRetiredFocus(
+                  `${editingAccount.kind}:${editingAccount.account.id}`,
+                  editingAccount.account.isRetired,
+                  outcome,
+                );
+                setEditingAccount(null);
+              }}
+              {...accountDialogProps}
+            />
+          )}
+          {isAddingSecurity && (
+            <PortfolioSecurityDialog
+              canRecordOpening={activeSecurities.length > 0}
+              onDismiss={() => {
+                setIsAddingSecurity(false);
+              }}
+              onSaved={handleSecurityAdded}
+              {...securityDialogProps}
+            />
+          )}
+          {editingSecurity !== null && (
+            <PortfolioSecurityDialog
+              key={editingSecurity.id}
+              onDelete={() => {
+                setEditingSecurity(null);
+                requestDelete(
+                  { holding: editingSecurity, kind: "security" },
+                  editFallbackFocusRef.current,
+                  true,
+                );
+              }}
+              onDismiss={() => {
+                setEditingSecurity(null);
+              }}
+              onSaved={(outcome) => {
+                queueRetiredFocus(
+                  `holding:${editingSecurity.id}`,
+                  editingSecurity.isRetired,
+                  outcome,
+                );
+                setEditingSecurity(null);
+              }}
+              security={editingSecurity}
+              {...securityDialogProps}
+            />
+          )}
+          {deleting !== null && (
+            <ConfirmDialog
+              isBusy={isDeleting}
+              onCancel={() => {
+                if (deleting.cancelFocusIds !== undefined) {
+                  pendingFocusRef.current = {
+                    afterVersion: version,
+                    tab: activeTab,
+                    targets: deleting.cancelFocusIds,
+                  };
+                }
+                setDeleting(null);
+              }}
+              onConfirm={() => {
+                confirmDelete(deleting);
+              }}
+              title={`Delete ${deleting.title}?`}
+            >
+              {deleteCopyOf(deleting).confirmBody}
+            </ConfirmDialog>
+          )}
+          {readyOpeningHandoff !== null && (
+            <PortfolioTransactionDialog
+              initialDraft={openingTradeDraftOf(
+                readyOpeningHandoff,
+                activeSecurities,
+                activeCash,
+              )}
+              key={`opening:${readyOpeningHandoff.securityId}`}
+              onDismiss={() => {
+                finishOpeningTrade(version, readyOpeningHandoff.securityId);
+              }}
+              onSaved={(draft, nextVersion) => {
+                finishOpeningTrade(nextVersion, readyOpeningHandoff.securityId);
+                handleTransactionSaved(draft);
+              }}
+              {...transactionDialogProps}
+            />
+          )}
+          {(isAddingTransaction || handoff !== null) && (
+            <PortfolioTransactionDialog
+              key={handoff !== null ? "handoff" : "manual"}
+              onDismiss={closeTransactionDialog}
+              onSaved={handleTransactionSaved}
+              {...transactionDialogProps}
+              {...(handoff !== null && {
+                ...(handoff.amountGbp !== undefined && {
+                  handoffAmountGbp: handoff.amountGbp,
+                }),
+                initialDraft: handoff.draft,
+                ...(handoff.suggestedCategory !== undefined && {
+                  suggestedCategory: handoff.suggestedCategory,
+                }),
+              })}
+            />
+          )}
+          {editingTransaction !== null && (
+            <PortfolioTransactionDialog
+              key={editingTransaction.id}
+              onDelete={() => {
+                setEditingTransaction(null);
+                requestDelete(
+                  { kind: "transaction", transaction: editingTransaction },
+                  editFallbackFocusRef.current,
+                  true,
+                );
+              }}
+              onDismiss={() => {
+                setEditingTransaction(null);
+              }}
+              onSaved={(draft, nextVersion) => {
+                pendingFocusRef.current = {
+                  afterVersion: nextVersion,
+                  tab: activeTab,
+                  targets: [
+                    `transaction:${editingTransaction.id}`,
+                    ...editFallbackFocusRef.current,
+                  ],
+                };
+                handleTransactionSaved(draft);
+                setEditingTransaction(null);
+              }}
+              transaction={editingTransaction}
+              {...transactionDialogProps}
+            />
+          )}
+          {isUpdatingQuotes && (
+            <PortfolioQuotesDialog
+              holdings={snapshot.holdings}
+              onDismiss={() => {
+                setIsUpdatingQuotes(false);
+              }}
+              onSaved={() => {
+                setIsUpdatingQuotes(false);
+              }}
+              today={today}
+              version={version}
+            />
+          )}
+        </>
       )}
     </>
   );

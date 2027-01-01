@@ -22,7 +22,7 @@ import { TransactionsTable } from "@/components/app/organisms/transactions-table
 import { Button } from "@/components/kit/button";
 import { CardContent, CardFooter } from "@/components/kit/card";
 import {
-  neighboursOf,
+  rowFocusAction,
   transactionsViewOf,
   transactionTypeGroups,
 } from "@/data/portfolio";
@@ -144,16 +144,18 @@ export function PortfolioTransactions({
 
   const filterKey = `${effectiveAccountId}\0${type}\0${effectiveSecurityId}`;
   const fullFilteredIds = filtered.map((entry) => `transaction:${entry.id}`);
-  const handleEdit = transactionActionOf(
-    onEditTransaction,
+  const handleEdit = rowFocusAction({
+    handler: onEditTransaction,
     isReadOnly,
-    fullFilteredIds,
-  );
-  const handleDelete = transactionActionOf(
-    onDeleteTransaction,
+    orderedKeys: fullFilteredIds,
+    prefix: "transaction",
+  });
+  const handleDelete = rowFocusAction({
+    handler: onDeleteTransaction,
     isReadOnly,
-    fullFilteredIds,
-  );
+    orderedKeys: fullFilteredIds,
+    prefix: "transaction",
+  });
 
   function clearFilters(): void {
     onAccountChange("");
@@ -315,27 +317,6 @@ function securityOptionLabel(holding: {
   return isZeroShareOption(holding)
     ? `${holding.name} (0 shares)`.trim()
     : holding.name;
-}
-
-function transactionActionOf(
-  handler:
-    | ((
-        transaction: PortfolioTransaction,
-        fallbackFocusIds: readonly string[],
-      ) => void)
-    | undefined,
-  isReadOnly: boolean,
-  fullFilteredIds: readonly string[],
-): ((transaction: PortfolioTransaction) => void) | undefined {
-  if (isReadOnly || handler === undefined) {
-    return undefined;
-  }
-  return (transaction: PortfolioTransaction): void => {
-    handler(
-      transaction,
-      neighboursOf(fullFilteredIds, `transaction:${transaction.id}`),
-    );
-  };
 }
 
 // Keyed on the active filter combination so pagination resets to 50
