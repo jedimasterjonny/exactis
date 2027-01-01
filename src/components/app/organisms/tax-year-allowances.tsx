@@ -22,7 +22,7 @@ import { CardContent } from "@/components/kit/card";
 import { counted } from "@/lib/count";
 import { formatCurrency, formatGbp } from "@/lib/money";
 import { formatDay } from "@/lib/months";
-import { portfolio as portfolioScreen } from "@/lib/nav";
+import { accountsAndAssets, portfolio as portfolioScreen } from "@/lib/nav";
 
 interface OwnerGroup {
   readonly ownerId: number;
@@ -33,6 +33,7 @@ interface OwnerGroup {
 interface TaxYearAllowancesProps {
   readonly allowances: TaxYearAllowancesData;
   readonly id?: string;
+  readonly isCompact?: boolean;
   readonly isInScenario?: boolean;
   readonly label: string;
   readonly ownerCount: number;
@@ -40,12 +41,15 @@ interface TaxYearAllowancesProps {
 
 // Current UK tax-year ISA and pension allowance standing across the
 // household's owners: exact 6 April to 5 April window with days left,
-// optional stale-Portfolio caution when linked actuals lag the latest
-// month end, per-owner wrapper rows with AllowanceBar, self-proving
-// breakdowns, per-account source/warning details, and concise notes.
+// optional stale-Portfolio warning when linked actuals lag the latest
+// month end, per-owner wrapper rows with AllowanceBar and self-proving
+// breakdowns, and—in full mode—per-account source/warning details and
+// concise notes. Compact mode omits per-account rows and footer notes
+// and links to /accounts#allowances for the full breakdown.
 export function TaxYearAllowances({
   allowances,
   id,
+  isCompact = false,
   isInScenario = false,
   label,
   ownerCount,
@@ -61,20 +65,12 @@ export function TaxYearAllowances({
     (wrapper) => wrapper.kind === "tax-deferred",
   );
   const isShowingStaleCaution = isStale && hasLinked && freshness !== null;
+  const actions = actionsOf(isCompact, hasPortfolio);
   const groups = groupByOwner(wrappers);
 
   return (
     <SectionCard
-      {...(!hasPortfolio && {
-        actions: (
-          <Link
-            className={buttonVariants({ size: "sm", variant: "outline" })}
-            href={portfolioScreen.href}
-          >
-            Upload on Portfolio
-          </Link>
-        ),
-      })}
+      {...(actions !== undefined && { actions })}
       caption={captionOf(taxYear)}
       {...(id !== undefined && { id })}
       label={label}
@@ -82,19 +78,7 @@ export function TaxYearAllowances({
     >
       <CardContent className="grid gap-4">
         {isShowingStaleCaution && (
-          <Caution
-            action={
-              <Link
-                className={buttonVariants({ size: "sm", variant: "outline" })}
-                href={portfolioScreen.href}
-              >
-                Open Portfolio
-              </Link>
-            }
-            title="Portfolio file is behind the latest month end"
-          >
-            {staleMessageOf(freshness)}
-          </Caution>
+          <StaleNotice freshness={freshness} isCompact={isCompact} />
         )}
         {ownerCount > 1 ? (
           <div className="grid gap-5">
@@ -110,35 +94,40 @@ export function TaxYearAllowances({
                   <h3 className="label text-muted-foreground" id={headingId}>
                     {group.ownerName}
                   </h3>
-                  <WrapperList wrappers={group.wrappers} />
+                  <WrapperList
+                    isCompact={isCompact}
+                    wrappers={group.wrappers}
+                  />
                 </div>
               );
             })}
           </div>
         ) : (
-          <WrapperList wrappers={wrappers} />
+          <WrapperList isCompact={isCompact} wrappers={wrappers} />
         )}
-        <div className="grid gap-2">
-          <Note>{methodNoteOf(hasLinked, hasPortfolio)}</Note>
-          {hasPension && (
-            <Note>
-              Pension figures are gross: salary sacrifice, employer
-              contributions and basic-rate relief all count toward the
-              allowance. Unused allowance carried forward from earlier tax years
-              is not included.
-            </Note>
-          )}
-          {hasLinked && freshness !== null && !isShowingStaleCaution && (
-            <Note>{freshnessLineOf(freshness)}</Note>
-          )}
-          {isInScenario && hasLinked && (
-            <Note>
-              Paid-in figures come from the household&apos;s portfolio file;
-              what is planned to 5 April and any tapered limit follow this
-              scenario.
-            </Note>
-          )}
-        </div>
+        {!isCompact && (
+          <div className="grid gap-2">
+            <Note>{methodNoteOf(hasLinked, hasPortfolio)}</Note>
+            {hasPension && (
+              <Note>
+                Pension figures are gross: salary sacrifice, employer
+                contributions and basic-rate relief all count toward the
+                allowance. Unused allowance carried forward from earlier tax
+                years is not included.
+              </Note>
+            )}
+            {hasLinked && freshness !== null && !isShowingStaleCaution && (
+              <Note>{freshnessLineOf(freshness)}</Note>
+            )}
+            {isInScenario && hasLinked && (
+              <Note>
+                Paid-in figures come from the household&apos;s portfolio file;
+                what is planned to 5 April and any tapered limit follow this
+                scenario.
+              </Note>
+            )}
+          </div>
+        )}
       </CardContent>
     </SectionCard>
   );
@@ -183,6 +172,33 @@ function AccountSubRows({
         </div>
       ))}
     </>
+  );
+}
+
+function actionsOf(
+  isCompact: boolean,
+  hasPortfolio: boolean,
+): JSX.Element | undefined {
+  if (isCompact) {
+    return (
+      <Link
+        className={buttonVariants({ size: "sm", variant: "outline" })}
+        href={{ hash: "allowances", pathname: accountsAndAssets.href }}
+      >
+        Full breakdown
+      </Link>
+    );
+  }
+  if (hasPortfolio) {
+    return undefined;
+  }
+  return (
+    <Link
+      className={buttonVariants({ size: "sm", variant: "outline" })}
+      href={portfolioScreen.href}
+    >
+      Upload on Portfolio
+    </Link>
   );
 }
 
@@ -248,6 +264,12 @@ function captionOf({
   return `${label} tax year · ${formatDay(starts)} to ${formatDay(ends)} · ${tail}`;
 }
 
+function compactStaleMessageOf(freshness: PortfolioFreshness): string {
+  return freshness.latestTransactionDate === null
+    ? `Portfolio file is behind the latest month end (saved ${formatDay(freshness.savedOn)}).`
+    : `Portfolio file is behind the latest month end — deposits since ${formatDay(freshness.latestTransactionDate)} are not counted.`;
+}
+
 function formatAmount(value: number): string {
   return value > 0 && value < 0.5
     ? formatCurrency(value, "GBP")
@@ -300,6 +322,41 @@ function staleMessageOf(freshness: PortfolioFreshness): string {
   return freshness.latestTransactionDate === null
     ? `Saved ${formatDay(freshness.savedOn)}. Update the file on Portfolio before acting on what is left.`
     : `Deposits since ${formatDay(freshness.latestTransactionDate)} are not counted below. Update the file on Portfolio before acting on what is left.`;
+}
+
+function StaleNotice({
+  freshness,
+  isCompact,
+}: {
+  readonly freshness: PortfolioFreshness;
+  readonly isCompact: boolean;
+}): JSX.Element {
+  if (isCompact) {
+    return (
+      <p className="flex items-start gap-1.5 text-xs text-caution">
+        <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <span className="min-w-0 wrap-anywhere">
+          <span className="sr-only">Caution:</span>{" "}
+          {compactStaleMessageOf(freshness)}
+        </span>
+      </p>
+    );
+  }
+  return (
+    <Caution
+      action={
+        <Link
+          className={buttonVariants({ size: "sm", variant: "outline" })}
+          href={portfolioScreen.href}
+        >
+          Open Portfolio
+        </Link>
+      }
+      title="Portfolio file is behind the latest month end"
+    >
+      {staleMessageOf(freshness)}
+    </Caution>
+  );
 }
 
 function statusOf(wrapper: WrapperAllowance): {
@@ -409,8 +466,10 @@ function WarningLines({
 }
 
 function WrapperList({
+  isCompact,
   wrappers,
 }: {
+  readonly isCompact: boolean;
   readonly wrappers: readonly WrapperAllowance[];
 }): JSX.Element {
   return (
@@ -457,7 +516,7 @@ function WrapperList({
               used={wrapper.used}
             />
             <BreakdownLine wrapper={wrapper} />
-            <AccountSubRows accounts={wrapper.accounts} />
+            {!isCompact && <AccountSubRows accounts={wrapper.accounts} />}
           </li>
         );
       })}

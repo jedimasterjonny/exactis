@@ -47,7 +47,8 @@ Identity-Aware Proxy.
   since the close before, as a waterfall, where the invested balances landed
   among the futures of the oldest close in the year before that can be read,
   that reading kept month after month as the plan's track record beside how
-  retirement has moved, and the cash each account holds uninvested, from the
+  retirement has moved, a compact summary of the current tax-year ISA and
+  pension allowances, and the cash each account holds uninvested, from the
   stored `.portfolio` file, to invest.
 - Cogitator — what to buy and sell next in an account, towards that target
   allocation, with trade handoff links into Portfolio to record each recommended

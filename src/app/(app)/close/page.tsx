@@ -3,8 +3,11 @@ import type { JSX } from "react";
 
 import type { Household } from "@/data/household";
 import type { Month } from "@/data/schedule";
+import type { TaxYearAllowances } from "@/lib/allowances";
 
 import { isDue } from "@/data/progress";
+import { laidOut } from "@/engine/projection";
+import { portfolioAllowanceInputs, taxYearAllowances } from "@/lib/allowances";
 import { closingOn, today } from "@/lib/months";
 import { monthEnd } from "@/lib/nav";
 import { portfolioBalancesFor } from "@/lib/portfolio-balances";
@@ -56,8 +59,10 @@ export default async function Close({
     owned === null
       ? undefined
       : portfolioBalancesFor(household.accounts, owned.feed);
+  const allowances = isComparing ? allowancesOf(household, owned, day) : null;
   return (
     <CloseScreen
+      allowances={allowances}
       closes={since === null ? null : getClosesBack()}
       household={household}
       isInScenario={opened !== null}
@@ -69,6 +74,34 @@ export default async function Close({
       today={day}
     />
   );
+}
+
+// Current UK tax-year ISA and pension allowances for the closed
+// month-end view, laid out first so conditional retirement and active
+// salary lines match the projection. Skips laidOut when no owned ISA
+// or pension wrapper exists.
+function allowancesOf(
+  household: Household,
+  owned: Awaited<ReturnType<typeof getPortfolioFeed>>,
+  day: string,
+): null | TaxYearAllowances {
+  const hasWrappers = household.accounts.some(
+    ({ kind, owner }) =>
+      owner !== undefined && (kind === "tax-free" || kind === "tax-deferred"),
+  );
+  if (!hasWrappers) {
+    return null;
+  }
+  const { plan, schedule } = laidOut(
+    household.accounts,
+    household.schedule,
+    household.plan,
+  );
+  return taxYearAllowances(household.accounts, schedule, {
+    inputs: portfolioAllowanceInputs(household.accounts, owned, day),
+    plan,
+    today: day,
+  });
 }
 
 // Summarizes the household's owned portfolio file for the month cut

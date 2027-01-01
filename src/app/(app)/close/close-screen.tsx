@@ -11,6 +11,7 @@ import type { Plan } from "@/data/plan";
 import type { KeptPoint } from "@/data/progress";
 import type { Month } from "@/data/schedule";
 import type { Targets } from "@/data/targets";
+import type { TaxYearAllowances as TaxYearAllowancesData } from "@/lib/allowances";
 import type { Answer } from "@/lib/answer";
 import type { KeptClose, Landed, Passed } from "@/lib/landed";
 import type { Group, Moved, RateSource, Standing } from "@/lib/moved";
@@ -29,6 +30,7 @@ import { EmptyState } from "@/components/app/molecules/empty-state";
 import { MonthEnd } from "@/components/app/organisms/month-end";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { SourcePulls } from "@/components/app/organisms/source-pulls";
+import { TaxYearAllowances } from "@/components/app/organisms/tax-year-allowances";
 import {
   TrackRecord,
   TrackRecordPending,
@@ -114,6 +116,7 @@ const tabs: readonly (readonly RateSource[])[] = [
 ];
 
 interface CloseScreenProps {
+  readonly allowances?: null | TaxYearAllowancesData;
   readonly closes: null | Promise<readonly KeptClose[]>;
   readonly household: Household;
   readonly isInScenario: boolean;
@@ -209,6 +212,7 @@ interface Stood {
 // are given rather than read, as the household and the close before the
 // latest are.
 export function CloseScreen({
+  allowances = null,
   closes,
   household,
   isInScenario,
@@ -315,6 +319,11 @@ export function CloseScreen({
             {noted}
           </CardContent>
         </SectionCard>
+        <AllowancesCard
+          allowances={allowances}
+          label={subsectionLabel(monthEnd, 2)}
+          ownerCount={household.owners.length}
+        />
       </Screen>
     );
   }
@@ -421,7 +430,17 @@ export function CloseScreen({
           />
         </Suspense>
       )}
-      <Trades month={due} moved={moved} portfolio={portfolio} />
+      <AllowancesCard
+        allowances={allowances}
+        label={subsectionLabel(monthEnd, 5)}
+        ownerCount={household.owners.length}
+      />
+      <Trades
+        label={tradesLabelOf(allowances)}
+        month={due}
+        moved={moved}
+        portfolio={portfolio}
+      />
     </Screen>
   );
 }
@@ -435,6 +454,28 @@ function aboveOf(share: number): string {
   return share === 1
     ? "Above every one of the futures"
     : `Above ${formatWholePercent(share)} of the futures`;
+}
+
+function AllowancesCard({
+  allowances,
+  label,
+  ownerCount,
+}: {
+  readonly allowances: null | TaxYearAllowancesData;
+  readonly label: string;
+  readonly ownerCount: number;
+}): JSX.Element | null {
+  if (allowances === null) {
+    return null;
+  }
+  return (
+    <TaxYearAllowances
+      allowances={allowances}
+      isCompact
+      label={label}
+      ownerCount={ownerCount}
+    />
+  );
 }
 
 // The caption of what moved: since the close it compares with, and,
@@ -1161,10 +1202,12 @@ function TrackRecordSince({
 // unsynced; and once fresh and synced, offers each listed securities
 // account's uninvested cash or what the plan paid in.
 function Trades({
+  label,
   month,
   moved,
   portfolio,
 }: {
+  readonly label: string;
   readonly month: Month;
   readonly moved: Moved;
   readonly portfolio: ClosePortfolio | null;
@@ -1194,7 +1237,7 @@ function Trades({
           </Link>
         </>
       }
-      label={subsectionLabel(monthEnd, 5)}
+      label={label}
       title="Trades"
     >
       <CardContent className="grid gap-4">
@@ -1203,6 +1246,10 @@ function Trades({
       </CardContent>
     </SectionCard>
   );
+}
+
+function tradesLabelOf(allowances: null | TaxYearAllowancesData): string {
+  return subsectionLabel(monthEnd, allowances === null ? 5 : 6);
 }
 
 // The primary action and status detail for the Trades card across all

@@ -1459,6 +1459,167 @@ describe("Close", () => {
     expect(getClosesBack).not.toHaveBeenCalled();
     expect(getPortfolioFeed).not.toHaveBeenCalled();
   });
+
+  it("shows compact tax-year allowances with Portfolio inflows at Sect. VII.v and shifts Trades to Sect. VII.vi", async () => {
+    const base = householdOf(syncedKept);
+    const linkedResolved: Household = {
+      ...base,
+      accounts: base.accounts.map((account) =>
+        account.kind === "tax-free"
+          ? { ...account, portfolio: "Northstar ISA" }
+          : account,
+      ),
+    };
+
+    await renderClose({
+      portfolio: feedOf({
+        accounts: {
+          cash: [
+            {
+              balance: 0,
+              balanceGbp: 0,
+              currency: "GBP",
+              id: "cash-isa",
+              inflows: [{ amountGbp: 9000, currency: "GBP", on: "2026-05-10" }],
+              isRetired: false,
+              lastTransactionDate: "2026-08-20",
+              name: "Northstar ISA Cash",
+              referencedBy: ["Northstar ISA"],
+            },
+          ],
+          securities: [
+            {
+              foreignCurrencies: [],
+              hasUncurrenciedHoldings: false,
+              holdingsCount: 1,
+              id: "port-isa",
+              isRetired: false,
+              lastTransactionDate: "2026-08-20",
+              marketValueGbp: 100_000,
+              name: "Northstar ISA",
+              noFxCurrencies: [],
+              oldestQuoteDate: "2026-08-25",
+              referenceCash: {
+                balance: 0,
+                balanceGbp: 0,
+                currency: "GBP",
+                id: "cash-isa",
+                isRetired: false,
+                isShared: false,
+                lastTransactionDate: "2026-08-20",
+                name: "Northstar ISA Cash",
+              },
+              unpricedCount: 0,
+            },
+          ],
+        },
+      }),
+      resolved: linkedResolved,
+    });
+
+    const card = screen.getByRole("region", { name: "Tax-year allowances" });
+    expect(within(card).getByText("Sect. VII.v")).toHaveClass("label");
+    expect(
+      within(card).getByRole("link", { name: "Full breakdown" }),
+    ).toHaveAttribute("href", "/accounts#allowances");
+    expect(
+      within(card)
+        .getAllByRole("paragraph")
+        .some((line) => line.textContent.includes("£9,000 paid in")),
+    ).toBe(true);
+    expect(
+      within(screen.getByRole("region", { name: "Trades" })).getByText(
+        "Sect. VII.vi",
+      ),
+    ).toHaveClass("label");
+  });
+
+  it("shows compact tax-year allowances at Sect. VII.ii on a first close with nothing to compare with", async () => {
+    await renderClose({ portfolio: null, since: null });
+
+    const card = screen.getByRole("region", { name: "Tax-year allowances" });
+    expect(within(card).getByText("Sect. VII.ii")).toHaveClass("label");
+    expect(
+      within(card).getByRole("link", { name: "Full breakdown" }),
+    ).toHaveAttribute("href", "/accounts#allowances");
+  });
+
+  it("omits tax-year allowances and keeps Trades at Sect. VII.v when the household holds no ISA or pension wrappers", async () => {
+    const base = householdOf(syncedKept);
+    const cashOnly = resolvedOf({
+      accounts: base.accounts.filter(
+        ({ kind }) => kind !== "tax-free" && kind !== "tax-deferred",
+      ),
+    });
+
+    await renderClose({ portfolio: null, resolved: cashOnly });
+
+    expect(
+      screen.queryByRole("region", { name: "Tax-year allowances" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Trades" })).getByText(
+        "Sect. VII.v",
+      ),
+    ).toHaveClass("label");
+  });
+
+  it("omits tax-year allowances on the open worksheet and when updating a closed month", async () => {
+    const { unmount } = await renderClose({
+      day: "2026-10-04",
+      portfolio: null,
+    });
+    expect(
+      screen.queryByRole("region", { name: "Tax-year allowances" }),
+    ).not.toBeInTheDocument();
+
+    unmount();
+    await renderClose({ address: { update: "" }, portfolio: null });
+    expect(
+      screen.queryByRole("region", { name: "Tax-year allowances" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lays out conditional retirement before projecting remaining tax-year allowances on Month end", async () => {
+    const retiredConditionally = householdOf({
+      ...syncedKept,
+      accounts: syncedKept.accounts.map((account) => {
+        if (account.id === 6) {
+          return {
+            balance: account.balance,
+            growth: account.growth,
+            id: account.id,
+            kind: "tax-deferred",
+            name: account.name,
+            owner: 1,
+          };
+        }
+        if (account.id === 2) {
+          return { ...account, contribution: { cap: null, kind: "spare" } };
+        }
+        if (account.id === 3) {
+          return { ...account, balance: 0 };
+        }
+        return account;
+      }),
+      owners: syncedKept.owners.map((owner) => ({
+        ...owner,
+        retirement: [{ measure: "worth", of: "pounds", times: 1 }],
+      })),
+    });
+
+    await renderClose({ portfolio: null, resolved: retiredConditionally });
+
+    const card = screen.getByRole("region", { name: "Tax-year allowances" });
+    expect(
+      within(card)
+        .getAllByRole("paragraph")
+        .map((line) => line.textContent),
+    ).toStrictEqual([
+      "Nothing estimated so far · £20,000 left of £20,000",
+      "Nothing estimated so far · £60,000 left of £60,000",
+    ]);
+  });
 });
 
 describe("Where the invested balances landed", () => {
