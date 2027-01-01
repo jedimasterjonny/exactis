@@ -33,9 +33,16 @@ import { ageOf, markersHeld } from "@/data/milestones";
 import { ageIn, endYear } from "@/data/plan";
 import { markersIn, reachedIn, yearsIn } from "@/engine/futures";
 import { axisOf } from "@/lib/axis";
+import {
+  axisWidth,
+  defaultMargin,
+  gbpYAxisProps,
+  ringedDot,
+  yearXAxisProps,
+} from "@/lib/chart";
 import { formatCount } from "@/lib/count";
 import { listed } from "@/lib/list";
-import { formatAxisGbp, formatGbp, formatWholePercent } from "@/lib/money";
+import { formatGbp, formatWholePercent } from "@/lib/money";
 import { chance, subsectionLabel } from "@/lib/nav";
 
 interface FanTooltipProps {
@@ -52,12 +59,6 @@ interface FuturesFanProps {
   readonly milestones: readonly Milestone[];
   readonly plan: Plan;
 }
-
-// The width the pounds' axis takes, held rather than measured, as the
-// dashboard's chart holds its own and for the same reason: measured,
-// recharts drops it back to its own 60px whenever it renders afresh,
-// which here is on every slice of the run landing.
-const axisWidth = 57;
 
 // What the card draws, said beneath its title from the first paint.
 const caption =
@@ -228,26 +229,13 @@ export function FuturesFan({
               <ComposedChart
                 aria-describedby={describedBy}
                 data={years}
-                margin={{ bottom: 0, left: 0, right: 12, top: 8 }}
+                margin={defaultMargin}
                 syncId={syncId}
                 title="What the futures are worth as each year opens"
               >
                 <CartesianGrid vertical={false} />
-                <XAxis
-                  axisLine={false}
-                  dataKey="year"
-                  minTickGap={40}
-                  tickLine={false}
-                  tickMargin={8}
-                />
-                <YAxis
-                  axisLine={false}
-                  domain={axis.domain}
-                  tickFormatter={formatAxisGbp}
-                  tickLine={false}
-                  ticks={axis.ticks}
-                  width={axisWidth}
-                />
+                <XAxis {...yearXAxisProps} />
+                <YAxis {...gbpYAxisProps(axis)} />
                 <ChartTooltip
                   content={(props) => (
                     <FanTooltip
@@ -278,7 +266,7 @@ export function FuturesFan({
                   type="monotone"
                 />
                 <Line
-                  activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                  activeDot={ringedDot}
                   dataKey="middle"
                   dot={false}
                   isAnimationActive={false}
@@ -329,17 +317,11 @@ export function FuturesFan({
               <ComposedChart
                 accessibilityLayer={false}
                 data={shares}
-                margin={{ bottom: 0, left: 0, right: 12, top: 8 }}
+                margin={defaultMargin}
                 syncId={syncId}
               >
                 <CartesianGrid vertical={false} />
-                <XAxis
-                  axisLine={false}
-                  dataKey="year"
-                  minTickGap={40}
-                  tickLine={false}
-                  tickMargin={8}
-                />
+                <XAxis {...yearXAxisProps} />
                 <YAxis
                   axisLine={false}
                   domain={[0, 1]}
@@ -350,7 +332,7 @@ export function FuturesFan({
                 />
                 <ChartTooltip content={() => null} />
                 <Area
-                  activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                  activeDot={ringedDot}
                   dataKey="share"
                   fill="currentColor"
                   fillOpacity={0.1}

@@ -21,6 +21,7 @@ import { ChartTip } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { ageIn, endAge, yearAt } from "@/data/plan";
 import { bondsAt } from "@/data/rates";
+import { hollowInkDot } from "@/lib/chart";
 import { formatPercent, formatWholePercent } from "@/lib/money";
 
 interface GlideChartProps {
@@ -146,11 +147,8 @@ export function GlideChart({
           .filter(({ age }) => age >= from && age <= to)
           .map(({ age, bonds }) => (
             <ReferenceDot
-              fill="var(--card)"
               key={age}
-              r={4}
-              stroke="var(--foreground)"
-              strokeWidth={2}
+              {...hollowInkDot}
               x={age}
               y={bonds}
               zIndex={700}

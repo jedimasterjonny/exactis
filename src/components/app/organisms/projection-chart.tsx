@@ -45,9 +45,16 @@ import {
   worthsIn,
 } from "@/engine/projection";
 import { axisOf } from "@/lib/axis";
-import { balanceNames } from "@/lib/balances";
+import { balanceColors, balanceNames } from "@/lib/balances";
+import {
+  defaultMargin,
+  gbpYAxisProps,
+  ringedDot,
+  solidInkDot,
+  yearXAxisProps,
+} from "@/lib/chart";
 import { listed } from "@/lib/list";
-import { formatAxisGbp, formatGbp } from "@/lib/money";
+import { formatGbp } from "@/lib/money";
 import { accountsAndAssets } from "@/lib/nav";
 
 // The household a scenario is set against: its accounts, its owners and
@@ -154,22 +161,26 @@ type Total = (point: ProjectionPoint) => null | number;
 // The pensions are held by a name of their own too, since the key draws
 // what is locked of them in their hue.
 const pensions: Family = {
-  hues: ["var(--chart-2)"],
+  hues: [balanceColors.deferred],
   kinds: ["tax-deferred"],
   name: balanceNames.deferred,
 };
 const families: readonly Family[] = [
   pensions,
-  { hues: ["var(--chart-1)"], kinds: ["tax-free"], name: balanceNames.free },
-  { hues: ["var(--chart-6)"], kinds: ["taxable"], name: balanceNames.taxable },
-  { hues: ["var(--chart-4)"], kinds: ["cash"], name: balanceNames.cash },
+  { hues: [balanceColors.free], kinds: ["tax-free"], name: balanceNames.free },
   {
-    hues: ["var(--chart-3)"],
+    hues: [balanceColors.taxable],
+    kinds: ["taxable"],
+    name: balanceNames.taxable,
+  },
+  { hues: [balanceColors.cash], kinds: ["cash"], name: balanceNames.cash },
+  {
+    hues: [balanceColors.assets],
     kinds: ["house", "car", "real-asset"],
     name: balanceNames.assets,
   },
   {
-    hues: ["var(--chart-5)", "var(--chart-5-2)", "var(--chart-5-3)"],
+    hues: [balanceColors.loans, balanceColors.unsecured, "var(--chart-5-3)"],
     kinds: ["debt"],
     name: "Debts",
   },
@@ -189,15 +200,6 @@ const basisNames: Record<Basis, string> = {
 // is held, since a box held to one lets its rows spill past a floor of
 // its own rather than growing.
 const boxSize = "min-h-108 sm:min-h-120";
-
-// The width the pounds' axis takes, held rather than measured. The
-// widest label it writes, "−£2.55m", is 49px in the tick's face, and
-// recharts sets a label 8px clear of the plot. Measured, the axis cost
-// every column two more draws whenever the axis was drawn again, which
-// is on every age dragged and every basis switched: recharts registers
-// the axis afresh each time it renders, and registering it afresh drops
-// the width it measured back to its own 60px until it measures again.
-const axisWidth = 57;
 
 // The dashboard's chart: the accounts the plan holds or owes, projected
 // a year at a time and each drawn on its own, what it holds stacked up
@@ -410,7 +412,7 @@ export function ProjectionChart({
             aria-describedby={describedBy}
             data={points}
             key={drawable}
-            margin={{ bottom: 0, left: 0, right: 12, top: 8 }}
+            margin={defaultMargin}
             stackOffset="sign"
             title="What the plan holds and owes as each year opens"
           >
@@ -440,21 +442,8 @@ export function ProjectionChart({
               </defs>
             )}
             <CartesianGrid vertical={false} />
-            <XAxis
-              axisLine={false}
-              dataKey="year"
-              minTickGap={40}
-              tickLine={false}
-              tickMargin={8}
-            />
-            <YAxis
-              axisLine={false}
-              domain={scale.domain}
-              tickFormatter={formatAxisGbp}
-              tickLine={false}
-              ticks={scale.ticks}
-              width={axisWidth}
-            />
+            <XAxis {...yearXAxisProps} />
+            <YAxis {...gbpYAxisProps(scale)} />
             <ChartTooltip
               content={(props) => (
                 <ProjectionTooltip
@@ -471,7 +460,7 @@ export function ProjectionChart({
             {series.map((line) =>
               mark === "area" ? (
                 <Area
-                  activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                  activeDot={ringedDot}
                   dataKey={line.areaAt}
                   dot={false}
                   fill={`url(#${washOf(line.key)})`}
@@ -543,10 +532,7 @@ export function ProjectionChart({
             ))}
             {chosen !== undefined && (
               <ReferenceDot
-                fill="var(--foreground)"
-                r={4}
-                stroke="var(--card)"
-                strokeWidth={2}
+                {...solidInkDot}
                 x={chosen.year}
                 y={totalIn(chosen, series)}
               />

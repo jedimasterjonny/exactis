@@ -1,5 +1,11 @@
 import { getNiceTickValues } from "recharts";
 
+// The pounds a chart's axis spans and the ticks it marks.
+export interface Axis {
+  readonly domain: [number, number];
+  readonly ticks: number[];
+}
+
 // The pounds a chart's axis spans and the ticks it marks, for a plot
 // reaching down to the bottom given, nothing or below it, and up to the
 // top given, nothing or above it. Above nothing they are the ticks
@@ -10,10 +16,7 @@ import { getNiceTickValues } from "recharts";
 // the axis down to minus £2m and gave a quarter of the plot to
 // nothing. The step is set by the deeper of the two sides, so a plot
 // below nothing alone is marked as one above nothing alone would be.
-export function axisOf(
-  bottom: number,
-  top: number,
-): { readonly domain: [number, number]; readonly ticks: number[] } {
+export function axisOf(bottom: number, top: number): Axis {
   const nice = getNiceTickValues(
     [0, Math.max(top, -bottom)],
     5,

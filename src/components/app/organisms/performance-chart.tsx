@@ -23,12 +23,8 @@ import {
 } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { axisOf } from "@/lib/axis";
-import {
-  formatAxisGbp,
-  formatGbp,
-  formatSignedGbp,
-  formatSignedPercent,
-} from "@/lib/money";
+import { defaultMargin, gbpYAxisProps } from "@/lib/chart";
+import { formatGbp, formatSignedGbp, formatSignedPercent } from "@/lib/money";
 import { atOf, formatDay, formatMonthShort, labelOf } from "@/lib/months";
 
 interface PerformanceChartProps {
@@ -43,10 +39,6 @@ interface Row extends PerformancePoint {
 }
 
 type RowTooltipProps = TooltipContentProps & { readonly rows: readonly Row[] };
-
-// Held axis width matching ProgressChart and ProjectionChart so
-// recharts does not jump between measured and default widths.
-const axisWidth = 57;
 
 // Monthly portfolio value against cumulative net amount invested:
 // portfolio value drawn first as a solid petrol line over a soft
@@ -105,7 +97,7 @@ export function PerformanceChart({
           <ComposedChart
             aria-describedby={describedBy}
             data={rows}
-            margin={{ bottom: 0, left: 0, right: 12, top: 8 }}
+            margin={defaultMargin}
             title="Monthly amount invested against total portfolio value"
           >
             <defs>
@@ -134,14 +126,7 @@ export function PerformanceChart({
               ticks={(isByYear ? januaries : rows).map(({ at }) => at)}
               type="number"
             />
-            <YAxis
-              axisLine={false}
-              domain={axis.domain}
-              tickFormatter={formatAxisGbp}
-              tickLine={false}
-              ticks={axis.ticks}
-              width={axisWidth}
-            />
+            <YAxis {...gbpYAxisProps(axis)} />
             <ChartTooltip
               content={(props) => <PerformanceTooltip {...props} rows={rows} />}
             />

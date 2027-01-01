@@ -34,7 +34,8 @@ import {
   balanceNames,
   formatBalance,
 } from "@/lib/balances";
-import { formatAxisGbp, formatGbp } from "@/lib/money";
+import { defaultMargin, gbpYAxisProps, solidInkDot } from "@/lib/chart";
+import { formatGbp } from "@/lib/money";
 import {
   atOf,
   formatMonthShort,
@@ -73,10 +74,6 @@ type Row =
     };
 
 type RowTooltipProps = TooltipContentProps & { readonly rows: readonly Row[] };
-
-// The width the pounds' axis takes, held rather than measured, as the
-// dashboard's chart and the fan hold theirs.
-const axisWidth = 57;
 
 // The plot's box, as the fan's: three times as wide as it is tall, down
 // to a floor, held to the card's width. The chart fills the box as the
@@ -123,14 +120,6 @@ const series = balances.map((key) => ({
 
 const worthAt = (row: Row): null | number =>
   row.state === "planned" ? null : netWorthOf(row.point);
-
-// The dot the crosshair draws on net worth, kept or planned.
-const worthDot = {
-  fill: "var(--foreground)",
-  r: 4,
-  stroke: "var(--card)",
-  strokeWidth: 2,
-};
 
 // The points laid month by month: what is held stacked up from nothing,
 // the pensions first, then the ISAs, the GIAs and the cash, then the
@@ -196,7 +185,7 @@ export function ProgressChart({
             <ComposedChart
               aria-describedby={describedBy}
               data={rows}
-              margin={{ bottom: 0, left: 0, right: 12, top: 8 }}
+              margin={defaultMargin}
               stackOffset="sign"
               title={
                 isPlanned
@@ -239,14 +228,7 @@ export function ProgressChart({
                 ticks={(isByYear ? januaries : rows).map(({ at }) => at)}
                 type="number"
               />
-              <YAxis
-                axisLine={false}
-                domain={axis.domain}
-                tickFormatter={formatAxisGbp}
-                tickLine={false}
-                ticks={axis.ticks}
-                width={axisWidth}
-              />
+              <YAxis {...gbpYAxisProps(axis)} />
               <ChartTooltip
                 content={(props) => <RowTooltip {...props} rows={rows} />}
               />
@@ -264,7 +246,7 @@ export function ProgressChart({
                 />
               ))}
               <Line
-                activeDot={worthDot}
+                activeDot={solidInkDot}
                 dataKey={worthAt}
                 dot={false}
                 isAnimationActive={false}
@@ -285,7 +267,7 @@ export function ProgressChart({
                     x={atOf(latest.month)}
                   />
                   <Line
-                    activeDot={worthDot}
+                    activeDot={solidInkDot}
                     dataKey="plan"
                     dot={false}
                     isAnimationActive={false}
