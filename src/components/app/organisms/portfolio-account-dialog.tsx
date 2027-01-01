@@ -24,6 +24,13 @@ import { withSyncNote } from "@/data/portfolio";
 import { useSender } from "@/hooks/use-sender";
 import { counted } from "@/lib/count";
 import { listed } from "@/lib/list";
+import {
+  cashAccountLabelOf,
+  currencyOptionsOf,
+  defaultCurrencyOf,
+  editSuccessToast,
+  usedByTransactionsNote,
+} from "@/lib/portfolio-dialogs";
 
 export type AccountKind = "cash" | "securities";
 
@@ -51,8 +58,6 @@ const accountKindOptions: readonly Option<AccountKind>[] = [
   { label: "Cash account", value: "cash" },
 ];
 
-const currencies = ["GBP", "USD", "EUR"] as const;
-
 // The dialog for adding or editing a securities or cash account in the
 // household's stored .portfolio file. In create mode the user may switch
 // between securities and cash accounts; in edit mode kind and cash
@@ -76,7 +81,7 @@ export function PortfolioAccountDialog({
   const initialCurrencyCode =
     editing?.kind === "cash"
       ? editing.account.currency
-      : initialCurrency(defaultCurrency);
+      : defaultCurrencyOf(defaultCurrency);
   const initialRefId =
     editing?.kind === "securities"
       ? (editing.account.referenceAccountId ?? "")
@@ -92,16 +97,14 @@ export function PortfolioAccountDialog({
   );
   const { isSending, send } = useSender();
 
-  const currencyOptions = currencyOptionsOf(currency);
+  const currencyOptions = currencyOptionsOf({ current: currency });
   const selectableCash = cashAccounts.filter(
     (account) => !account.isRetired || account.id === initialRefId,
   );
   const referenceOptions: readonly Option<string>[] = [
     { label: "None", value: "" },
     ...selectableCash.map((account) => ({
-      label: account.isRetired
-        ? `${account.name} (${account.currency}, retired)`
-        : `${account.name} (${account.currency})`,
+      label: cashAccountLabelOf(account),
       value: account.id,
     })),
   ];
@@ -155,6 +158,7 @@ export function PortfolioAccountDialog({
           editSuccessToast({
             isInitiallyRetired,
             isRetired,
+            kind: "account",
             name: draft.name,
             syncWarning: result.syncWarning,
           }),
@@ -265,13 +269,6 @@ export function PortfolioAccountDialog({
   );
 }
 
-function currencyOptionsOf(current: string): readonly Option<string>[] {
-  const codes = currencies.some((code) => code === current)
-    ? [...currencies]
-    : [...currencies, current];
-  return codes.map((code) => ({ label: code, value: code }));
-}
-
 function deleteLockNoteOf(
   editing: EditingPortfolioAccount,
   securitiesAccounts: readonly SecuritiesAccount[],
@@ -288,44 +285,5 @@ function deleteLockNoteOf(
       return `Referenced by ${listed.format(referencingNames)} — unlink first to delete, or retire it instead`;
     }
   }
-  return txCount > 0
-    ? `Used by ${counted(txCount, "transaction")} — retire it instead`
-    : undefined;
-}
-
-function editSuccessToast({
-  isInitiallyRetired,
-  isRetired,
-  name,
-  syncWarning,
-}: {
-  readonly isInitiallyRetired: boolean;
-  readonly isRetired: boolean;
-  readonly name: string;
-  readonly syncWarning: string | undefined;
-}): { readonly description: string; readonly title: string } {
-  if (!isInitiallyRetired && isRetired) {
-    return {
-      description: withSyncNote(`${name} marked as retired`, syncWarning),
-      title: "Account retired",
-    };
-  }
-  if (isInitiallyRetired && !isRetired) {
-    return {
-      description: withSyncNote(
-        `${name} restored to active accounts`,
-        syncWarning,
-      ),
-      title: "Account restored",
-    };
-  }
-  return {
-    description: withSyncNote(`${name} updated`, syncWarning),
-    title: "Account saved",
-  };
-}
-
-// The file's base currency when the dialog offers it, or GBP otherwise.
-function initialCurrency(currency: string): string {
-  return currencies.find((code) => code === currency) ?? "GBP";
+  return txCount > 0 ? usedByTransactionsNote(txCount) : undefined;
 }

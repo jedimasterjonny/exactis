@@ -42,6 +42,12 @@ import {
 import { useSender } from "@/hooks/use-sender";
 import { formatCurrency, formatGbp, formatPrice } from "@/lib/money";
 import { formatDay } from "@/lib/months";
+import {
+  cashAccountLabelOf,
+  currencyOptionsOf,
+  defaultCurrencyOf,
+  isPositiveScaled,
+} from "@/lib/portfolio-dialogs";
 
 export type PortfolioTransactionDraft = Partial<TransactionFormValues>;
 
@@ -105,8 +111,6 @@ interface TypeSpec {
   readonly hasShares: boolean;
   readonly isAmountOptional: boolean;
 }
-
-const deliveryCurrencies = ["GBP", "USD", "EUR"] as const;
 
 // The dialog for adding or editing any of Portfolio Performance's fifteen
 // transaction types in the household's stored .portfolio file. In edit
@@ -258,10 +262,10 @@ export function PortfolioTransactionDialog({
     selectableHoldings,
     "No securities",
   );
-  const deliveryCurrencyOptions = deliveryCurrencyOptionsOf(
-    deliveryCurrency,
-    transaction?.currency,
-  );
+  const deliveryCurrencyOptions = currencyOptionsOf({
+    current: deliveryCurrency,
+    preserved: transaction?.currency,
+  });
   const securitySelectOptions = withEmptyPlaceholder(
     baseSecurityOptions,
     resolvedSecurity.id,
@@ -1129,9 +1133,7 @@ function cashAccountOptionsOf(
   return accounts.length === 0
     ? [{ label: "No cash accounts", value: "" }]
     : accounts.map((account) => ({
-        label: account.isRetired
-          ? `${account.name} (${account.currency}, retired)`
-          : `${account.name} (${account.currency})`,
+        label: cashAccountLabelOf(account),
         value: account.id,
       }));
 }
@@ -1173,23 +1175,6 @@ function currencyForType(
     return existingCurrency ?? baseCurrency;
   }
   return fromCashCurrency ?? baseCurrency;
-}
-
-function deliveryCurrencyOf(code: string): string {
-  return deliveryCurrencies.find((currency) => currency === code) ?? "GBP";
-}
-
-function deliveryCurrencyOptionsOf(
-  current: string,
-  preserved: string | undefined,
-): readonly Option<string>[] {
-  const codes: string[] = [...deliveryCurrencies];
-  for (const extra of [preserved, current]) {
-    if (extra !== undefined && !codes.includes(extra)) {
-      codes.push(extra);
-    }
-  }
-  return codes.map((code) => ({ label: code, value: code }));
 }
 
 function dialogTitleOf({
@@ -1317,7 +1302,6 @@ function evaluateTransactionForm({
   const feesPence = spec.hasCosts && fees !== null ? Math.round(fees * 100) : 0;
   const taxesPence =
     spec.hasCosts && taxes !== null ? Math.round(taxes * 100) : 0;
-  const sharesScaled = shares === null ? 0 : Math.round(shares * 1e8);
   const isCostsBounded = type === "purchase" || type === "inbound-delivery";
   const isCrossCurrency = fxCurrency !== undefined;
   const hasExcessCosts =
@@ -1357,7 +1341,7 @@ function evaluateTransactionForm({
     isIsoCalendarDate(date) &&
     isValidAccounts &&
     (spec.isAmountOptional || amountPence >= 1) &&
-    (!spec.hasShares || sharesScaled >= 1) &&
+    (!spec.hasShares || (shares !== null && isPositiveScaled(shares))) &&
     (!hasSecurity || securityId !== "") &&
     isValidFx &&
     !hasExcessCosts;
@@ -1601,7 +1585,7 @@ function initialDialogStateOf({
   const deliveryCurrency =
     transaction !== undefined
       ? transaction.currency
-      : deliveryCurrencyOf(initialDraft?.currency ?? baseCurrency);
+      : defaultCurrencyOf(initialDraft?.currency ?? baseCurrency);
   const spec = typeSpecOf(type);
   const currency = currencyForType(spec.accounts, {
     baseCurrency,

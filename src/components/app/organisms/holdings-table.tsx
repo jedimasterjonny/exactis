@@ -15,7 +15,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/kit/table";
-import { counted } from "@/lib/count";
 import {
   formatCurrency,
   formatPercent,
@@ -23,6 +22,7 @@ import {
   formatShares,
 } from "@/lib/money";
 import { formatDay } from "@/lib/months";
+import { usedByTransactionsNote } from "@/lib/portfolio-dialogs";
 
 interface HoldingsTableProps {
   readonly onDelete?: ((holding: Holding) => void) | undefined;
@@ -163,7 +163,7 @@ export function HoldingsTable({
                   <RowActions
                     deleteLock={
                       holding.transactionCount > 0
-                        ? `Used by ${counted(holding.transactionCount, "transaction")} — retire it instead`
+                        ? usedByTransactionsNote(holding.transactionCount)
                         : undefined
                     }
                     name={holding.name}

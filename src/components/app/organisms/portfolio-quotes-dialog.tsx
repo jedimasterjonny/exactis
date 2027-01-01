@@ -37,6 +37,7 @@ import { saved } from "@/lib/answer";
 import { counted } from "@/lib/count";
 import { formatPercent, formatPrice, priceFormatOf } from "@/lib/money";
 import { formatDay } from "@/lib/months";
+import { isPositiveScaled } from "@/lib/portfolio-dialogs";
 
 interface PortfolioQuotesDialogProps {
   readonly holdings: readonly Holding[];
@@ -477,7 +478,7 @@ function pruneMapByIds<TValue>(
 }
 
 function quotePriceError(price: number | undefined): string | undefined {
-  return price !== undefined && Math.round(price * 1e8) < 1
+  return price !== undefined && !isPositiveScaled(price)
     ? "Price must be greater than zero"
     : undefined;
 }
