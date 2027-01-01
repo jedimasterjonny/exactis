@@ -7,8 +7,10 @@ import type { Option } from "@/lib/options";
 
 import { FieldRow } from "@/components/app/atoms/field-row";
 import { MoneyField, RateField } from "@/components/app/molecules/figure-field";
-import { MonthField } from "@/components/app/molecules/month-field";
-import { SelectField } from "@/components/app/molecules/select-field";
+import {
+  MonthField,
+  SelectField,
+} from "@/components/app/molecules/select-field";
 import { TextField } from "@/components/app/molecules/text-field";
 import { isFeeding, totalOf } from "@/data/income";
 import { yearly } from "@/lib/cadence";
