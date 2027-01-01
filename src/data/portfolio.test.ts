@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   CashAccount,
@@ -29,6 +29,7 @@ import {
   newPortfolioTransactionSchema,
   portfolioQuoteBatchSchema,
   roundPence,
+  rowFocusAction,
   transactionDirectionOf,
   transactionsViewOf,
   transactionTypeGroups,
@@ -154,6 +155,49 @@ describe("neighboursOf", () => {
     expect(neighboursOf(["a", "b", "c"], "c")).toStrictEqual(["b"]);
     expect(neighboursOf(["a"], "a")).toStrictEqual([]);
     expect(neighboursOf(["a", "b"], "missing")).toStrictEqual([]);
+  });
+});
+
+describe("rowFocusAction", () => {
+  it("omits the callback when read-only or unprovided and otherwise passes neighbour keys", () => {
+    const handler =
+      vi.fn<
+        (
+          item: { readonly id: string },
+          fallbackFocusIds: readonly string[],
+        ) => void
+      >();
+    const orderedKeys = ["holding:a", "holding:b", "holding:c"];
+
+    expect(
+      rowFocusAction({
+        handler,
+        isReadOnly: true,
+        orderedKeys,
+        prefix: "holding",
+      }),
+    ).toBeUndefined();
+    expect(
+      rowFocusAction({
+        handler: undefined,
+        isReadOnly: false,
+        orderedKeys,
+        prefix: "holding",
+      }),
+    ).toBeUndefined();
+
+    const action = rowFocusAction({
+      handler,
+      isReadOnly: false,
+      orderedKeys,
+      prefix: "holding",
+    });
+    expect(action).toBeDefined();
+    action?.({ id: "b" });
+    expect(handler).toHaveBeenCalledExactlyOnceWith({ id: "b" }, [
+      "holding:c",
+      "holding:a",
+    ]);
   });
 });
 

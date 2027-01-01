@@ -2,6 +2,7 @@
 
 import type { JSX } from "react";
 
+import { cn } from "cn";
 import { Archive, Pencil, Plus, Wallet } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -25,7 +26,7 @@ import { SectionCard } from "@/components/app/organisms/section-card";
 import { Badge } from "@/components/kit/badge";
 import { Button } from "@/components/kit/button";
 import { CardContent } from "@/components/kit/card";
-import { accountsLayoutOf, neighboursOf } from "@/data/portfolio";
+import { accountsLayoutOf, rowFocusAction } from "@/data/portfolio";
 import { counted } from "@/lib/count";
 import { formatCurrency } from "@/lib/money";
 
@@ -99,8 +100,18 @@ export function PortfolioAccounts({
     ]),
     ...standaloneCash.map((account) => `cash:${account.id}`),
   ];
-  const editCash = isReadOnly ? undefined : onEditCash;
-  const editSecurities = isReadOnly ? undefined : onEditSecurities;
+  const editCash = rowFocusAction({
+    handler: onEditCash,
+    isReadOnly,
+    orderedKeys: visibleRowIds,
+    prefix: "cash",
+  });
+  const editSecurities = rowFocusAction({
+    handler: onEditSecurities,
+    isReadOnly,
+    orderedKeys: visibleRowIds,
+    prefix: "securities",
+  });
 
   return (
     <SectionCard
@@ -185,60 +196,31 @@ export function PortfolioAccounts({
                   {pairs.length === 0 && (
                     <SheetEmpty>No securities accounts</SheetEmpty>
                   )}
-                  {pairs.map(({ reference, securities }) => {
-                    const rowId = `securities:${securities.id}`;
-                    return (
-                      <li
-                        className="grid unfolded:grid-cols-2 unfolded:gap-x-12"
-                        key={securities.id}
-                      >
-                        <div
-                          className="flex items-start gap-1"
-                          data-row-id={rowId}
-                        >
-                          <div className="relative min-w-0 flex-1 py-3">
-                            <FoldedLines
-                              figure={formatCurrency(
-                                securities.marketValue,
-                                "GBP",
-                              )}
-                              name={securities.name}
-                              onOpen={
-                                !securities.isRetired &&
-                                onOpenSecurities !== undefined
-                                  ? (): void => {
-                                      onOpenSecurities(securities.id);
-                                    }
-                                  : undefined
-                              }
-                            >
-                              <span>{securitiesDetail(securities)}</span>
-                              <RetiredFlag isRetired={securities.isRetired} />
-                            </FoldedLines>
-                          </div>
-                          {editSecurities !== undefined && (
-                            <RowAction
-                              className="mt-2 shrink-0 pointer-coarse:mt-0.5"
-                              icon={Pencil}
-                              name={`Edit ${securities.name}`}
-                              onClick={() => {
-                                editSecurities(
-                                  securities,
-                                  neighboursOf(visibleRowIds, rowId),
-                                );
-                              }}
-                            />
-                          )}
-                        </div>
-                        <ReferenceCell
-                          onEditCash={editCash}
-                          onOpenCash={onOpenCash}
-                          reference={reference}
-                          visibleRowIds={visibleRowIds}
-                        />
-                      </li>
-                    );
-                  })}
+                  {pairs.map(({ reference, securities }) => (
+                    <li
+                      className="grid unfolded:grid-cols-2 unfolded:gap-x-12"
+                      key={securities.id}
+                    >
+                      <AccountRow
+                        detail={securitiesDetail(securities)}
+                        figure={formatCurrency(securities.marketValue, "GBP")}
+                        isRetired={securities.isRetired}
+                        name={securities.name}
+                        onEdit={bindAction(editSecurities, securities)}
+                        onOpen={
+                          securities.isRetired
+                            ? undefined
+                            : bindAction(onOpenSecurities, securities.id)
+                        }
+                        rowId={`securities:${securities.id}`}
+                      />
+                      <ReferenceCell
+                        onEditCash={editCash}
+                        onOpenCash={onOpenCash}
+                        reference={reference}
+                      />
+                    </li>
+                  ))}
                 </ul>
               </div>
               <SheetGroup
@@ -246,49 +228,19 @@ export function PortfolioAccounts({
                 title="Standalone cash accounts"
               >
                 {standaloneCash.length === 0 && <SheetEmpty>None</SheetEmpty>}
-                {standaloneCash.map((account) => {
-                  const rowId = `cash:${account.id}`;
-                  return (
-                    <li
-                      className="flex items-start gap-1"
-                      data-row-id={rowId}
-                      key={account.id}
-                    >
-                      <div className="relative min-w-0 flex-1 py-3">
-                        <FoldedLines
-                          figure={formatCurrency(
-                            account.balance,
-                            account.currency,
-                          )}
-                          name={account.name}
-                          onOpen={
-                            onOpenCash === undefined
-                              ? undefined
-                              : (): void => {
-                                  onOpenCash(account.id);
-                                }
-                          }
-                        >
-                          <span>{cashDetail(account)}</span>
-                          <RetiredFlag isRetired={account.isRetired} />
-                        </FoldedLines>
-                      </div>
-                      {editCash !== undefined && (
-                        <RowAction
-                          className="mt-2 shrink-0 pointer-coarse:mt-0.5"
-                          icon={Pencil}
-                          name={`Edit ${account.name}`}
-                          onClick={() => {
-                            editCash(
-                              account,
-                              neighboursOf(visibleRowIds, rowId),
-                            );
-                          }}
-                        />
-                      )}
-                    </li>
-                  );
-                })}
+                {standaloneCash.map((account) => (
+                  <AccountRow
+                    as="li"
+                    detail={cashDetail(account)}
+                    figure={formatCurrency(account.balance, account.currency)}
+                    isRetired={account.isRetired}
+                    key={account.id}
+                    name={account.name}
+                    onEdit={bindAction(editCash, account)}
+                    onOpen={bindAction(onOpenCash, account.id)}
+                    rowId={`cash:${account.id}`}
+                  />
+                ))}
               </SheetGroup>
               <div className="border-t pt-4">
                 <Ledger
@@ -324,6 +276,74 @@ export function PortfolioAccounts({
   );
 }
 
+// One editable account row: FoldedLines inside a relative flex-1 wrapper
+// so its stretched click target stays clear of the sibling edit pencil.
+// Standalone cash rows render as <li>; paired cells render as <div>,
+// with reference cash cells adjusting folded spacing.
+function AccountRow({
+  as = "div",
+  detail,
+  figure,
+  isReference = false,
+  isRetired,
+  name,
+  onEdit,
+  onOpen,
+  rowId,
+}: {
+  readonly as?: "div" | "li";
+  readonly detail: string;
+  readonly figure: string;
+  readonly isReference?: boolean;
+  readonly isRetired: boolean;
+  readonly name: string;
+  readonly onEdit: (() => void) | undefined;
+  readonly onOpen: (() => void) | undefined;
+  readonly rowId: string;
+}): JSX.Element {
+  const Tag = as;
+  return (
+    <Tag
+      className={cn("flex items-start gap-1", isReference && "folded:pl-4")}
+      data-row-id={rowId}
+    >
+      <div
+        className={cn(
+          "relative min-w-0 flex-1 py-3",
+          isReference && "folded:pt-1",
+        )}
+      >
+        <FoldedLines figure={figure} name={name} onOpen={onOpen}>
+          <span>{detail}</span>
+          <RetiredFlag isRetired={isRetired} />
+        </FoldedLines>
+      </div>
+      {onEdit !== undefined && (
+        <RowAction
+          className={cn(
+            "mt-2 shrink-0 pointer-coarse:mt-0.5",
+            isReference && "folded:mt-0",
+          )}
+          icon={Pencil}
+          name={`Edit ${name}`}
+          onClick={onEdit}
+        />
+      )}
+    </Tag>
+  );
+}
+
+function bindAction<TValue>(
+  handler: ((value: TValue) => void) | undefined,
+  value: TValue,
+): (() => void) | undefined {
+  return handler === undefined
+    ? undefined
+    : (): void => {
+        handler(value);
+      };
+}
+
 // The muted detail line beneath a cash account: currency, transaction
 // count, and optional note.
 function cashDetail(account: CashAccount): string {
@@ -352,14 +372,10 @@ function ReferenceCell({
   onEditCash,
   onOpenCash,
   reference,
-  visibleRowIds,
 }: {
-  readonly onEditCash:
-    | ((account: CashAccount, fallbackFocusIds: readonly string[]) => void)
-    | undefined;
+  readonly onEditCash: ((account: CashAccount) => void) | undefined;
   readonly onOpenCash: ((accountId: string) => void) | undefined;
   readonly reference: AccountReference | null;
-  readonly visibleRowIds: readonly string[];
 }): JSX.Element {
   if (reference === null) {
     return (
@@ -370,12 +386,7 @@ function ReferenceCell({
       </div>
     );
   }
-  const onOpen =
-    onOpenCash === undefined
-      ? undefined
-      : (): void => {
-          onOpenCash(reference.account.id);
-        };
+  const onOpen = bindAction(onOpenCash, reference.account.id);
   if (reference.isShared) {
     return (
       <div className="flex items-start gap-1 folded:pl-4">
@@ -395,33 +406,20 @@ function ReferenceCell({
       </div>
     );
   }
-  const rowId = `cash:${reference.account.id}`;
   return (
-    <div className="flex items-start gap-1 folded:pl-4" data-row-id={rowId}>
-      <div className="relative min-w-0 flex-1 py-3 folded:pt-1">
-        <FoldedLines
-          figure={formatCurrency(
-            reference.account.balance,
-            reference.account.currency,
-          )}
-          name={reference.account.name}
-          onOpen={onOpen}
-        >
-          <span>{cashDetail(reference.account)}</span>
-          <RetiredFlag isRetired={reference.account.isRetired} />
-        </FoldedLines>
-      </div>
-      {onEditCash !== undefined && (
-        <RowAction
-          className="mt-2 shrink-0 pointer-coarse:mt-0.5 folded:mt-0"
-          icon={Pencil}
-          name={`Edit ${reference.account.name}`}
-          onClick={() => {
-            onEditCash(reference.account, neighboursOf(visibleRowIds, rowId));
-          }}
-        />
+    <AccountRow
+      detail={cashDetail(reference.account)}
+      figure={formatCurrency(
+        reference.account.balance,
+        reference.account.currency,
       )}
-    </div>
+      isReference
+      isRetired={reference.account.isRetired}
+      name={reference.account.name}
+      onEdit={bindAction(onEditCash, reference.account)}
+      onOpen={onOpen}
+      rowId={`cash:${reference.account.id}`}
+    />
   );
 }
 
