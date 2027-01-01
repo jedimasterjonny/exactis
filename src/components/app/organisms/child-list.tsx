@@ -3,7 +3,6 @@
 import type { JSX } from "react";
 
 import { Baby, UserPlus } from "lucide-react";
-import { useRef } from "react";
 
 import type { Child, ChildValues } from "@/data/children";
 import type { Month } from "@/data/schedule";
@@ -44,27 +43,15 @@ interface ChildListProps {
 // re-read. A section holding no children draws its empty state instead
 // of the table.
 export function ChildList({ kids, label, opens }: ChildListProps): JSX.Element {
-  // The child the dialog opened on, or none for a new one, which goes
-  // with the save, so the store refuses one over a child changed since.
-  const openedRef = useRef<Child | null>(null);
   const { amend, dialogOf, dismiss, entry, open } = useEditor<
     ChildValues,
     Child
-  >({
-    describe: (child) => child.name,
-    noun: "Child",
-    save: async (id, values) => saveChild(id, values, openedRef.current),
-  });
+  >({ describe: (child) => child.name, noun: "Child", save: saveChild });
   const { ask, doomed, questionOf } = useRemover<Child>({
     describe: (child) => child.name,
     noun: "Child",
     remove: removeChild,
   });
-
-  function openChild(values: ChildValues, child: Child | null): void {
-    openedRef.current = child;
-    open(values, child?.id ?? null);
-  }
 
   return (
     <>
@@ -72,7 +59,7 @@ export function ChildList({ kids, label, opens }: ChildListProps): JSX.Element {
         actions={
           <Button
             onClick={() => {
-              openChild({ born: opens, name: "" }, null);
+              open({ born: opens, name: "" }, null);
             }}
             size="sm"
             variant="outline"
@@ -107,7 +94,7 @@ export function ChildList({ kids, label, opens }: ChildListProps): JSX.Element {
                       onDelete={ask}
                       onEdit={(row) => {
                         const { born, name } = row;
-                        openChild({ born, name }, row);
+                        open({ born, name }, row);
                       }}
                       row={child}
                     />

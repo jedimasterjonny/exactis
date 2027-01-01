@@ -17,15 +17,28 @@ interface Draft {
   readonly name: string;
 }
 
+type MountedStore = (
+  id: null | number,
+  values: Draft,
+) => Promise<Answer<Saved>>;
+
 // What the store answers a save with: the draft as it now holds it,
 // under an id.
 interface Saved extends Draft {
   readonly id: number;
 }
 
-type Store = (id: null | number, values: Draft) => Promise<Answer<Saved>>;
+type Store = (
+  id: null | number,
+  values: Draft,
+  opened: null | Saved,
+) => Promise<Answer<Saved>>;
 
 const blank: Draft = { amount: 0, name: "" };
+
+const existing: Saved = { amount: 3000, id: 6, name: "Old ISA" };
+
+const prior: Saved = { amount: 2500, id: 3, name: "Cash ISA" };
 
 const written: Saved = { amount: 4000, id: 6, name: "Lifetime ISA" };
 
@@ -80,7 +93,7 @@ describe("useEditor", () => {
   // that started closed would leave such a dialog rendering nothing at
   // all, which is a dead button and no error to say why.
   it("mounts open on the entry it is given, with nothing to open or dismiss", () => {
-    const store = vi.fn<Store>();
+    const store = vi.fn<MountedStore>();
     const opening = { draft: blank, id: null, initial: blank };
     const { result } = renderHook(() =>
       useMountedEditor({
@@ -94,6 +107,36 @@ describe("useEditor", () => {
     expect(result.current.entry).toStrictEqual(opening);
     expect(result.current).not.toHaveProperty("dismiss");
     expect(result.current).not.toHaveProperty("open");
+  });
+
+  it("saves from a mounted editor with id and trimmed values and closes", async () => {
+    const store = vi.fn<MountedStore>().mockResolvedValue(saved(written));
+    const opening = { draft: typed, id: null, initial: typed };
+    const { result } = renderHook(() =>
+      useMountedEditor({
+        describe: (record) => record.name,
+        noun: "Account",
+        opening,
+        save: store,
+      }),
+    );
+
+    act(() => {
+      result.current.save(opening);
+    });
+
+    await waitFor(() => {
+      expect(result.current.entry).toBeNull();
+    });
+    expect(store).toHaveBeenCalledExactlyOnceWith(null, {
+      amount: 4000,
+      name: "Lifetime ISA",
+    });
+    expect(toast.add).toHaveBeenCalledExactlyOnceWith({
+      description: "Lifetime ISA",
+      title: "Account added",
+      type: "success",
+    });
   });
 
   // The dialog is told whether the record is new or edited in the noun
@@ -127,10 +170,11 @@ describe("useEditor", () => {
       result.current.dialogOf(added).onSave();
     });
 
-    expect(store).toHaveBeenCalledExactlyOnceWith(null, {
-      amount: 4000,
-      name: "Lifetime ISA",
-    });
+    expect(store).toHaveBeenCalledExactlyOnceWith(
+      null,
+      { amount: 4000, name: "Lifetime ISA" },
+      null,
+    );
     expect(result.current.dialogOf(added).isSaving).toBe(true);
 
     answer(saved(written));
@@ -152,7 +196,7 @@ describe("useEditor", () => {
     const opened = { draft: typed, id: 3, initial: typed };
 
     act(() => {
-      result.current.open(typed, 3);
+      result.current.open(typed, prior);
     });
 
     expect(result.current.entry).toStrictEqual(opened);
@@ -188,10 +232,11 @@ describe("useEditor", () => {
       result.current.save({ draft: typed, id: null, initial: typed });
     });
 
-    expect(store).toHaveBeenCalledExactlyOnceWith(null, {
-      amount: 4000,
-      name: "Lifetime ISA",
-    });
+    expect(store).toHaveBeenCalledExactlyOnceWith(
+      null,
+      { amount: 4000, name: "Lifetime ISA" },
+      null,
+    );
     expect(result.current.isSaving).toBe(true);
     expect(result.current.entry).not.toBeNull();
     expect(toast.add).not.toHaveBeenCalled();
@@ -237,7 +282,7 @@ describe("useEditor", () => {
     );
 
     act(() => {
-      result.current.open(typed, 3);
+      result.current.open(typed, prior);
     });
     act(() => {
       result.current.save({ draft: typed, id: 3, initial: typed });
@@ -251,11 +296,32 @@ describe("useEditor", () => {
       id: 3,
       initial: typed,
     });
+    expect(store).toHaveBeenCalledExactlyOnceWith(
+      3,
+      { amount: 4000, name: "Lifetime ISA" },
+      prior,
+    );
     expect(toast.add).toHaveBeenCalledExactlyOnceWith({
       description: "A salary feeds a pension alone",
       title: "Income line not saved",
       type: "error",
     });
+
+    // Retrying after a failed or refused save still sends the opened
+    // record snapshot so stale-write protection stays intact.
+    store.mockResolvedValue(saved(written));
+    act(() => {
+      result.current.save({ draft: typed, id: 3, initial: typed });
+    });
+    await waitFor(() => {
+      expect(result.current.entry).toBeNull();
+    });
+    expect(store).toHaveBeenNthCalledWith(
+      2,
+      3,
+      { amount: 4000, name: "Lifetime ISA" },
+      prior,
+    );
   });
 
   it("saves over a record, tells the caller what it wrote and reports it updated", async () => {
@@ -271,7 +337,7 @@ describe("useEditor", () => {
     );
 
     act(() => {
-      result.current.open(typed, 6);
+      result.current.open(typed, existing);
     });
     act(() => {
       result.current.save({ draft: typed, id: 6, initial: typed });
@@ -280,15 +346,78 @@ describe("useEditor", () => {
       expect(result.current.entry).toBeNull();
     });
 
-    expect(store).toHaveBeenCalledExactlyOnceWith(6, {
-      amount: 4000,
-      name: "Lifetime ISA",
-    });
+    expect(store).toHaveBeenCalledExactlyOnceWith(
+      6,
+      { amount: 4000, name: "Lifetime ISA" },
+      existing,
+    );
     expect(onSaved).toHaveBeenCalledExactlyOnceWith(written);
     expect(toast.add).toHaveBeenCalledExactlyOnceWith({
       description: "Lifetime ISA · 4000",
       title: "Income line updated",
       type: "success",
     });
+  });
+
+  it("clears the tracked opened record on dismiss and after an accepted save", async () => {
+    const store = vi.fn<Store>().mockResolvedValue(saved(written));
+    const { result } = renderHook(() =>
+      useEditor({
+        describe: (record) => record.name,
+        noun: "Account",
+        save: store,
+      }),
+    );
+
+    act(() => {
+      result.current.open(typed, existing);
+    });
+    act(() => {
+      result.current.dismiss();
+    });
+    act(() => {
+      result.current.save({ draft: typed, id: null, initial: typed });
+    });
+    await waitFor(() => {
+      expect(result.current.isSaving).toBe(false);
+    });
+
+    expect(store).toHaveBeenNthCalledWith(
+      1,
+      null,
+      { amount: 4000, name: "Lifetime ISA" },
+      null,
+    );
+
+    act(() => {
+      result.current.open(typed, existing);
+    });
+    act(() => {
+      result.current.save({ draft: typed, id: existing.id, initial: typed });
+    });
+    await waitFor(() => {
+      expect(result.current.entry).toBeNull();
+    });
+
+    expect(store).toHaveBeenNthCalledWith(
+      2,
+      existing.id,
+      { amount: 4000, name: "Lifetime ISA" },
+      existing,
+    );
+
+    act(() => {
+      result.current.save({ draft: typed, id: null, initial: typed });
+    });
+    await waitFor(() => {
+      expect(result.current.isSaving).toBe(false);
+    });
+
+    expect(store).toHaveBeenNthCalledWith(
+      3,
+      null,
+      { amount: 4000, name: "Lifetime ISA" },
+      null,
+    );
   });
 });
