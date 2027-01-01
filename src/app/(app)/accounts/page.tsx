@@ -11,6 +11,7 @@ import type {
 import type { Household } from "@/data/household";
 import type { Plan } from "@/data/plan";
 import type { PortfolioFeed } from "@/data/portfolio";
+import type { PortfolioFeedAccountIndex } from "@/lib/portfolio-balances";
 
 import { BalanceDates } from "@/components/app/atoms/balance-dates";
 import { Screen } from "@/components/app/templates/screen";
@@ -24,6 +25,11 @@ import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
 import { formatMonth, monthBefore, today } from "@/lib/months";
 import { accountsAndAssets, monthEnd, sectionLabel } from "@/lib/nav";
+import {
+  indexPortfolioFeedAccounts,
+  resolvePortfolioFeedAccount,
+  selectablePortfolioFeedAccounts,
+} from "@/lib/portfolio-balances";
 import { getHousehold } from "@/store/household";
 import { getPortfolioFeed } from "@/store/portfolio";
 
@@ -112,19 +118,6 @@ export default async function Accounts(): Promise<JSX.Element> {
   );
 }
 
-function countByTrimmedName(
-  items: readonly { readonly name: string }[],
-): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const key = item.name.trim();
-    if (key !== "") {
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-  }
-  return counts;
-}
-
 function growthRateOf(
   household: Household,
   plan: Plan,
@@ -187,70 +180,20 @@ function portfolioOptionsOf(
     };
   }
 
-  const activeSecurities = feed.accounts.securities.filter(
-    (account) => !account.isRetired,
-  );
-  const activeCash = feed.accounts.cash.filter((account) => !account.isRetired);
-  const activeStandaloneCash = activeCash.filter(
-    (account) => account.referencedBy.length === 0,
-  );
-  const secCounts = countByTrimmedName(activeSecurities);
-  const cashCounts = countByTrimmedName(activeStandaloneCash);
-  const securitiesNames = [...secCounts.keys()].toSorted((one, other) =>
-    one.localeCompare(other),
-  );
-  const cashNames = [...cashCounts.keys()]
-    .filter((name) => !secCounts.has(name))
-    .toSorted((one, other) => one.localeCompare(other));
-  const retiredHeldSecuritiesNames = new Set(
-    feed.accounts.securities
-      .filter((account) => account.isRetired && account.holdingsCount > 0)
-      .map((account) => account.name.trim())
-      .filter((name) => name !== ""),
-  );
-  const pairedCashByName = new Map<string, Set<string>>();
-  for (const account of activeCash) {
-    const key = account.name.trim();
-    if (key !== "" && account.referencedBy.length > 0) {
-      const names = pairedCashByName.get(key) ?? new Set<string>();
-      for (const refName of account.referencedBy) {
-        names.add(refName);
-      }
-      pairedCashByName.set(key, names);
-    }
-  }
-  const retiredNames = new Set(
-    [
-      ...feed.accounts.securities.filter((account) => account.isRetired),
-      ...feed.accounts.cash.filter((account) => account.isRetired),
-    ]
-      .map((account) => account.name.trim())
-      .filter((name) => name !== ""),
-  );
+  const index = indexPortfolioFeedAccounts(feed);
+  const { cash, securities } = selectablePortfolioFeedAccounts(index);
 
-  const candidateNames = new Set([
-    ...securitiesNames,
-    ...cashNames,
-    ...linkedNames,
-  ]);
+  const candidateNames = new Set([...securities, ...cash, ...linkedNames]);
   const rates = Object.fromEntries(
     [...candidateNames].map((name): readonly [string, PortfolioRate] => [
       name,
-      resolveFeedPortfolioRate(name.trim(), {
-        cashCounts,
-        household,
-        pairedCashByName,
-        plan,
-        retiredHeldSecuritiesNames,
-        retiredNames,
-        secCounts,
-      }),
+      resolveFeedPortfolioRate(name.trim(), index, { household, plan }),
     ]),
   );
 
   return {
-    accounts: securitiesNames,
-    cashAccounts: cashNames,
+    accounts: securities,
+    cashAccounts: cash,
     hasGlide: household.glide.length > 0,
     hasLivePortfolio: true,
     planRate: plan.rate,
@@ -260,56 +203,38 @@ function portfolioOptionsOf(
 
 function resolveFeedPortfolioRate(
   key: string,
-  {
-    cashCounts,
-    household,
-    pairedCashByName,
-    plan,
-    retiredHeldSecuritiesNames,
-    retiredNames,
-    secCounts,
-  }: {
-    readonly cashCounts: ReadonlyMap<string, number>;
-    readonly household: Household;
-    readonly pairedCashByName: ReadonlyMap<string, ReadonlySet<string>>;
-    readonly plan: Plan;
-    readonly retiredHeldSecuritiesNames: ReadonlySet<string>;
-    readonly retiredNames: ReadonlySet<string>;
-    readonly secCounts: ReadonlyMap<string, number>;
-  },
+  index: PortfolioFeedAccountIndex,
+  { household, plan }: { readonly household: Household; readonly plan: Plan },
 ): PortfolioRate {
-  const secCount = secCounts.get(key) ?? 0;
-  const cashCount = cashCounts.get(key) ?? 0;
-  const isColliding =
-    secCount > 1 ||
-    cashCount > 1 ||
-    (secCount > 0 && cashCount > 0) ||
-    (secCount === 0 && cashCount > 0 && retiredHeldSecuritiesNames.has(key));
-  if (isColliding) {
-    return unavailableRateOf(
-      key,
-      "Multiple Portfolio accounts share this name",
-      { household, plan },
-    );
+  const resolved = resolvePortfolioFeedAccount(index, key);
+  switch (resolved.kind) {
+    case "cash":
+      return { kind: "cash" };
+    case "missing":
+      return unavailableRateOf(key, "Not found in Portfolio", {
+        household,
+        plan,
+      });
+    case "multiple":
+      return unavailableRateOf(
+        key,
+        "Multiple Portfolio accounts share this name",
+        { household, plan },
+      );
+    case "paired":
+      return unavailableRateOf(
+        key,
+        `Paired as reference cash for ${listed.format(resolved.referencedBy)}`,
+        { household, plan },
+      );
+    case "retired":
+      return unavailableRateOf(key, "Retired in Portfolio", {
+        household,
+        plan,
+      });
+    case "securities":
+      return growthRateOf(household, plan, key);
   }
-  if (secCount === 1) {
-    return growthRateOf(household, plan, key);
-  }
-  if (cashCount === 1) {
-    return { kind: "cash" };
-  }
-  const paired = pairedCashByName.get(key);
-  if (paired !== undefined) {
-    return unavailableRateOf(
-      key,
-      `Paired as reference cash for ${listed.format([...paired])}`,
-      { household, plan },
-    );
-  }
-  if (retiredNames.has(key)) {
-    return unavailableRateOf(key, "Retired in Portfolio", { household, plan });
-  }
-  return unavailableRateOf(key, "Not found in Portfolio", { household, plan });
 }
 
 function unavailableRateOf(

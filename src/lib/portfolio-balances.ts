@@ -16,6 +16,23 @@ export interface MonthEndPortfolio {
   readonly byAccountId: Readonly<Record<number, PortfolioBalanceEntry>>;
 }
 
+// Indexed active, paired-cash, and retired accounts from a stored
+// Portfolio Performance feed, shared between /accounts link previews
+// and /close balance prefill under one resolution precedence.
+export interface PortfolioFeedAccountIndex {
+  readonly activeSecuritiesByName: ReadonlyMap<
+    string,
+    readonly PortfolioFeedSecurities[]
+  >;
+  readonly activeStandaloneCashByName: ReadonlyMap<
+    string,
+    readonly PortfolioFeedCash[]
+  >;
+  readonly pairedCashByName: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly retiredHeldSecuritiesNames: ReadonlySet<string>;
+  readonly retiredNames: ReadonlySet<string>;
+}
+
 type EvaluatedPortfolioBalance =
   | {
       readonly balance: number;
@@ -49,6 +66,14 @@ type PortfolioBalanceEntry =
       readonly portfolioName: string;
       readonly reason: string;
     };
+
+type PortfolioFeedAccountResolution =
+  | { readonly account: PortfolioFeedCash; readonly kind: "cash" }
+  | { readonly account: PortfolioFeedSecurities; readonly kind: "securities" }
+  | { readonly kind: "missing" }
+  | { readonly kind: "multiple" }
+  | { readonly kind: "paired"; readonly referencedBy: readonly string[] }
+  | { readonly kind: "retired" };
 
 type PortfolioFeedCash = PortfolioFeed["accounts"]["cash"][number];
 type PortfolioFeedSecurities = PortfolioFeed["accounts"]["securities"][number];
@@ -115,33 +140,12 @@ export function evaluatePrefillForMonth(
   };
 }
 
-// Resolves Month end balance prefill entries for every household saving
-// linked to a Portfolio Performance account via Account.portfolio.
-// Returns undefined when no saving carries a Portfolio link so unlinked
-// households see no Portfolio prefill UI on /close.
-export function portfolioBalancesFor(
-  accounts: readonly Account[],
+// Indexes active, paired-cash, and retired accounts from a stored
+// Portfolio Performance feed once so callers resolve account links
+// under one precedence.
+export function indexPortfolioFeedAccounts(
   feed: PortfolioFeed,
-): MonthEndPortfolio | undefined {
-  const linkedSavings = accounts.filter(
-    (account): account is Account & { readonly portfolio: string } =>
-      takesSpare(account) && account.portfolio !== undefined,
-  );
-  if (linkedSavings.length === 0) {
-    return undefined;
-  }
-
-  const seenExactisLinks = new Set<string>();
-  const duplicateExactisLinks = new Set<string>();
-  for (const account of linkedSavings) {
-    const key = account.portfolio.trim();
-    if (seenExactisLinks.has(key)) {
-      duplicateExactisLinks.add(key);
-    } else {
-      seenExactisLinks.add(key);
-    }
-  }
-
+): PortfolioFeedAccountIndex {
   const activeSecuritiesByName = groupByTrimmedName(
     feed.accounts.securities.filter((account) => !account.isRetired),
   );
@@ -174,22 +178,106 @@ export function portfolioBalancesFor(
       .map((account) => account.name.trim())
       .filter((name) => name !== ""),
   );
+  return {
+    activeSecuritiesByName,
+    activeStandaloneCashByName,
+    pairedCashByName,
+    retiredHeldSecuritiesNames,
+    retiredNames,
+  };
+}
+
+// Resolves Month end balance prefill entries for every household saving
+// linked to a Portfolio Performance account via Account.portfolio.
+// Returns undefined when no saving carries a Portfolio link so unlinked
+// households see no Portfolio prefill UI on /close.
+export function portfolioBalancesFor(
+  accounts: readonly Account[],
+  feed: PortfolioFeed,
+): MonthEndPortfolio | undefined {
+  const linkedSavings = accounts.filter(
+    (account): account is Account & { readonly portfolio: string } =>
+      takesSpare(account) && account.portfolio !== undefined,
+  );
+  if (linkedSavings.length === 0) {
+    return undefined;
+  }
+
+  const seenExactisLinks = new Set<string>();
+  const duplicateExactisLinks = new Set<string>();
+  for (const account of linkedSavings) {
+    const key = account.portfolio.trim();
+    if (seenExactisLinks.has(key)) {
+      duplicateExactisLinks.add(key);
+    } else {
+      seenExactisLinks.add(key);
+    }
+  }
+
+  const index = indexPortfolioFeedAccounts(feed);
 
   const byAccountId: Record<number, PortfolioBalanceEntry> = {};
   for (const account of linkedSavings) {
     const key = account.portfolio.trim();
-    const isDuplicateExactisLink = duplicateExactisLinks.has(key);
-    byAccountId[account.id] = resolveLinkedEntry(key, {
-      activeSecuritiesByName,
-      activeStandaloneCashByName,
-      isDuplicateExactisLink,
-      pairedCashByName,
-      retiredHeldSecuritiesNames,
-      retiredNames,
-    });
+    byAccountId[account.id] = resolveLinkedEntry(
+      key,
+      index,
+      duplicateExactisLinks.has(key),
+    );
   }
 
   return { byAccountId };
+}
+
+// Resolves a Portfolio account name against the feed index using one
+// collision, active-account, paired-cash, and retirement precedence.
+export function resolvePortfolioFeedAccount(
+  index: PortfolioFeedAccountIndex,
+  name: string,
+): PortfolioFeedAccountResolution {
+  const key = name.trim();
+  const secMatches = index.activeSecuritiesByName.get(key) ?? [];
+  const cashMatches = index.activeStandaloneCashByName.get(key) ?? [];
+  if (
+    secMatches.length + cashMatches.length > 1 ||
+    (cashMatches.length > 0 && index.retiredHeldSecuritiesNames.has(key))
+  ) {
+    return { kind: "multiple" };
+  }
+  const [sec] = secMatches;
+  if (sec !== undefined) {
+    return { account: sec, kind: "securities" };
+  }
+  const [cash] = cashMatches;
+  if (cash !== undefined) {
+    return { account: cash, kind: "cash" };
+  }
+  const paired = index.pairedCashByName.get(key);
+  if (paired !== undefined) {
+    return { kind: "paired", referencedBy: [...paired] };
+  }
+  if (index.retiredNames.has(key)) {
+    return { kind: "retired" };
+  }
+  return { kind: "missing" };
+}
+
+// Sorted active securities and standalone cash names for the /accounts
+// Portfolio selector, listing names present in both groups once under
+// securities.
+export function selectablePortfolioFeedAccounts(
+  index: PortfolioFeedAccountIndex,
+): {
+  readonly cash: readonly string[];
+  readonly securities: readonly string[];
+} {
+  const securities = [...index.activeSecuritiesByName.keys()].toSorted(
+    (one, other) => one.localeCompare(other),
+  );
+  const cash = [...index.activeStandaloneCashByName.keys()]
+    .filter((name) => !index.activeSecuritiesByName.has(name))
+    .toSorted((one, other) => one.localeCompare(other));
+  return { cash, securities };
 }
 
 function breakdownOf(
@@ -274,60 +362,36 @@ function resolveCashAccount(
 
 function resolveLinkedEntry(
   key: string,
-  {
-    activeSecuritiesByName,
-    activeStandaloneCashByName,
-    isDuplicateExactisLink,
-    pairedCashByName,
-    retiredHeldSecuritiesNames,
-    retiredNames,
-  }: {
-    readonly activeSecuritiesByName: ReadonlyMap<
-      string,
-      readonly PortfolioFeedSecurities[]
-    >;
-    readonly activeStandaloneCashByName: ReadonlyMap<
-      string,
-      readonly PortfolioFeedCash[]
-    >;
-    readonly isDuplicateExactisLink: boolean;
-    readonly pairedCashByName: ReadonlyMap<string, ReadonlySet<string>>;
-    readonly retiredHeldSecuritiesNames: ReadonlySet<string>;
-    readonly retiredNames: ReadonlySet<string>;
-  },
+  index: PortfolioFeedAccountIndex,
+  isDuplicateExactisLink: boolean,
 ): PortfolioBalanceEntry {
-  const secMatches = activeSecuritiesByName.get(key) ?? [];
-  const cashMatches = activeStandaloneCashByName.get(key) ?? [];
-  if (
-    secMatches.length + cashMatches.length > 1 ||
-    (cashMatches.length > 0 && retiredHeldSecuritiesNames.has(key))
-  ) {
-    return {
-      kind: "incomplete",
-      portfolioName: key,
-      reason: "Multiple Portfolio accounts share this name",
-    };
+  const resolved = resolvePortfolioFeedAccount(index, key);
+  switch (resolved.kind) {
+    case "cash":
+      return resolveCashAccount(resolved.account, key, isDuplicateExactisLink);
+    case "missing":
+      return { kind: "incomplete", portfolioName: key, reason: "Not found" };
+    case "multiple":
+      return {
+        kind: "incomplete",
+        portfolioName: key,
+        reason: "Multiple Portfolio accounts share this name",
+      };
+    case "paired":
+      return {
+        kind: "incomplete",
+        portfolioName: key,
+        reason: `Paired as reference cash for ${listed.format(resolved.referencedBy)}`,
+      };
+    case "retired":
+      return { kind: "incomplete", portfolioName: key, reason: "Retired" };
+    case "securities":
+      return resolveSecuritiesAccount(
+        resolved.account,
+        key,
+        isDuplicateExactisLink,
+      );
   }
-  const [sec] = secMatches;
-  if (sec !== undefined) {
-    return resolveSecuritiesAccount(sec, key, isDuplicateExactisLink);
-  }
-  const [cash] = cashMatches;
-  if (cash !== undefined) {
-    return resolveCashAccount(cash, key, isDuplicateExactisLink);
-  }
-  const paired = pairedCashByName.get(key);
-  if (paired !== undefined) {
-    return {
-      kind: "incomplete",
-      portfolioName: key,
-      reason: `Paired as reference cash for ${listed.format([...paired])}`,
-    };
-  }
-  if (retiredNames.has(key)) {
-    return { kind: "incomplete", portfolioName: key, reason: "Retired" };
-  }
-  return { kind: "incomplete", portfolioName: key, reason: "Not found" };
 }
 
 function resolveReferenceCash(

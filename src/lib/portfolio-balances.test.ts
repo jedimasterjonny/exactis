@@ -10,7 +10,10 @@ import type { MonthEndPortfolio } from "./portfolio-balances";
 
 import {
   evaluatePrefillForMonth,
+  indexPortfolioFeedAccounts,
   portfolioBalancesFor,
+  resolvePortfolioFeedAccount,
+  selectablePortfolioFeedAccounts,
 } from "./portfolio-balances";
 
 type FeedCash = PortfolioFeed["accounts"]["cash"][number];
@@ -783,6 +786,118 @@ describe("portfolioBalancesFor", () => {
     ).toStrictEqual({
       kind: "historical",
       reason: "Portfolio holds current balances, not 25 Aug 2026's",
+    });
+  });
+});
+
+describe("indexPortfolioFeedAccounts", () => {
+  it("lists sorted selectable securities and standalone cash names, deduplicating names shared across both", () => {
+    const index = indexPortfolioFeedAccounts(
+      feedOf({
+        cash: [
+          cashOf("c-z", " Reserve Cash "),
+          cashOf("c-a", "Cash Pot"),
+          cashOf("c-dup-1", "Dup Cash"),
+          cashOf("c-dup-2", "Dup Cash"),
+          cashOf("c-shared", "Shared Name"),
+          cashOf("c-paired", "Paired Cash", { referencedBy: ["Alpha ISA"] }),
+          cashOf("c-ret", "Retired Cash", { isRetired: true }),
+          cashOf("c-blank", "   "),
+        ],
+        securities: [
+          secOf("s-z", " Zeta SIPP "),
+          secOf("s-a", "Alpha ISA"),
+          secOf("s-dup-1", "Dup Sec"),
+          secOf("s-dup-2", "Dup Sec"),
+          secOf("s-shared", "Shared Name"),
+          secOf("s-ret", "Retired ISA", { isRetired: true }),
+          secOf("s-blank", "   "),
+        ],
+      }),
+    );
+
+    expect(selectablePortfolioFeedAccounts(index)).toStrictEqual({
+      cash: ["Cash Pot", "Dup Cash", "Reserve Cash"],
+      securities: ["Alpha ISA", "Dup Sec", "Shared Name", "Zeta SIPP"],
+    });
+  });
+
+  it("resolves trimmed account names through collision, active, paired, retired, and missing precedence", () => {
+    const alpha = secOf("s-alpha", " Alpha ISA ");
+    const emergency = cashOf("c-emergency", " Emergency Cash ");
+    const closedEmpty = cashOf("c-closed-empty", "Closed Empty");
+    const index = indexPortfolioFeedAccounts(
+      feedOf({
+        cash: [
+          emergency,
+          closedEmpty,
+          cashOf("c-dup-1", "Dup Cash"),
+          cashOf("c-dup-2", "Dup Cash"),
+          cashOf("c-shared", "Shared Name"),
+          cashOf("c-legacy", "Legacy Target"),
+          cashOf("c-paired-1", "Ref Cash", { referencedBy: ["Alpha ISA"] }),
+          cashOf("c-paired-2", " Ref Cash ", {
+            referencedBy: ["Alpha ISA", "Zeta SIPP"],
+          }),
+          cashOf("c-ret", "Retired Cash", { isRetired: true }),
+        ],
+        securities: [
+          alpha,
+          secOf("s-dup-1", "Dup Sec"),
+          secOf("s-dup-2", "Dup Sec"),
+          secOf("s-shared", "Shared Name"),
+          secOf("s-ret", "Retired ISA", { isRetired: true }),
+          secOf("s-legacy-ret", "Legacy Target", {
+            holdingsCount: 1,
+            isRetired: true,
+          }),
+          secOf("s-empty-ret", "Closed Empty", {
+            holdingsCount: 0,
+            isRetired: true,
+          }),
+        ],
+      }),
+    );
+
+    expect(resolvePortfolioFeedAccount(index, " Alpha ISA ")).toStrictEqual({
+      account: alpha,
+      kind: "securities",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Emergency Cash")).toStrictEqual({
+      account: emergency,
+      kind: "cash",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Closed Empty")).toStrictEqual({
+      account: closedEmpty,
+      kind: "cash",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Dup Sec")).toStrictEqual({
+      kind: "multiple",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Dup Cash")).toStrictEqual({
+      kind: "multiple",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Shared Name")).toStrictEqual({
+      kind: "multiple",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Legacy Target")).toStrictEqual({
+      kind: "multiple",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Ref Cash")).toStrictEqual({
+      kind: "paired",
+      referencedBy: ["Alpha ISA", "Zeta SIPP"],
+    });
+    expect(resolvePortfolioFeedAccount(index, "Retired ISA")).toStrictEqual({
+      kind: "retired",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Retired Cash")).toStrictEqual({
+      kind: "retired",
+    });
+    expect(resolvePortfolioFeedAccount(index, "Unknown")).toStrictEqual({
+      kind: "missing",
+    });
+    expect(resolvePortfolioFeedAccount(index, "   ")).toStrictEqual({
+      kind: "missing",
     });
   });
 });
