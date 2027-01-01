@@ -1,6 +1,5 @@
 import type { JSX, ReactNode } from "react";
 
-import { cn } from "cn";
 import { Plus, Wallet } from "lucide-react";
 import { useId } from "react";
 
@@ -12,6 +11,11 @@ import type { Secured } from "@/data/secured";
 
 import { Ledger } from "@/components/app/atoms/ledger";
 import { ShareBar } from "@/components/app/atoms/share-bar";
+import {
+  SheetEmpty,
+  SheetGroup,
+  SheetHeading,
+} from "@/components/app/atoms/sheet-group";
 import { EmptyState } from "@/components/app/molecules/empty-state";
 import { FoldedLines } from "@/components/app/molecules/folded-lines";
 import { Button } from "@/components/kit/button";
@@ -39,12 +43,6 @@ interface BalanceSheetProps {
   readonly onEdit: (account: Account) => void;
   readonly owners: readonly Owner[];
   readonly savings: readonly Account[];
-}
-
-interface GroupProps {
-  readonly children: ReactNode;
-  readonly figure: string;
-  readonly title: string;
 }
 
 interface RowProps {
@@ -122,15 +120,15 @@ export function BalanceSheet({
         <div className="grid content-start gap-6">
           <Page>What we own</Page>
           {savings.length === 0 ? (
-            <Group figure={formatGbp(0)} title="Savings">
-              <None>No pension, ISA or savings account yet</None>
-            </Group>
+            <SheetGroup figure={formatGbp(0)} title="Savings">
+              <SheetEmpty>No pension, ISA or savings account yet</SheetEmpty>
+            </SheetGroup>
           ) : (
             groups.map(({ kind, title }) => {
               const held = savings.filter((account) => account.kind === kind);
               return (
                 held.length > 0 && (
-                  <Group
+                  <SheetGroup
                     figure={formatGbp(balanceOf(held))}
                     key={kind}
                     title={title}
@@ -147,7 +145,7 @@ export function BalanceSheet({
                         {aboutOf(account, { accountRates, hasGlide, owners })}
                       </Row>
                     ))}
-                  </Group>
+                  </SheetGroup>
                 )
               );
             })
@@ -159,15 +157,17 @@ export function BalanceSheet({
           role="group"
         >
           <div className="grid unfolded:grid-cols-2 unfolded:gap-x-12">
-            <Heading figure={formatGbp(worth)} id={propertyId}>
+            <SheetHeading figure={formatGbp(worth)} id={propertyId}>
               Property & vehicles
-            </Heading>
-            <Heading className="folded:hidden" figure={formatGbp(secured)}>
+            </SheetHeading>
+            <SheetHeading className="folded:hidden" figure={formatGbp(secured)}>
               Secured on them
-            </Heading>
+            </SheetHeading>
           </div>
           <ul className="divide-y">
-            {assets.length === 0 && <None>No house or car yet</None>}
+            {assets.length === 0 && (
+              <SheetEmpty>No house or car yet</SheetEmpty>
+            )}
             {assets.map((pair) => (
               <li
                 className="grid unfolded:grid-cols-2 unfolded:gap-x-12"
@@ -193,14 +193,14 @@ export function BalanceSheet({
         </div>
         <div className="grid content-start gap-6 unfolded:col-start-2 unfolded:row-start-1">
           <Page>What we owe</Page>
-          <Group figure={formatGbp(unsecured)} title="Other debts">
-            {debts.length === 0 && <None>None</None>}
+          <SheetGroup figure={formatGbp(unsecured)} title="Other debts">
+            {debts.length === 0 && <SheetEmpty>None</SheetEmpty>}
             {debts.map((debt) => (
               <Row account={debt} key={debt.id} onEdit={onEdit}>
                 <span>{loanOf(debt, expenses)}</span>
               </Row>
             ))}
-          </Group>
+          </SheetGroup>
           <Button
             className="justify-self-start"
             onClick={onAddDebt}
@@ -319,20 +319,6 @@ function AssetLines({
   );
 }
 
-// A group of rows under its name and its subtotal, named by the name
-// alone.
-function Group({ children, figure, title }: GroupProps): JSX.Element {
-  const id = useId();
-  return (
-    <div aria-labelledby={id} role="group">
-      <Heading figure={figure} id={id}>
-        {title}
-      </Heading>
-      <ul className="divide-y">{children}</ul>
-    </div>
-  );
-}
-
 // How an account's value moves a year, in words: at the plan's rate,
 // at its own, or not at all, a rate below nothing being a loss.
 function growthOf({ growth }: Account): string {
@@ -345,32 +331,6 @@ function growthOf({ growth }: Account): string {
   return growth.rate < 0
     ? `loses ${formatPercent(-growth.rate)} a year`
     : "holds its value";
-}
-
-// A group's name and its subtotal, on one line under a rule, the name
-// carrying the id a group is labelled by.
-function Heading({
-  children,
-  className,
-  figure,
-  id,
-}: {
-  readonly children: string;
-  readonly className?: string;
-  readonly figure: string;
-  readonly id?: string;
-}): JSX.Element {
-  return (
-    <h3
-      className={cn(
-        "flex items-baseline justify-between gap-4 border-b pb-2 label text-muted-foreground",
-        className,
-      )}
-    >
-      <span id={id}>{children}</span>
-      <span className="figure">{figure}</span>
-    </h3>
-  );
 }
 
 // What a loan or a debt is charged, paid and, when a line pays it, the
@@ -394,12 +354,6 @@ function loanOf(debt: Account, expenses: readonly ExpenseLine[]): string {
   ]
     .filter((part) => part !== undefined)
     .join(" · ");
-}
-
-// An item saying a group holds nothing, faint, in the group's list as
-// a row would be.
-function None({ children }: { readonly children: string }): JSX.Element {
-  return <li className="py-3 text-sm text-muted-foreground">{children}</li>;
 }
 
 // The name of a page of the sheet, over its column while there are two,
