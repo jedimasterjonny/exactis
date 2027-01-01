@@ -4,14 +4,11 @@ import type { JSX } from "react";
 import type { Household } from "@/data/household";
 import type { Month } from "@/data/schedule";
 
-import { holdWhileLive } from "@/data/household";
-import { effectiveSyncedOn } from "@/data/portfolio";
 import { isDue } from "@/data/progress";
-import { areTargetsEquivalent } from "@/data/targets";
-import { answerOf } from "@/lib/answer";
-import { closingOn, cutOf, today } from "@/lib/months";
+import { closingOn, today } from "@/lib/months";
 import { monthEnd } from "@/lib/nav";
 import { portfolioBalancesFor } from "@/lib/portfolio-balances";
+import { portfolioSyncStatus } from "@/lib/portfolio-sync";
 import {
   getClosesBack,
   getHousehold,
@@ -86,47 +83,15 @@ function portfolioOf(
   if (owned === null) {
     return null;
   }
-  const base = {
+  return {
     latestQuoteDate: owned.feed.latestQuoteDate,
     latestTransactionDate: owned.feed.latestTransactionDate,
     savedOn: owned.savedOn,
-  };
-  if (owned.feed.targets.kind === "refused") {
-    return { ...base, kind: "refused", reason: owned.feed.targets.reason };
-  }
-  const live = owned.feed.targets.value;
-  const syncedOn = effectiveSyncedOn(base);
-  if (
-    household.targets !== null &&
-    areTargetsEquivalent(household.targets, live) &&
-    (syncedOn < cutOf(month) || household.targets.importedOn >= cutOf(month))
-  ) {
-    return { ...base, kind: "synced", targets: household.targets };
-  }
-  const blocked =
-    household.targets === null
-      ? null
-      : answerOf(() => {
-          holdWhileLive(
-            {
-              ...household,
-              targets: {
-                categories: live.categories,
-                importedOn: syncedOn,
-                portfolios: live.portfolios,
-              },
-            },
-            {
-              cannot: "this allocation cannot be synced",
-              then: "sync it and give its new categories a class",
-            },
-          );
-        });
-  const blockedReason =
-    blocked?.kind === "refused" ? blocked.reason : undefined;
-  return {
-    ...base,
-    ...(blockedReason !== undefined && { blockedReason }),
-    kind: "unsynced",
+    ...portfolioSyncStatus({
+      closeMonth: month,
+      feed: owned.feed,
+      household,
+      savedOn: owned.savedOn,
+    }),
   };
 }

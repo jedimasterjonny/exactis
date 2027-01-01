@@ -11,18 +11,12 @@ import { GlidePath } from "@/components/app/organisms/glide-path";
 import { PlanAssumptions } from "@/components/app/organisms/plan-assumptions";
 import { StatePension } from "@/components/app/organisms/state-pension";
 import { Screen } from "@/components/app/templates/screen";
-import { holdWhileLive } from "@/data/household";
-import { effectiveSyncedOn } from "@/data/portfolio";
 import { realRate } from "@/data/rates";
-import {
-  areTargetBookkeepingEqual,
-  areTargetsEquivalent,
-} from "@/data/targets";
 import { laidOut } from "@/engine/projection";
-import { answerOf } from "@/lib/answer";
 import { formatPercent } from "@/lib/money";
 import { today } from "@/lib/months";
 import { assumptions, sectionLabel } from "@/lib/nav";
+import { portfolioSyncStatus } from "@/lib/portfolio-sync";
 import { getHousehold, getOpened, getSourcesDaysAgo } from "@/store/household";
 import { getPortfolioFeed } from "@/store/portfolio";
 
@@ -133,7 +127,7 @@ function metaOf(rateSet: Chosen, mode: CmaMode): string {
 // Compares the household's owned .portfolio feed against the open
 // branch's saved target allocation, distinguishing intentional scenario
 // retargets (same bookkeeping, different shares) from unsynced updates
-// and evaluating live-CMA sync blockers when saved targets exist.
+// and evaluating live-CMA sync blockers even inside scenarios.
 function portfolioStatusOf(
   owned: Awaited<ReturnType<typeof getPortfolioFeed>>,
   household: Household,
@@ -142,57 +136,35 @@ function portfolioStatusOf(
   if (owned === null) {
     return { kind: "missing" };
   }
-  if (owned.feed.targets.kind === "refused") {
-    return {
-      fileName: owned.fileName,
-      kind: "refused",
-      reason: owned.feed.targets.reason,
-    };
+  const status = portfolioSyncStatus({
+    feed: owned.feed,
+    household,
+    isInScenario,
+    savedOn: owned.savedOn,
+    shouldCheckBlockerInScenario: true,
+  });
+  switch (status.kind) {
+    case "refused":
+      return {
+        fileName: owned.fileName,
+        kind: "refused",
+        reason: status.reason,
+      };
+    case "retargeted":
+    case "synced":
+      return {
+        fileName: owned.fileName,
+        kind: status.kind,
+        version: owned.version,
+      };
+    case "unsynced":
+      return {
+        ...(status.blockedReason !== undefined && {
+          blockedReason: status.blockedReason,
+        }),
+        fileName: owned.fileName,
+        kind: "unsynced",
+        version: owned.version,
+      };
   }
-  const live = owned.feed.targets.value;
-  if (areTargetsEquivalent(household.targets, live)) {
-    return { fileName: owned.fileName, kind: "synced", version: owned.version };
-  }
-  if (
-    isInScenario &&
-    household.targets !== null &&
-    areTargetBookkeepingEqual(household.targets, live)
-  ) {
-    return {
-      fileName: owned.fileName,
-      kind: "retargeted",
-      version: owned.version,
-    };
-  }
-  const blocked =
-    household.targets === null
-      ? null
-      : answerOf(() => {
-          holdWhileLive(
-            {
-              ...household,
-              targets: {
-                categories: live.categories,
-                importedOn: effectiveSyncedOn({
-                  latestQuoteDate: owned.feed.latestQuoteDate,
-                  latestTransactionDate: owned.feed.latestTransactionDate,
-                  savedOn: owned.savedOn,
-                }),
-                portfolios: live.portfolios,
-              },
-            },
-            {
-              cannot: "this allocation cannot be synced",
-              then: "sync it and give its new categories a class",
-            },
-          );
-        });
-  const blockedReason =
-    blocked?.kind === "refused" ? blocked.reason : undefined;
-  return {
-    ...(blockedReason !== undefined && { blockedReason }),
-    fileName: owned.fileName,
-    kind: "unsynced",
-    version: owned.version,
-  };
 }

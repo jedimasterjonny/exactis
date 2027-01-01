@@ -6,17 +6,11 @@ import * as z from "zod";
 import type { Household } from "@/data/household";
 
 import { blendsOf } from "@/data/cma";
-import { holdWhileLive } from "@/data/household";
-import { effectiveSyncedOn } from "@/data/portfolio";
-import {
-  areTargetBookkeepingEqual,
-  areTargetsEquivalent,
-} from "@/data/targets";
 import { laidOut, monthsOn } from "@/engine/projection";
-import { answerOf } from "@/lib/answer";
 import { today } from "@/lib/months";
 import { investedIn } from "@/lib/moved";
 import { cogitator } from "@/lib/nav";
+import { portfolioSyncStatus } from "@/lib/portfolio-sync";
 import { getHousehold, getOpened } from "@/store/household";
 import { getPortfolioFeed } from "@/store/portfolio";
 
@@ -175,52 +169,26 @@ function portfolioOf(
     latestQuoteDate: owned.feed.latestQuoteDate,
     savedOn: owned.savedOn,
   };
-  if (owned.feed.targets.kind === "refused") {
-    return {
-      ...base,
-      syncRefusal: owned.feed.targets.reason,
-      syncState: "refused",
-    };
+  const status = portfolioSyncStatus({
+    feed: owned.feed,
+    household,
+    isInScenario,
+    savedOn: owned.savedOn,
+    shouldCheckBlockerInScenario: false,
+  });
+  switch (status.kind) {
+    case "refused":
+      return { ...base, syncRefusal: status.reason, syncState: "refused" };
+    case "retargeted":
+    case "synced":
+      return { ...base, syncState: status.kind };
+    case "unsynced":
+      return {
+        ...base,
+        ...(status.blockedReason !== undefined && {
+          blockedReason: status.blockedReason,
+        }),
+        syncState: "unsynced",
+      };
   }
-  const live = owned.feed.targets.value;
-  if (areTargetsEquivalent(household.targets, live)) {
-    return { ...base, syncState: "synced" };
-  }
-  if (
-    isInScenario &&
-    household.targets !== null &&
-    areTargetBookkeepingEqual(household.targets, live)
-  ) {
-    return { ...base, syncState: "retargeted" };
-  }
-  const blocked =
-    isInScenario || household.targets === null
-      ? null
-      : answerOf(() => {
-          holdWhileLive(
-            {
-              ...household,
-              targets: {
-                categories: live.categories,
-                importedOn: effectiveSyncedOn({
-                  latestQuoteDate: owned.feed.latestQuoteDate,
-                  latestTransactionDate: owned.feed.latestTransactionDate,
-                  savedOn: owned.savedOn,
-                }),
-                portfolios: live.portfolios,
-              },
-            },
-            {
-              cannot: "this allocation cannot be synced",
-              then: "sync it and give its new categories a class",
-            },
-          );
-        });
-  const blockedReason =
-    blocked?.kind === "refused" ? blocked.reason : undefined;
-  return {
-    ...base,
-    ...(blockedReason !== undefined && { blockedReason }),
-    syncState: "unsynced",
-  };
 }
