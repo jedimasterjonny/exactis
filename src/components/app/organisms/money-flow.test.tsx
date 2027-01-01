@@ -124,8 +124,8 @@ describe("MoneyFlow", () => {
       "£484 a month spare in September 2026, after tax, expenses and fixed payments. What the savings below do not take is taken as spent.",
     );
     expect(steps()).toStrictEqual([
-      "1Workplace pension£4,350 / moMe · £1,380 salary sacrifice from Salary + £2,376 fixed sum + £594 tax relief£52,200 of the £60,000 allowance a year",
-      "2Stocks & shares ISA£1,667 / moMe · fixed sum£20,000 of the £20,000 allowance a year",
+      "1Workplace pension£4,350 / moMe · £1,380 salary sacrifice from Salary + £2,376 fixed sum + £594 tax relief£52,200 of the £60,000 allowance a year at this month's pace",
+      "2Stocks & shares ISA£1,667 / moMe · fixed sum£20,000 of the £20,000 allowance a year at this month's pace",
       "3Current account£0 / mo",
     ]);
     expect(within(flow).getByText("Left over")).toHaveClass("label");
@@ -167,8 +167,8 @@ describe("MoneyFlow", () => {
     });
 
     expect(steps()).toStrictEqual([
-      "1Workplace pension£4,350 / moMe · £1,380 salary sacrifice from Salary + £2,376 fixed sum + £594 tax relief · dropped when short£52,200 of the £60,000 allowance a year",
-      "2Stocks & shares ISA£1,667 / moMe · spare money£20,000 of the £20,000 allowance a year",
+      "1Workplace pension£4,350 / moMe · £1,380 salary sacrifice from Salary + £2,376 fixed sum + £594 tax relief · dropped when short£52,200 of the £60,000 allowance a year at this month's pace",
+      "2Stocks & shares ISA£1,667 / moMe · spare money£20,000 of the £20,000 allowance a year at this month's pace",
       "3Current account£484 / mospare money · no cap",
     ]);
     expect(screen.getByText("£0 / mo")).toHaveClass("figure");
@@ -198,7 +198,7 @@ describe("MoneyFlow", () => {
       "Me · the allowance is used before the spare money reaches it",
     );
     expect(full).toContain(
-      "£20,000 of the £20,000 allowance a year, shared with Stocks & shares ISA",
+      "£20,000 of the £20,000 allowance a year at this month's pace, shared with Stocks & shares ISA",
     );
     expect(bonds).toContain("spare money · no cap");
     expect(short).toContain("£0 / mothe spare money runs out before it");
@@ -215,7 +215,7 @@ describe("MoneyFlow", () => {
     });
 
     expect(steps()[1]).toBe(
-      "2Stocks & shares ISA£500 / moMe · spare money · up to £6,000 a year£6,000 of the £20,000 allowance a year",
+      "2Stocks & shares ISA£500 / moMe · spare money · up to £6,000 a year£6,000 of the £20,000 allowance a year at this month's pace",
     );
   });
 
@@ -227,10 +227,10 @@ describe("MoneyFlow", () => {
     const [first, second] = steps();
 
     expect(first).toContain(
-      "£52,200 of the £60,000 allowance a year, shared with SIPP",
+      "£52,200 of the £60,000 allowance a year at this month's pace, shared with SIPP",
     );
     expect(second).toContain(
-      "£52,200 of the £60,000 allowance a year, shared with Workplace pension",
+      "£52,200 of the £60,000 allowance a year at this month's pace, shared with Workplace pension",
     );
   });
 
@@ -267,7 +267,7 @@ describe("MoneyFlow", () => {
       "Nothing spare in September 2026: tax, expenses and fixed payments take all that comes in.",
     );
     expect(steps()[1]).toBe(
-      "2Stocks & shares ISA£1,150 / moMe · fixed sum£13,802 of the £20,000 allowance a year",
+      "2Stocks & shares ISA£1,150 / moMe · fixed sum£13,802 of the £20,000 allowance a year at this month's pace",
     );
     expect(screen.getByText("Left over")).toHaveClass("label");
     expect(said()).toContain("Taken as spent.");
@@ -440,5 +440,53 @@ describe("MoneyFlow", () => {
     expect(
       screen.getByRole("button", { name: "Move Current account down" }),
     ).toHaveFocus();
+  });
+
+  it("uses the tapered pension allowance from cashFlow and hides non-binding £60,000 caps", () => {
+    renderFlow({
+      savings: [
+        {
+          balance: pension.balance,
+          contribution: { cap: null, kind: "spare" },
+          growth: pension.growth,
+          id: pension.id,
+          kind: pension.kind,
+          name: pension.name,
+          owner: pension.owner,
+        },
+      ],
+      schedule: {
+        expenses: [],
+        income: [
+          {
+            ...salary,
+            amount: 260_000,
+            bonus: 0,
+            match: 0.05,
+            rsu: 0,
+            sacrifice: 0.05,
+          },
+        ],
+      },
+    });
+
+    expect(steps()[0]).toContain(
+      "of the £52,525 allowance a year at this month's pace",
+    );
+    expect(steps()[0]).not.toContain("up to £60,000 a year");
+  });
+
+  it("falls back to the statutory allowance for an unlisted owner", () => {
+    renderFlow({
+      plan: { ...plan, owners: [] },
+      savings: [isa],
+      schedule: { expenses: [], income: [] },
+    });
+
+    expect(
+      screen.getByText(
+        "£0 of the £20,000 allowance a year at this month's pace",
+      ),
+    ).toBeInTheDocument();
   });
 });

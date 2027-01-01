@@ -20,6 +20,7 @@ import { accountGrowthOf } from "@/data/cma";
 import { moveChoices } from "@/data/houses";
 import { markersOf } from "@/data/milestones";
 import { laidOut } from "@/engine/projection";
+import { portfolioAllowanceInputs } from "@/lib/allowances";
 import { balanceOf, drawingTaxOf } from "@/lib/ledger";
 import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
@@ -30,7 +31,7 @@ import {
   resolvePortfolioFeedAccount,
   selectablePortfolioFeedAccounts,
 } from "@/lib/portfolio-balances";
-import { getHousehold } from "@/store/household";
+import { getHousehold, getOpened } from "@/store/household";
 import { getPortfolioFeed } from "@/store/portfolio";
 
 import { AccountLedger } from "./account-ledger";
@@ -70,8 +71,9 @@ export const metadata: Metadata = { title: accountsAndAssets.label };
 // feed is stored) and derives bespoke or fallback CMA rate previews
 // for live and stale links. The day is read once on the server.
 export default async function Accounts(): Promise<JSX.Element> {
-  const [household, owned] = await Promise.all([
+  const [household, opened, owned] = await Promise.all([
     getHousehold(),
+    getOpened(),
     getPortfolioFeed(),
   ]);
   const { accounts, owners } = household;
@@ -82,6 +84,7 @@ export default async function Accounts(): Promise<JSX.Element> {
   );
   const portfolio = portfolioOptionsOf(household, plan, owned?.feed ?? null);
   const day = today();
+  const allowanceInputs = portfolioAllowanceInputs(accounts, owned, day);
   return (
     <Screen
       actions={
@@ -102,7 +105,9 @@ export default async function Accounts(): Promise<JSX.Element> {
       <BalanceDates accounts={accounts} today={day} />
       <AccountLedger
         accounts={accounts}
+        allowanceInputs={allowanceInputs}
         expenses={schedule.expenses}
+        isInScenario={opened?.isKept === true}
         kids={household.children}
         lines={schedule.income}
         milestones={moveChoices(
@@ -113,6 +118,7 @@ export default async function Accounts(): Promise<JSX.Element> {
         owners={owners}
         plan={plan}
         portfolio={portfolio}
+        today={day}
       />
     </Screen>
   );

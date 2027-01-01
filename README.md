@@ -20,8 +20,11 @@ Identity-Aware Proxy.
   tried and on each share of the spending, and which choices and assumptions
   move the chance most. Every future is also drawn as a cell of its own, and any
   one of them can be lived through year by year.
-- Accounts & assets — the owners and children, and every balance, house, car and
-  debt.
+- Accounts & assets — the owners and children, every balance, house, car and
+  debt, where the month's money goes, and each owner's current UK tax-year ISA
+  and pension allowance standing from 6 April to 5 April (counting actual
+  deposits and external cash transfers from the stored `.portfolio` file where
+  linked, and projecting remaining months from the plan).
 - Income & expenses — the income and expense lines, the milestones, and what a
   month of each year puts by or draws.
 - Progress — the balances month by month from the progress points and the notes

@@ -18,7 +18,7 @@ import { CardContent } from "@/components/kit/card";
 import { allowanceOf, isOwned } from "@/data/accounts";
 import { matchOf } from "@/data/income";
 import { drawnFromWords } from "@/data/plan";
-import { cashFlow } from "@/engine/cash-flow";
+import { allowanceKey, cashFlow } from "@/engine/cash-flow";
 import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
 import { formatMonth } from "@/lib/months";
@@ -242,6 +242,22 @@ export function MoneyFlow({
   );
 }
 
+// The owner's yearly ISA or pension allowance from the month's flow
+// (reflecting any taper or money purchase limit), falling back to the
+// statutory allowance when the owner is unlisted.
+function allowanceFor(account: Account, flow: CashFlow): null | number {
+  if (
+    (account.kind === "tax-free" || account.kind === "tax-deferred") &&
+    typeof account.owner === "number"
+  ) {
+    return (
+      flow.allowances.get(allowanceKey(account.owner, account.kind)) ??
+      allowanceOf(account.kind)
+    );
+  }
+  return null;
+}
+
 // What lands in an account in the month, from each source the flow
 // lists it under: what the salaries feeding it land with the NI saved
 // and any match, who they are and whether one is matched, its own fixed
@@ -279,7 +295,7 @@ function Lines({
   readonly savings: readonly Account[];
 }): JSX.Element {
   const take = flow.spare.find((entry) => entry.account.id === account.id);
-  const allowance = allowanceOf(account.kind);
+  const allowance = allowanceFor(account, flow);
   const sharing = savings.filter(
     (other) => other.kind === account.kind && other.owner === account.owner,
   );
@@ -303,7 +319,7 @@ function Lines({
           <ShareBar className="my-1 h-1.5 w-full" share={used / allowance} />
           <span>
             {[
-              `${formatGbp(used)} of the ${formatGbp(allowance)} allowance a year`,
+              `${formatGbp(used)} of the ${formatGbp(allowance)} allowance a year at this month's pace`,
               sharing.length > 1
                 ? `shared with ${listed.format(sharing.filter((other) => other !== account).map(({ name }) => name))}`
                 : undefined,
@@ -388,7 +404,9 @@ function spareOf(
   if (cap === null) {
     return "no cap";
   }
-  return cap === allowance ? undefined : `up to ${formatGbp(cap)} a year`;
+  return allowance !== null && cap >= allowance
+    ? undefined
+    : `up to ${formatGbp(cap)} a year`;
 }
 
 // What a list of payments comes to.
