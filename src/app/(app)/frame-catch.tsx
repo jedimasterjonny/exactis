@@ -1,6 +1,5 @@
 "use client";
 
-import type { ErrorInfo } from "next/error";
 import type { JSX, ReactNode } from "react";
 
 import { catchError } from "next/error";
@@ -26,7 +25,7 @@ interface FrameCatchProps {
 // for the household. The phone's tab bar is drawn again as the layout
 // drew it, as the sidebar is, so a phone keeps its way to another screen.
 export const FrameCatch = catchError(
-  ({ nav, sidebar }: FrameCatchProps, info: ErrorInfo): JSX.Element => (
+  ({ nav, sidebar }: FrameCatchProps, info): JSX.Element => (
     <AppFrame banner={null} nav={nav} sidebar={sidebar}>
       <ScreenError {...info} />
     </AppFrame>

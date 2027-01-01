@@ -495,7 +495,7 @@ describe("ladderOf", () => {
 
   it("names the recommended rung among the rungs", () => {
     const ladder = ladderOf([target("A", 1, 0)], 500);
-    const recommended: Rung = ladder.recommended;
+    const recommended = ladder.recommended;
 
     expect(ladder.rungs).toContain(recommended);
     expect(recommended.count).toBe(1);

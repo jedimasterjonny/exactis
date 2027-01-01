@@ -195,9 +195,6 @@ export interface PortfolioFeed {
   }>;
 }
 
-// A single ascending GBP-per-currency FX observation keyed by UTC epoch day.
-export type PortfolioFxPoint = readonly [epochDay: number, rate: number];
-
 // Non-empty ascending FX observation series shared between cached
 // transaction-implied FX and ECB reference-rate tables.
 export type PortfolioFxSeries = readonly [
@@ -490,6 +487,9 @@ interface PortfolioForeignTransferal {
   readonly epochDay: number;
   readonly signedMinor: number;
 }
+
+// A single ascending GBP-per-currency FX observation keyed by UTC epoch day.
+type PortfolioFxPoint = readonly [epochDay: number, rate: number];
 
 interface PortfolioPerformanceBasisPoint {
   readonly date: string;

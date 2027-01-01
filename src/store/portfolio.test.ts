@@ -35,8 +35,6 @@ import { evaluatePortfolioPerformance } from "@/lib/portfolio-performance";
 import { openedScenario } from "@/lib/scenario";
 import { requireSession } from "@/lib/session";
 
-import type { OwnedPortfolio } from "./portfolio";
-
 import { takeConsoleOutput } from "../../vitest.setup";
 import { cacheTags } from "./cache";
 import {
@@ -89,7 +87,7 @@ describe("the portfolio store", () => {
         },
       ]);
 
-      const owned: null | OwnedPortfolio = await getPortfolio();
+      const owned = await getPortfolio();
       const view = readPortfolioView(
         bytes,
         "northstar.portfolio",

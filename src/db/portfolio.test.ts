@@ -13,8 +13,6 @@ import { inMemory } from "@/db/memory.fixture";
 import { collections, pad10 } from "@/db/schema";
 import { Stale } from "@/lib/answer";
 
-import type { StoredPortfolio } from "./portfolio";
-
 import {
   keepPortfolioAfter,
   readLatestPortfolio,
@@ -44,7 +42,7 @@ describe("portfolio file store", () => {
     });
     expect(await readLatestPortfolioVersion(db)).toBe(1);
 
-    const readFirst: null | StoredPortfolio = await readLatestPortfolio(db);
+    const readFirst = await readLatestPortfolio(db);
     expect(readFirst).toStrictEqual({
       content: firstBytes,
       fileName: "northstar.portfolio",
