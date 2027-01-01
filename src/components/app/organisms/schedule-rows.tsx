@@ -46,6 +46,19 @@ import {
 } from "@/lib/schedule-groups";
 import { laneColumns } from "@/lib/span";
 
+// What opens or locks a lane row: toggling a group's drawer, editing a
+// standalone or subordinate line, or linking a locked line to the
+// screen it is set on.
+type LaneAction =
+  | {
+      readonly controls: string;
+      readonly isExpanded: boolean;
+      readonly kind: "disclosure";
+      readonly onOpen: () => void;
+    }
+  | { readonly kind: "edit"; readonly onOpen: () => void }
+  | { readonly kind: "lock"; readonly lock: NonNullable<Summary["lock"]> };
+
 // A line as the rows read it: what every line holds, with the id the row
 // is keyed on.
 interface Line extends LineValues {
@@ -224,81 +237,24 @@ function GroupHeader<TLine extends Line>({
   );
 
   return (
-    <div
+    <LaneRow
+      action={{
+        controls: panelId,
+        isExpanded,
+        kind: "disclosure",
+        onOpen: onToggle,
+      }}
+      as="div"
+      badge={description.badge}
+      bar={bar}
       className={cn(
-        "relative grid items-center gap-4 py-3 group-first/item:pt-0 folded:grid-cols-1",
+        "py-3 group-first/item:pt-0",
         !isExpanded && "group-last/item:pb-0",
-        laneColumns,
       )}
-    >
-      <div className="unfolded:hidden">
-        <FoldedLines
-          disclosure={{ controls: panelId, isExpanded }}
-          figure={`${description.total} / ${description.cadence}`}
-          name={group.name}
-          onOpen={onToggle}
-        >
-          <span>
-            {[description.badge?.label, description.count, description.growth]
-              .filter((part) => part !== undefined)
-              .join(" · ")}
-          </span>
-          {description.ties !== null && <Ties>{description.ties}</Ties>}
-          <div className="pointer-events-none my-1">{bar}</div>
-          <span>{`${description.years} · ${description.ages}`}</span>
-        </FoldedLines>
-      </div>
-      <div className="grid min-w-0 gap-2 folded:hidden">
-        <div className="flex flex-wrap items-baseline gap-2">
-          <RowOpener
-            controls={panelId}
-            isExpanded={isExpanded}
-            onOpen={onToggle}
-          >
-            {group.name}
-          </RowOpener>
-          {description.badge !== undefined && (
-            <Badge className="self-center" variant={description.badge.variant}>
-              {description.badge.label}
-            </Badge>
-          )}
-          <span className="text-xs text-muted-foreground">
-            {description.count}
-          </span>
-          {description.ties !== null && (
-            <span className="text-xs text-muted-foreground">
-              <Ties>{description.ties}</Ties>
-            </span>
-          )}
-        </div>
-        <div className="pointer-events-none">{bar}</div>
-      </div>
-      <div className="grid gap-0.5 text-right folded:hidden">
-        <span className="figure font-medium">
-          {description.total}
-          <span className="text-xs font-normal text-muted-foreground">
-            {` / ${description.cadence}`}
-          </span>
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {description.growth}
-        </span>
-      </div>
-      <YearAge
-        age={description.ages}
-        className="folded:hidden"
-        year={description.years}
-      />
-      <span className="inline-flex size-7 items-center justify-center folded:hidden">
-        <ChevronDown
-          aria-hidden
-          className={cn(
-            "size-4 text-muted-foreground transition-transform motion-reduce:transition-none",
-            isExpanded && "rotate-180",
-          )}
-        />
-      </span>
-    </div>
+      count={description.count}
+      name={group.name}
+      row={description}
+    />
   );
 }
 
@@ -384,51 +340,39 @@ function GroupRow<TLine extends Line>({
   );
 }
 
-// A single schedule line row, rendered either standalone at top level
-// (showing a quiet "in {group}" tag when it is the sole member of a
-// group) or subordinate inside an expanded group drawer.
-function LineRow<TLine extends Line>({
+// One responsive lane row shared by collapsed/expanded group headers
+// (rendered as a <div> inside <li className="group/item">) and
+// standalone or subordinate line rows (rendered directly as <li>).
+function LaneRow({
+  action,
+  as,
+  badge,
+  bar,
+  className,
+  count,
+  details = [],
   isSubordinate = false,
-  item,
-  milestones,
-  onEdit,
-  plan,
-  side,
+  name,
+  row,
 }: {
+  readonly action: LaneAction;
+  readonly as: "div" | "li";
+  readonly badge: Summary["badge"];
+  readonly bar: JSX.Element;
+  readonly className: string;
+  readonly count?: string;
+  readonly details?: readonly string[];
   readonly isSubordinate?: boolean;
-  readonly item: GroupedLine<TLine>;
-  readonly milestones: readonly Marker[];
-  readonly onEdit: (line: TLine) => void;
-  readonly plan: Plan;
-  readonly side: Side;
+  readonly name: string;
+  readonly row: Row;
 }): JSX.Element {
-  const { line, paid, summary } = item;
-  const row = describe(paid, { milestones, plan }, summary);
-  const held = summary.lock;
-  const soloGroup =
-    !isSubordinate && held === undefined ? soloGroupOf(line) : null;
-  const open = (): void => {
-    onEdit(line);
-  };
-  const bar = (
-    <SpanBar
-      endsAt={paid.endsAt}
-      firstYear={paid.firstYear}
-      isLoan={summary.isLoan === true}
-      lastMonth={paid.lastMonth}
-      lastYear={paid.lastYear}
-      marks={yearsOf(milestones)}
-      plan={plan}
-      side={side}
-      startsAt={paid.startsAt}
-    />
-  );
+  const Tag = as;
 
   return (
-    <li
+    <Tag
       className={cn(
         "relative grid items-center gap-4 folded:grid-cols-1",
-        isSubordinate ? "py-2.5" : "py-3 first:pt-0 last:pb-0",
+        className,
         laneColumns,
       )}
     >
@@ -436,18 +380,30 @@ function LineRow<TLine extends Line>({
         <FoldedLines
           figure={`${row.total} / ${row.cadence}`}
           isSubordinate={isSubordinate}
-          name={line.name}
-          {...(held === undefined
-            ? { onOpen: open }
-            : { href: held.at, lock: <RowLock reason={held.reason} /> })}
+          name={name}
+          {...(action.kind === "lock"
+            ? {
+                href: action.lock.at,
+                lock: <RowLock reason={action.lock.reason} />,
+              }
+            : {
+                onOpen: action.onOpen,
+                ...(action.kind === "disclosure" && {
+                  disclosure: {
+                    controls: action.controls,
+                    isExpanded: action.isExpanded,
+                  },
+                }),
+              })}
         >
           <span>
-            {[summary.badge?.label, row.growth]
+            {[badge?.label, count, row.growth]
               .filter((part) => part !== undefined)
               .join(" · ")}
           </span>
-          {summary.detail !== undefined && <span>{summary.detail}</span>}
-          {soloGroup !== null && <span>{soloGroup}</span>}
+          {details.map((detail) => (
+            <span key={detail}>{detail}</span>
+          ))}
           {row.ties !== null && <Ties>{row.ties}</Ties>}
           <div className="pointer-events-none my-1">{bar}</div>
           <span>{`${row.years} · ${row.ages}`}</span>
@@ -455,29 +411,33 @@ function LineRow<TLine extends Line>({
       </div>
       <div className="grid min-w-0 gap-2 folded:hidden">
         <div className="flex flex-wrap items-baseline gap-2">
-          {held === undefined ? (
-            <RowOpener
-              onOpen={open}
-              weight={isSubordinate ? "normal" : "medium"}
-            >
-              {line.name}
-            </RowOpener>
+          {action.kind === "lock" ? (
+            <RowOpener href={action.lock.at}>{name}</RowOpener>
           ) : (
-            <RowOpener href={held.at}>{line.name}</RowOpener>
+            <RowOpener
+              onOpen={action.onOpen}
+              weight={isSubordinate ? "normal" : "medium"}
+              {...(action.kind === "disclosure" && {
+                controls: action.controls,
+                isExpanded: action.isExpanded,
+              })}
+            >
+              {name}
+            </RowOpener>
           )}
-          {summary.badge !== undefined && (
-            <Badge className="self-center" variant={summary.badge.variant}>
-              {summary.badge.label}
+          {badge !== undefined && (
+            <Badge className="self-center" variant={badge.variant}>
+              {badge.label}
             </Badge>
           )}
-          {summary.detail !== undefined && (
-            <span className="text-xs text-muted-foreground">
-              {summary.detail}
+          {count !== undefined && (
+            <span className="text-xs text-muted-foreground">{count}</span>
+          )}
+          {details.map((detail) => (
+            <span className="text-xs text-muted-foreground" key={detail}>
+              {detail}
             </span>
-          )}
-          {soloGroup !== null && (
-            <span className="text-xs text-muted-foreground">{soloGroup}</span>
-          )}
+          ))}
           {row.ties !== null && (
             <span className="text-xs text-muted-foreground">
               <Ties>{row.ties}</Ties>
@@ -502,13 +462,102 @@ function LineRow<TLine extends Line>({
       </div>
       <YearAge age={row.ages} className="folded:hidden" year={row.years} />
       <span className="inline-flex size-7 items-center justify-center folded:hidden">
-        {held === undefined ? (
-          <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
-        ) : (
-          <RowLock reason={held.reason} />
-        )}
+        <LaneTrailing action={action} />
       </span>
-    </li>
+    </Tag>
+  );
+}
+
+// The desktop trailing indicator in column 4: a rotating chevron for
+// disclosure groups, a right chevron for editable lines, or the lock
+// explaining why a line is edited elsewhere.
+function LaneTrailing({
+  action,
+}: {
+  readonly action: LaneAction;
+}): JSX.Element {
+  switch (action.kind) {
+    case "disclosure":
+      return (
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "size-4 text-muted-foreground transition-transform motion-reduce:transition-none",
+            action.isExpanded && "rotate-180",
+          )}
+        />
+      );
+    case "edit":
+      return (
+        <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
+      );
+    case "lock":
+      return <RowLock reason={action.lock.reason} />;
+  }
+}
+
+// A single schedule line row, rendered either standalone at top level
+// (showing a quiet "in {group}" tag when it is the sole member of a
+// group) or subordinate inside an expanded group drawer.
+function LineRow<TLine extends Line>({
+  isSubordinate = false,
+  item,
+  milestones,
+  onEdit,
+  plan,
+  side,
+}: {
+  readonly isSubordinate?: boolean;
+  readonly item: GroupedLine<TLine>;
+  readonly milestones: readonly Marker[];
+  readonly onEdit: (line: TLine) => void;
+  readonly plan: Plan;
+  readonly side: Side;
+}): JSX.Element {
+  const { line, paid, summary } = item;
+  const row = describe(paid, { milestones, plan }, summary);
+  const held = summary.lock;
+  const soloGroup =
+    !isSubordinate && held === undefined ? soloGroupOf(line) : null;
+  const details = [
+    ...(summary.detail === undefined ? [] : [summary.detail]),
+    ...(soloGroup === null ? [] : [soloGroup]),
+  ];
+  const bar = (
+    <SpanBar
+      endsAt={paid.endsAt}
+      firstYear={paid.firstYear}
+      isLoan={summary.isLoan === true}
+      lastMonth={paid.lastMonth}
+      lastYear={paid.lastYear}
+      marks={yearsOf(milestones)}
+      plan={plan}
+      side={side}
+      startsAt={paid.startsAt}
+    />
+  );
+
+  return (
+    <LaneRow
+      action={
+        held === undefined
+          ? {
+              kind: "edit",
+              onOpen: (): void => {
+                onEdit(line);
+              },
+            }
+          : { kind: "lock", lock: held }
+      }
+      as="li"
+      badge={summary.badge}
+      bar={bar}
+      className={isSubordinate ? "py-2.5" : "py-3 first:pt-0 last:pb-0"}
+      details={details}
+      isSubordinate={isSubordinate}
+      name={line.name}
+      row={row}
+    />
   );
 }
 
