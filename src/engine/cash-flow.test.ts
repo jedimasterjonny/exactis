@@ -17,7 +17,7 @@ import { sam, working } from "@/data/owners.fixture";
 
 import type { CashFlow, Paid, Schedule } from "./cash-flow";
 
-import { cashFlow, inTodaysMoney, totalsOf } from "./cash-flow";
+import { allowanceKey, cashFlow, inTodaysMoney, totalsOf } from "./cash-flow";
 
 // The fixture's lines, each fixed in nominal terms, so it pays what it
 // states in every month whatever prices do and every figure below is
@@ -3011,6 +3011,12 @@ describe("cashFlow", () => {
     expect(
       cashFlow([], schedule, { at: { month: 0, year: 2025 }, plan }),
     ).toStrictEqual({
+      allowances: new Map([
+        [allowanceKey(sam.id, "tax-deferred"), 60000],
+        [allowanceKey(sam.id, "tax-free"), 20000],
+        [allowanceKey(working.id, "tax-deferred"), 60000],
+        [allowanceKey(working.id, "tax-free"), 20000],
+      ]),
       earned: [],
       expenses: 0,
       fed: [],
@@ -3026,6 +3032,149 @@ describe("cashFlow", () => {
       spent: [],
       taxable: 0,
     });
+  });
+
+  it("reports each owner's annual allowances, including tapered and money purchase limits", () => {
+    const highPay: IncomeLine = {
+      ...salary,
+      amount: 260_000,
+      bonus: 0,
+      cadence: "year",
+      feeds: pension.id,
+      match: 0.05,
+      rsu: 0,
+      sacrifice: 0.05,
+    };
+    const tapered = cashFlow(
+      [pension],
+      { expenses: [], income: [highPay] },
+      { at: { month: 0, year: 2026 }, plan },
+    );
+
+    expect(tapered.allowances.get(allowanceKey(working.id, "tax-free"))).toBe(
+      20000,
+    );
+    // threshold = 260,000 (> 200,000); adjusted = 260,000 + 5% match (13,000) + 15% NI on 5% sacrifice (1,950) = 274,950
+    // tapered = 60,000 - (274,950 - 260,000) / 2 = 52,525
+    expect(
+      tapered.allowances.get(allowanceKey(working.id, "tax-deferred")),
+    ).toBeCloseTo(52_525, 6);
+
+    const accessed = cashFlow(
+      [pension],
+      { expenses: [], income: [highPay] },
+      { at: { month: 0, year: 2026 }, drawn: new Set([working.id]), plan },
+    );
+
+    expect(
+      accessed.allowances.get(allowanceKey(working.id, "tax-deferred")),
+    ).toBe(10000);
+  });
+
+  it("reflects the winning feeding branch in allowances when a droppable sacrifice is dropped", () => {
+    const highPay: IncomeLine = {
+      ...salary,
+      amount: 260_000,
+      bonus: 0,
+      cadence: "year",
+      feeds: droppablePension.id,
+      match: 0.05,
+      rsu: 0,
+      sacrifice: 0.05,
+    };
+    const heavySpend: ExpenseLine = {
+      ...household,
+      amount: 30_000,
+      cadence: "month",
+    };
+    const flow = cashFlow(
+      [droppablePension],
+      { expenses: [heavySpend], income: [highPay] },
+      { at: { month: 0, year: 2026 }, plan },
+    );
+
+    expect(flow.fed).toStrictEqual([]);
+    // With the droppable sacrifice dropped, adjusted income drops to £260,000 (no taper).
+    expect(flow.allowances.get(allowanceKey(working.id, "tax-deferred"))).toBe(
+      60000,
+    );
+  });
+
+  it("skips the pre-plan pro-rata allowance and NI-cap deduction when isSinceApril is true", () => {
+    // Plan starts in Jan 2027 (9 months into the 2026/27 tax year).
+    // Without isSinceApril, remainingIn deducts 9/12 of £20,000 (£15,000),
+    // leaving £5,000; with isSinceApril, £12,000 used leaves £8,000.
+    const janPlan = { ...plan, from: 2027, month: 0 };
+    const bigPay: IncomeLine = {
+      ...plain,
+      amount: 20_000,
+      cadence: "month",
+      firstYear: 2026,
+    };
+    const isaKey = allowanceKey(working.id, "tax-free");
+
+    const proRata = cashFlow(
+      [spareIsa],
+      { expenses: [], income: [bigPay] },
+      {
+        at: { month: 0, year: 2027 },
+        plan: janPlan,
+        used: new Map([[isaKey, 12_000]]),
+      },
+    );
+    const fullYear = cashFlow(
+      [spareIsa],
+      { expenses: [], income: [bigPay] },
+      {
+        at: { month: 0, year: 2027 },
+        isSinceApril: true,
+        plan: janPlan,
+        used: new Map([[isaKey, 12_000]]),
+      },
+    );
+
+    expect(proRata.landed.get(isaKey) ?? 0).toBe(0);
+    expect(fullYear.landed.get(isaKey)).toBeCloseTo(8000, 6);
+
+    // Same for the April 2029 £2,000 salary-sacrifice NI exemption cap:
+    // plan starts Jan 2030 (9 months into 2029/30); £1,500 already
+    // sacrificed since April leaves £500 NI-exempt with isSinceApril,
+    // whereas pro-rata deducts 9/12 (£1,500) on top and leaves £0.
+    const jan2030Plan = { ...plan, from: 2030, month: 0 };
+    const postCapSalary: IncomeLine = {
+      ...salary,
+      amount: 10_000,
+      bonus: 0,
+      cadence: "month",
+      feeds: pension.id,
+      firstYear: 2029,
+      match: 0,
+      sacrifice: 0.1,
+    };
+    const proRataCap = cashFlow(
+      [pension],
+      { expenses: [], income: [postCapSalary] },
+      {
+        at: { month: 0, year: 2030 },
+        plan: jan2030Plan,
+        sacrificed: new Map([[working.id, 1500]]),
+      },
+    );
+    const fullYearCap = cashFlow(
+      [pension],
+      { expenses: [], income: [postCapSalary] },
+      {
+        at: { month: 0, year: 2030 },
+        isSinceApril: true,
+        plan: jan2030Plan,
+        sacrificed: new Map([[working.id, 1500]]),
+      },
+    );
+
+    // £1,000 sacrificed: 0 NI-exempt under proRata -> £1,000 landed;
+    // £500 NI-exempt under fullYear -> £1,000 + £500 * 15% = £1,075 landed.
+    expect(proRataCap.fed[0]?.amount).toBeCloseTo(1000, 6);
+    expect(fullYearCap.fed[0]?.amount).toBeCloseTo(1075, 6);
   });
 });
 
@@ -3075,6 +3224,11 @@ describe("inTodaysMoney", () => {
       [flow.spare[0]?.amount, read.spare[0]?.amount],
       [flow.taxable, read.taxable],
       [flow.landed.get("1 tax-free"), read.landed.get("1 tax-free")],
+      [flow.allowances.get("1 tax-free"), read.allowances.get("1 tax-free")],
+      [
+        flow.allowances.get("1 tax-deferred"),
+        read.allowances.get("1 tax-deferred"),
+      ],
     ]) {
       expect(is).toBeCloseTo((was ?? Number.NaN) / 1.03, 9);
     }
