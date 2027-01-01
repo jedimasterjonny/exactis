@@ -2,7 +2,6 @@
 
 import type { JSX } from "react";
 
-import { cn } from "cn";
 import { Archive, Pencil, Plus, Wallet } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -14,6 +13,11 @@ import type {
 
 import { Ledger } from "@/components/app/atoms/ledger";
 import { RowAction } from "@/components/app/atoms/row-action";
+import {
+  SheetEmpty,
+  SheetGroup,
+  SheetHeading,
+} from "@/components/app/atoms/sheet-group";
 import { EmptyState } from "@/components/app/molecules/empty-state";
 import { FoldedLines } from "@/components/app/molecules/folded-lines";
 import { LabelledSwitch } from "@/components/app/molecules/labelled-switch";
@@ -70,7 +74,6 @@ export function PortfolioAccounts({
 }: PortfolioAccountsProps): JSX.Element {
   const [isShowingRetired, setIsShowingRetired] = useState(false);
   const securitiesHeadingId = useId();
-  const standaloneHeadingId = useId();
 
   const {
     hasRetired,
@@ -165,21 +168,23 @@ export function PortfolioAccounts({
                 role="group"
               >
                 <div className="grid unfolded:grid-cols-2 unfolded:gap-x-12">
-                  <Heading
+                  <SheetHeading
                     figure={formatCurrency(investedTotal, "GBP")}
                     id={securitiesHeadingId}
                   >
                     Securities accounts
-                  </Heading>
-                  <Heading
+                  </SheetHeading>
+                  <SheetHeading
                     className="folded:hidden"
                     figure={formatCurrency(refCashTotal, "GBP")}
                   >
                     Reference cash account
-                  </Heading>
+                  </SheetHeading>
                 </div>
                 <ul className="divide-y">
-                  {pairs.length === 0 && <None>No securities accounts</None>}
+                  {pairs.length === 0 && (
+                    <SheetEmpty>No securities accounts</SheetEmpty>
+                  )}
                   {pairs.map(({ reference, securities }) => {
                     const rowId = `securities:${securities.id}`;
                     return (
@@ -236,60 +241,55 @@ export function PortfolioAccounts({
                   })}
                 </ul>
               </div>
-              <div aria-labelledby={standaloneHeadingId} role="group">
-                <Heading
-                  figure={formatCurrency(standaloneCashTotal, "GBP")}
-                  id={standaloneHeadingId}
-                >
-                  Standalone cash accounts
-                </Heading>
-                <ul className="divide-y">
-                  {standaloneCash.length === 0 && <None>None</None>}
-                  {standaloneCash.map((account) => {
-                    const rowId = `cash:${account.id}`;
-                    return (
-                      <li
-                        className="flex items-start gap-1"
-                        data-row-id={rowId}
-                        key={account.id}
-                      >
-                        <div className="relative min-w-0 flex-1 py-3">
-                          <FoldedLines
-                            figure={formatCurrency(
-                              account.balance,
-                              account.currency,
-                            )}
-                            name={account.name}
-                            onOpen={
-                              onOpenCash === undefined
-                                ? undefined
-                                : (): void => {
-                                    onOpenCash(account.id);
-                                  }
-                            }
-                          >
-                            <span>{cashDetail(account)}</span>
-                            <RetiredFlag isRetired={account.isRetired} />
-                          </FoldedLines>
-                        </div>
-                        {editCash !== undefined && (
-                          <RowAction
-                            className="mt-2 shrink-0 pointer-coarse:mt-0.5"
-                            icon={Pencil}
-                            name={`Edit ${account.name}`}
-                            onClick={() => {
-                              editCash(
-                                account,
-                                neighboursOf(visibleRowIds, rowId),
-                              );
-                            }}
-                          />
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
+              <SheetGroup
+                figure={formatCurrency(standaloneCashTotal, "GBP")}
+                title="Standalone cash accounts"
+              >
+                {standaloneCash.length === 0 && <SheetEmpty>None</SheetEmpty>}
+                {standaloneCash.map((account) => {
+                  const rowId = `cash:${account.id}`;
+                  return (
+                    <li
+                      className="flex items-start gap-1"
+                      data-row-id={rowId}
+                      key={account.id}
+                    >
+                      <div className="relative min-w-0 flex-1 py-3">
+                        <FoldedLines
+                          figure={formatCurrency(
+                            account.balance,
+                            account.currency,
+                          )}
+                          name={account.name}
+                          onOpen={
+                            onOpenCash === undefined
+                              ? undefined
+                              : (): void => {
+                                  onOpenCash(account.id);
+                                }
+                          }
+                        >
+                          <span>{cashDetail(account)}</span>
+                          <RetiredFlag isRetired={account.isRetired} />
+                        </FoldedLines>
+                      </div>
+                      {editCash !== undefined && (
+                        <RowAction
+                          className="mt-2 shrink-0 pointer-coarse:mt-0.5"
+                          icon={Pencil}
+                          name={`Edit ${account.name}`}
+                          onClick={() => {
+                            editCash(
+                              account,
+                              neighboursOf(visibleRowIds, rowId),
+                            );
+                          }}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </SheetGroup>
               <div className="border-t pt-4">
                 <Ledger
                   steps={[
@@ -342,36 +342,6 @@ function excludedDetail(currencies: readonly string[]): string | undefined {
   return currencies.length === 0
     ? undefined
     : `Excludes ${currencies.join(", ")} cash with no GBP exchange rate`;
-}
-
-// A group heading and its sterling subtotal, matching BalanceSheet.
-function Heading({
-  children,
-  className,
-  figure,
-  id,
-}: {
-  readonly children: string;
-  readonly className?: string;
-  readonly figure: string;
-  readonly id?: string;
-}): JSX.Element {
-  return (
-    <h3
-      className={cn(
-        "flex items-baseline justify-between gap-4 border-b pb-2 label text-muted-foreground",
-        className,
-      )}
-    >
-      <span id={id}>{children}</span>
-      <span className="figure">{figure}</span>
-    </h3>
-  );
-}
-
-// A muted placeholder row when a group holds no accounts.
-function None({ children }: { readonly children: string }): JSX.Element {
-  return <li className="py-3 text-sm text-muted-foreground">{children}</li>;
 }
 
 // The right-hand half of a paired securities row: its reference cash
