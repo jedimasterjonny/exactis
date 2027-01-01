@@ -16,6 +16,11 @@ import {
 
 import type { Month } from "@/data/schedule";
 
+import {
+  ChartTip,
+  ChartTipHeader,
+  ChartTipRow,
+} from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { formatWholePercent } from "@/lib/money";
 import { atOf, formatMonthShort, labelOf } from "@/lib/months";
@@ -247,26 +252,21 @@ function PlacedTooltip({
     return null;
   }
   return (
-    <div className="grid min-w-48 gap-1.5 chart-tip" role="status">
-      <span className="grid gap-0.5">
-        <span className="font-medium">{formatMonthShort(row.month)}</span>
-        {row.note !== null && (
-          <span className="text-muted-foreground">{row.note}</span>
-        )}
-      </span>
+    <ChartTip className="grid min-w-48 gap-1.5">
+      <ChartTipHeader
+        detail={row.note ?? undefined}
+        title={formatMonthShort(row.month)}
+      />
       {row.lines.map((line) => (
         <span key={line}>{line}</span>
       ))}
       {row.figures.length > 0 && (
         <span className="grid gap-0.5 border-t pt-1.5">
           {row.figures.map(([name, figure]) => (
-            <span className="flex items-center gap-2" key={name}>
-              <span className="text-muted-foreground">{name}</span>
-              <span className="ml-auto figure font-medium">{figure}</span>
-            </span>
+            <ChartTipRow key={name} label={name} value={figure} />
           ))}
         </span>
       )}
-    </div>
+    </ChartTip>
   );
 }

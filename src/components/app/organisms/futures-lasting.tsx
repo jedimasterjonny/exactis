@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { ChartTip } from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { runLength } from "@/engine/futures";
 import { formatCount } from "@/lib/count";
@@ -219,7 +220,7 @@ function LastingTooltip({
     return null;
   }
   return (
-    <div className="grid gap-0.5 chart-tip whitespace-nowrap" role="status">
+    <ChartTip className="grid gap-0.5 whitespace-nowrap">
       <span className="font-medium">
         {`${String(point.share)}% of the spending planned`}
       </span>
@@ -229,6 +230,6 @@ function LastingTooltip({
         </span>
         {` of ${formatCount(runLength)} last`}
       </span>
-    </div>
+    </ChartTip>
   );
 }

@@ -3,7 +3,6 @@
 import type { JSX } from "react";
 import type { TooltipContentProps } from "recharts";
 
-import { cn } from "cn";
 import { useId } from "react";
 import {
   Area,
@@ -17,6 +16,11 @@ import {
 
 import type { PortfolioPerformance } from "@/data/portfolio";
 
+import {
+  ChartTip,
+  ChartTipHeader,
+  ChartTipRow,
+} from "@/components/app/atoms/chart-tip";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { axisOf } from "@/lib/axis";
 import {
@@ -202,62 +206,47 @@ function PerformanceTooltip({
     row.invested > 0 ? formatSignedPercent(row.gain / row.invested) : null;
 
   return (
-    <div className="grid min-w-48 gap-1.5 chart-tip" role="status">
-      <span className="grid gap-0.5">
-        <span className="font-medium">{formatMonthShort(row.month)}</span>
-        {row.isPartialMonth && (
-          <span className="text-muted-foreground">
-            {`As of ${formatDay(row.date)}`}
-          </span>
-        )}
-      </span>
-      <span className="flex items-center gap-2">
-        <span
-          aria-hidden
-          className="h-0.5 w-3 rounded-full bg-chart-1 forced-color-adjust-none"
-        />
-        <span className="text-muted-foreground">Portfolio value</span>
-        <span className="ml-auto figure font-medium">
-          {formatGbp(row.value)}
-        </span>
-      </span>
-      <span className="flex items-center gap-2">
-        <span
-          aria-hidden
-          className="w-3 border-t-[1.5px] border-dashed border-muted-foreground"
-        />
-        <span className="text-muted-foreground">Amount invested</span>
-        <span className="ml-auto figure font-medium">
-          {formatGbp(row.invested)}
-        </span>
-      </span>
-      <span className="grid gap-1 border-t pt-1.5">
-        <span className="flex items-center gap-2">
-          <span className="font-medium">Total growth</span>
+    <ChartTip className="grid min-w-48 gap-1.5">
+      <ChartTipHeader
+        detail={row.isPartialMonth ? `As of ${formatDay(row.date)}` : undefined}
+        title={formatMonthShort(row.month)}
+      />
+      <ChartTipRow
+        label="Portfolio value"
+        swatch={
           <span
-            className={cn(
-              "ml-auto figure font-medium",
-              toneClassOf(formattedGrowth),
-            )}
-          >
-            {formattedGrowth}
-          </span>
-        </span>
+            aria-hidden
+            className="h-0.5 w-3 rounded-full bg-chart-1 forced-color-adjust-none"
+          />
+        }
+        value={formatGbp(row.value)}
+      />
+      <ChartTipRow
+        label="Amount invested"
+        swatch={
+          <span
+            aria-hidden
+            className="w-3 border-t-[1.5px] border-dashed border-muted-foreground"
+          />
+        }
+        value={formatGbp(row.invested)}
+      />
+      <span className="grid gap-1 border-t pt-1.5">
+        <ChartTipRow
+          isEmphasized
+          label="Total growth"
+          value={formattedGrowth}
+          valueClassName={toneClassOf(formattedGrowth)}
+        />
         {formattedReturn !== null && (
-          <span className="flex items-center gap-2">
-            <span className="text-muted-foreground">Return</span>
-            <span
-              className={cn(
-                "ml-auto figure font-medium",
-                toneClassOf(formattedReturn),
-              )}
-            >
-              {formattedReturn}
-            </span>
-          </span>
+          <ChartTipRow
+            label="Return"
+            value={formattedReturn}
+            valueClassName={toneClassOf(formattedReturn)}
+          />
         )}
       </span>
-    </div>
+    </ChartTip>
   );
 }
 

@@ -26,6 +26,11 @@ import type { Plan } from "@/data/plan";
 import type { Tie } from "@/data/schedule";
 import type { ProjectionPoint } from "@/engine/projection";
 
+import {
+  ChartTip,
+  ChartTipHeader,
+  ChartTipRow,
+} from "@/components/app/atoms/chart-tip";
 import { EmptyState } from "@/components/app/molecules/empty-state";
 import { LabelledSwitch } from "@/components/app/molecules/labelled-switch";
 import { buttonVariants } from "@/components/kit/button";
@@ -898,85 +903,78 @@ function ProjectionTooltip({
     .map(({ name }) => name);
   const theirs = household?.(point) ?? null;
   return (
-    <div className="grid min-w-44 gap-1.5 chart-tip" role="status">
-      <span className="grid gap-0.5">
-        <span className="font-medium">
-          {`${String(point.year)} · Age ${String(point.age)}`}
-        </span>
-        {falling.length > 0 && (
-          <span className="text-muted-foreground">
-            {listed.format(falling)}
-          </span>
-        )}
-      </span>
+    <ChartTip className="grid min-w-44 gap-1.5">
+      <ChartTipHeader
+        detail={listed.format(falling)}
+        title={`${String(point.year)} · Age ${String(point.age)}`}
+      />
       {[
         ...series.filter(({ isOwed }) => !isOwed).reverse(),
         ...series.filter(({ isOwed }) => isOwed),
       ]
         .filter((line) => !line.isCash && valueIn(point, line) !== 0)
         .map((line) => (
-          <span className="flex items-center gap-2" key={line.key}>
+          <ChartTipRow
+            key={line.key}
+            label={line.name}
+            swatch={
+              <span
+                aria-hidden
+                className="h-0.5 w-3 rounded-full forced-color-adjust-none"
+                style={{ backgroundColor: `var(--color-${line.key})` }}
+              />
+            }
+            value={formatGbp(valueIn(point, line))}
+          />
+        ))}
+      <ChartTipRow
+        className="border-t pt-1.5"
+        label={total}
+        value={formatGbp(totalIn(point, series))}
+      />
+      {theirs !== null && (
+        <ChartTipRow
+          label="Household"
+          swatch={
             <span
               aria-hidden
-              className="h-0.5 w-3 rounded-full forced-color-adjust-none"
-              style={{ backgroundColor: `var(--color-${line.key})` }}
+              className="w-3 border-t border-dashed border-muted-foreground"
             />
-            <span className="text-muted-foreground">{line.name}</span>
-            <span className="ml-auto figure font-medium">
-              {formatGbp(valueIn(point, line))}
-            </span>
-          </span>
-        ))}
-      <span className="flex items-center gap-2 border-t pt-1.5">
-        <span className="text-muted-foreground">{total}</span>
-        <span className="ml-auto figure font-medium">
-          {formatGbp(totalIn(point, series))}
-        </span>
-      </span>
-      {theirs !== null && (
-        <span className="flex items-center gap-2">
-          <span
-            aria-hidden
-            className="w-3 border-t border-dashed border-muted-foreground"
-          />
-          <span className="text-muted-foreground">Household</span>
-          <span className="ml-auto figure font-medium">
-            {formatGbp(theirs)}
-          </span>
-        </span>
+          }
+          value={formatGbp(theirs)}
+        />
       )}
       {locked
         .filter((line) => line.valueAt(point) !== 0)
         .map((line) => (
-          <span className="flex items-center gap-2" key={line.key}>
-            <span
-              aria-hidden
-              className="w-3 border-t-[1.5px] border-dashed"
-              style={{ borderColor: `var(--color-${line.key})` }}
-            />
-            <span className="text-muted-foreground">{`${line.name} (locked)`}</span>
-            <span className="ml-auto figure font-medium">
-              {formatGbp(line.valueAt(point))}
-            </span>
-          </span>
+          <ChartTipRow
+            key={line.key}
+            label={`${line.name} (locked)`}
+            swatch={
+              <span
+                aria-hidden
+                className="w-3 border-t-[1.5px] border-dashed"
+                style={{ borderColor: `var(--color-${line.key})` }}
+              />
+            }
+            value={formatGbp(line.valueAt(point))}
+          />
         ))}
       {point.early > 0 && (
-        <span className="flex items-center gap-2">
-          <span className="text-muted-foreground">Drawn early</span>
-          <span className="ml-auto figure font-medium text-caution">
-            {formatGbp(point.early)}
-          </span>
-        </span>
+        <ChartTipRow
+          label="Drawn early"
+          value={formatGbp(point.early)}
+          valueClassName="text-caution"
+        />
       )}
       {point.uncovered > 0 && (
-        <span className="flex items-center gap-2">
-          <span className="text-muted-foreground">Uncovered</span>
-          <span className="ml-auto figure font-medium text-destructive">
-            {formatGbp(point.uncovered)}
-          </span>
-        </span>
+        <ChartTipRow
+          label="Uncovered"
+          value={formatGbp(point.uncovered)}
+          valueClassName="text-destructive"
+        />
       )}
-    </div>
+    </ChartTip>
   );
 }
 
