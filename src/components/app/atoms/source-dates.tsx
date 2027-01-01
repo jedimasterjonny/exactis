@@ -4,7 +4,7 @@ import type { Deductions, Vintages } from "@/data/cma";
 import type { Curve } from "@/data/inflation";
 import type { Targets } from "@/data/targets";
 
-import { vintageMonth } from "@/data/cma";
+import { cmaVintageCaption } from "@/lib/cma-copy";
 import { formatDated } from "@/lib/months";
 
 interface SourceDatesProps {
@@ -39,14 +39,14 @@ export function SourceDates({
       value:
         cma === null
           ? "Not pulled yet"
-          : `${vintageMonth(cma.latest)}, data ${formatDated(cma.latest.asOf, today)}`,
+          : cmaVintageCaption("blackrock", cma.latest, today),
     },
     ...(bny === null
       ? []
       : [
           {
             name: "BNY CMA",
-            value: `${vintageMonth(bny.latest, "bny")} edition, updated ${formatDated(bny.latest.asOf, today)}`,
+            value: cmaVintageCaption("bny", bny.latest, today),
           },
         ]),
     {

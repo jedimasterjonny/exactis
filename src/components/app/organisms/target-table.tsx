@@ -22,7 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/kit/table";
-import { vintageName } from "@/data/cma";
+import { houseLabel, sleeveConflictsOf, vintageName } from "@/data/cma";
 import { useSender } from "@/hooks/use-sender";
 import { formatCurveRate, formatPercent } from "@/lib/money";
 
@@ -88,9 +88,16 @@ export function TargetTable({
     ],
   );
   const { send } = useSender();
-  const houseName = house === "bny" ? "BNY" : "BlackRock";
-  const otherName = house === "bny" ? "BlackRock" : "BNY";
+  const houseName = houseLabel(house);
+  const otherName = houseLabel(house === "bny" ? "blackrock" : "bny");
   const returnHeading = house === "bny" ? "10y return" : "20y return";
+  const conflicts = new Map(
+    sleeveConflictsOf(
+      categories,
+      { cma, mappings: shown },
+      { cma: otherCma, mappings: otherMappings },
+    ).map(({ category, otherSleeve }) => [category.id, otherSleeve]),
+  );
 
   function map(category: Target, asset: null | string): void {
     send(
@@ -142,16 +149,19 @@ export function TargetTable({
               const target = formatPercent(category.share);
               const mapped = mappedOf(category, cma, shown);
               const isAsked = category.share > 0;
+              const conflictSleeve = conflicts.get(category.id);
               const flags = [
                 ...(cma === null ? [] : unblended(cma, mapped, house)).map(
                   (text) => ({ isMuted: !isAsked, text }),
                 ),
-                ...sleeveConflict(mapped, {
-                  category,
-                  cma: otherCma,
-                  mappings: otherMappings,
-                  name: otherName,
-                }).map((text) => ({ isMuted: !isAsked, text })),
+                ...(conflictSleeve === undefined
+                  ? []
+                  : [
+                      {
+                        isMuted: !isAsked,
+                        text: `${otherName} maps to ${groupNames[conflictSleeve].toLowerCase()}`,
+                      },
+                    ]),
                 ...(isAsked && !category.isImplemented
                   ? [{ isMuted: true, text: unimplemented }]
                   : []),
@@ -354,29 +364,6 @@ function mappedOf(
   return asset === undefined
     ? { kind: "unpriced", name }
     : { asset, kind: "priced" };
-}
-
-// Flags when both houses price the category's mapped classes but assign
-// them to opposite sleeves, which blocks dual-house modes.
-function sleeveConflict(
-  mapped: Mapped,
-  other: {
-    readonly category: Target;
-    readonly cma: Cma | null;
-    readonly mappings: readonly Mapping[];
-    readonly name: string;
-  },
-): readonly string[] {
-  if (mapped.kind !== "priced" || other.cma === null) {
-    return [];
-  }
-  const paired = mappedOf(other.category, other.cma, other.mappings);
-  if (paired.kind !== "priced" || paired.asset.sleeve === mapped.asset.sleeve) {
-    return [];
-  }
-  return [
-    `${other.name} maps to ${groupNames[paired.asset.sleeve].toLowerCase()}`,
-  ];
 }
 
 // What the flag on a category the CMA cannot blend says: that it has no

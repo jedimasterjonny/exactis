@@ -29,6 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/kit/dropdown-menu";
 import { suggestedMappings } from "@/data/class-table";
+import { houseLabel, unmappedCountOf } from "@/data/cma";
 import { range, splitFor } from "@/data/lifestrategy";
 import { withSyncNote } from "@/data/portfolio";
 import { useSender } from "@/hooks/use-sender";
@@ -106,8 +107,8 @@ export function TargetAllocation({
   const { isSending: isMapping, send: sendMapping } = useSender();
   const { isSending: isRetargeting, send: sendRetarget } = useSender();
   const unmapped: Readonly<Record<CmaHouse, number>> = {
-    blackrock: unmappedCount(cma, targets, mappings),
-    bny: unmappedCount(bny, targets, bnyMappings),
+    blackrock: unmappedCountOf(cma, { mappings, targets }),
+    bny: unmappedCountOf(bny, { mappings: bnyMappings, targets }),
   };
   const activeHouse: CmaHouse =
     bny === null
@@ -138,7 +139,7 @@ export function TargetAllocation({
       : portfolioStatus.version;
 
   function mapNames(): void {
-    const label = activeHouse === "bny" ? "BNY" : "BlackRock";
+    const label = houseLabel(activeHouse);
     sendMapping(async () => mapByName(activeHouse), {
       failure: `${label} classes not mapped`,
       success: (mapped) => ({
@@ -451,27 +452,4 @@ function footerCopyOf(
 // What a split reads as, "90% equity and 10% bonds".
 function splitSaid({ stocks }: Allocation): string {
   return `${formatWholePercent(stocks)} equity and ${formatWholePercent(1 - stocks)} bonds`;
-}
-
-// Positive-share categories that are unmapped or mapped onto a class
-// the house's latest CMA does not price.
-function unmappedCount(
-  vintage: Cma | null,
-  targets: null | Targets,
-  houseMappings: readonly Mapping[],
-): number {
-  if (vintage === null || targets === null) {
-    return 0;
-  }
-  const priced = new Set(vintage.assets.map(({ name }) => name));
-  const byCategory = new Map(
-    houseMappings.map(({ asset, category }) => [category, asset]),
-  );
-  return targets.categories.filter(({ id, share }) => {
-    if (share <= 0) {
-      return false;
-    }
-    const mapped = byCategory.get(id);
-    return mapped === undefined || !priced.has(mapped);
-  }).length;
 }

@@ -13,14 +13,13 @@ import type {
   Vintages,
 } from "@/data/cma";
 import type { Curve } from "@/data/inflation";
-import type { Allocation, Rates } from "@/data/rates";
+import type { Allocation } from "@/data/rates";
 import type { Targets } from "@/data/targets";
 
 import { Note } from "@/components/app/atoms/note";
 import { Worksheet } from "@/components/app/atoms/worksheet";
 import { Button } from "@/components/kit/button";
-import { comparedHousesOf } from "@/data/cma";
-import { resultsOf } from "@/data/rates";
+import { averageRatesOf, comparedHousesOf, houseLabel } from "@/data/cma";
 import { formatPercent, formatPoints, formatSignedPoints } from "@/lib/money";
 
 interface CmaComparisonProps {
@@ -220,31 +219,13 @@ function liveDetailOf(
 ): string {
   switch (mode) {
     case "average": {
-      const avgRates: Rates = {
-        bonds:
-          (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2 -
-          deductions.fees,
-        dividends: deductions.dividends,
-        inflation: compared.blackrock.planInflation,
-        stocks:
-          (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) /
-            2 -
-          deductions.fees -
-          deductions.dividends,
-      };
-      const avgRebalancing =
-        (compared.rebalancing.blackrock.portfolio +
-          compared.rebalancing.bny.portfolio) /
-        2;
-      const avgReal = resultsOf(avgRates, compared.allocation, avgRebalancing)
-        .real.portfolio;
-      return `Live: Average (${formatPercent(avgReal)})`;
+      const { results } = averageRatesOf(compared, deductions);
+      return `Live: Average (${formatPercent(results.real.portfolio)})`;
     }
     case "blackrock":
-      return "Live: BlackRock";
     case "bny":
-      return "Live: BNY";
+      return `Live: ${houseLabel(mode)}`;
     case "lower":
-      return `Live: Lower of the two (${compared.lowerHouse === "bny" ? "BNY" : "BlackRock"} at ${formatPercent(compared.real[compared.lowerHouse].portfolio)})`;
+      return `Live: Lower of the two (${houseLabel(compared.lowerHouse)} at ${formatPercent(compared.real[compared.lowerHouse].portfolio)})`;
   }
 }

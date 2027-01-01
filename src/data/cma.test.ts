@@ -19,7 +19,9 @@ import type { Targets } from "./targets";
 import {
   accountGrowthOf,
   accountTargetsOf,
+  averageRatesOf,
   blendsOf,
+  categorySleevesOf,
   cmaHouses,
   cmaModes,
   cmaRates,
@@ -28,11 +30,14 @@ import {
   globalBondsByHouse,
   houseEvaluationOf,
   houseHorizon,
+  houseLabel,
   lowerHouseOf,
   rebalancingOf,
   riskOf,
+  sleeveConflictsOf,
   spreadOf,
   stocksMoved,
+  unmappedCountOf,
   usesBlackRock,
   usesBny,
   vintageMonth,
@@ -2140,5 +2145,163 @@ describe("multi-source CMA modes", () => {
         derived,
       ),
     ).toStrictEqual({ short: "No inflation curve is pulled" });
+  });
+});
+
+describe("houseLabel", () => {
+  it("returns the display label for each CMA publisher", () => {
+    expect(houseLabel("blackrock")).toBe("BlackRock");
+    expect(houseLabel("bny")).toBe("BNY");
+  });
+});
+
+describe("averageRatesOf", () => {
+  const dualSources: CmaSources = {
+    bny: { latest: bnyCma, previous: null },
+    bnyMappings,
+    cma: { latest: cma, previous: null },
+    cmaMode: "average",
+    curve,
+    deductions: { dividends: 0.02, fees: 0.002 },
+    mappings,
+    targets,
+  };
+
+  it("averages twenty-year gross returns and rebalancing across both houses and derives net results", () => {
+    const compared = comparedOf(dualSources);
+    const averaged = averageRatesOf(compared, dualSources.deductions);
+    const derived = derivedOf(dualSources);
+
+    expect(averaged.gross20.stocks).toBeCloseTo(
+      (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) / 2,
+      12,
+    );
+    expect(averaged.gross20.bonds).toBeCloseTo(
+      (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2,
+      12,
+    );
+    expect(averaged.gross20.portfolio).toBeCloseTo(
+      0.8 * averaged.gross20.stocks + 0.2 * averaged.gross20.bonds,
+      12,
+    );
+    expect(averaged.rebalancing.portfolio).toBeCloseTo(derived.rebalancing, 12);
+    expect(averaged.rates).toStrictEqual(derived.rates);
+    expect(averaged.results.nominal.portfolio).toBeCloseTo(
+      planRate(derived.rates, derived.allocation, derived.rebalancing),
+      12,
+    );
+  });
+
+  it("keeps rebalancing at zero when either house lacks risk", () => {
+    const compared = comparedOf({
+      ...dualSources,
+      cma: { latest: unread, previous: null },
+    });
+    const averaged = averageRatesOf(compared, dualSources.deductions);
+
+    expect(compared.hasBothRisks).toBe(false);
+    expect(averaged.rebalancing).toStrictEqual({
+      bonds: 0,
+      portfolio: 0,
+      stocks: 0,
+    });
+  });
+});
+
+describe("categorySleevesOf", () => {
+  it("maps priced categories to their sleeves and omits unmapped, unpriced, and null-vintage entries", () => {
+    const ukId =
+      targets.categories.find(({ name }) => name === "UK equity")?.id ?? "";
+    const giltsId =
+      targets.categories.find(({ name }) => name === "Short-dated gilts")?.id ??
+      "";
+    const ftseUsaId =
+      targets.categories.find(({ name }) => name === "FTSE USA")?.id ?? "";
+
+    expect(categorySleevesOf(null, mappings)).toStrictEqual(new Map());
+
+    const sleeves = categorySleevesOf(
+      cma,
+      remapped({ "Short-dated gilts": "Retired Class" }),
+    );
+    expect(sleeves.get(ukId)).toBe("stocks");
+    expect(sleeves.get(giltsId)).toBeUndefined();
+    expect(sleeves.get(ftseUsaId)).toBeUndefined();
+  });
+});
+
+describe("sleeveConflictsOf", () => {
+  it("flags only categories that both houses price onto opposite sleeves, including zero-share ones", () => {
+    const conflicts = sleeveConflictsOf(
+      targets.categories,
+      {
+        cma,
+        mappings: remapped({
+          // Unpriced in primary house while priced in BNY: must not flag.
+          "Short-dated gilts": "Retired BlackRock Class",
+        }),
+      },
+      {
+        cma: bnyCma,
+        mappings: remapped(
+          {
+            // Zero-share conflict: BlackRock stocks vs BNY bonds.
+            "FTSE All-Share": "UK Gilt 3-5 Year",
+            // Unmapped in primary house while priced in BNY: must not flag.
+            "FTSE USA": "US Large Cap Equity",
+            // Unpriced in other house while priced in primary: must not flag.
+            "Global emerging markets": "Retired BNY Class",
+            // Unmapped in other house while priced in primary: must not flag.
+            "Global small cap": null,
+            // Positive-share conflict: BlackRock stocks vs BNY bonds.
+            "UK equity": "UK Gilt 3-5 Year",
+          },
+          bnyMappings,
+        ),
+      },
+    );
+
+    expect(
+      conflicts.map(({ category, otherSleeve, sleeve }) => ({
+        name: category.name,
+        otherSleeve,
+        sleeve,
+      })),
+    ).toStrictEqual([
+      { name: "UK equity", otherSleeve: "bonds", sleeve: "stocks" },
+      { name: "FTSE All-Share", otherSleeve: "bonds", sleeve: "stocks" },
+    ]);
+    expect(
+      sleeveConflictsOf(
+        targets.categories,
+        { cma: null, mappings },
+        { cma: bnyCma, mappings: bnyMappings },
+      ),
+    ).toStrictEqual([]);
+    expect(
+      sleeveConflictsOf(
+        targets.categories,
+        { cma, mappings },
+        { cma: null, mappings: bnyMappings },
+      ),
+    ).toStrictEqual([]);
+  });
+});
+
+describe("unmappedCountOf", () => {
+  it("counts positive-share categories that are unmapped or unpriced and returns 0 when inputs are absent", () => {
+    expect(unmappedCountOf(null, { mappings, targets })).toBe(0);
+    expect(unmappedCountOf(cma, { mappings, targets: null })).toBe(0);
+    // FTSE USA is unmapped in the reference fixture but has share === 0.
+    expect(unmappedCountOf(cma, { mappings, targets })).toBe(0);
+    expect(
+      unmappedCountOf(cma, {
+        mappings: remapped({
+          "Global small cap": "Retired Class",
+          "UK equity": null,
+        }),
+        targets,
+      }),
+    ).toBe(2);
   });
 });

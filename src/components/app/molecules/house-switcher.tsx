@@ -5,18 +5,14 @@ import { cn } from "cn";
 import type { CmaHouse } from "@/data/cma";
 
 import { Badge } from "@/components/kit/badge";
+import { cmaHouses } from "@/data/cma";
+import { houseTitle } from "@/lib/cma-copy";
 
 interface HouseSwitcherProps {
   readonly onSelect: (house: CmaHouse) => void;
   readonly selected: CmaHouse;
   readonly unmapped: Readonly<Record<CmaHouse, number>>;
 }
-
-const houses: readonly { readonly house: CmaHouse; readonly label: string }[] =
-  [
-    { house: "blackrock", label: "BlackRock (20y)" },
-    { house: "bny", label: "BNY (10y)" },
-  ];
 
 // Segmented toggle group choosing which CMA house's class mappings are
 // shown on Target allocation. Each button reports its pressed state,
@@ -34,7 +30,7 @@ export function HouseSwitcher({
       className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg bg-muted p-1 forced-colors:border forced-colors:border-[CanvasText]"
       role="group"
     >
-      {houses.map(({ house, label }) => {
+      {cmaHouses.map((house) => {
         const isSelected = house === selected;
         const count = unmapped[house];
         return (
@@ -52,7 +48,7 @@ export function HouseSwitcher({
             }}
             type="button"
           >
-            {label}
+            {houseTitle(house)}
             {count > 0 && (
               <>
                 {" "}

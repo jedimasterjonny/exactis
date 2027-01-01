@@ -15,9 +15,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/kit/dropdown-menu";
-import { vintageMonth, vintageName } from "@/data/cma";
+import { houseLabel } from "@/data/cma";
 import { useSender } from "@/hooks/use-sender";
-import { formatDay } from "@/lib/months";
+import { cmaPullToast, cmaVintageCaption, houseTitle } from "@/lib/cma-copy";
 
 interface CmaPullMenuProps {
   readonly bny: null | Vintages;
@@ -35,23 +35,12 @@ export function CmaPullMenu({ bny, cma }: CmaPullMenuProps): JSX.Element {
   const { isSending: isPulling, send: sendPull } = useSender();
 
   function pull(house: CmaHouse): void {
-    const label = house === "bny" ? "BNY" : "BlackRock";
     setIsOpen(false);
     setPullingHouse(house);
-    sendPull(async () => pullCma(house), {
-      failure: `${label} CMA not pulled`,
-      success: (pulled) => ({
-        description:
-          house === "bny"
-            ? `${vintageName(pulled, "bny")} edition, updated ${formatDay(pulled.asOf)}`
-            : `${vintageName(pulled, "blackrock")}, data as of ${formatDay(pulled.asOf)}`,
-        title: `${label} CMA pulled`,
-      }),
-    });
+    sendPull(async () => pullCma(house), cmaPullToast(house));
   }
 
-  const busyLabel =
-    pullingHouse === "bny" ? "Pulling BNY…" : "Pulling BlackRock…";
+  const busyLabel = `Pulling ${houseLabel(pullingHouse)}…`;
 
   return (
     <DropdownMenu onOpenChange={setIsOpen} open={!isPulling && isOpen}>
@@ -63,32 +52,27 @@ export function CmaPullMenu({ bny, cma }: CmaPullMenuProps): JSX.Element {
         <ChevronDown aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto max-w-80">
-        <DropdownMenuItem
-          className="flex-col items-start gap-0.5"
-          onClick={() => {
-            pull("blackrock");
-          }}
-        >
-          BlackRock (20y)
-          <span className="text-xs text-muted-foreground">
-            {cma === null
-              ? "Not pulled yet"
-              : `${vintageMonth(cma.latest, "blackrock")}, data ${formatDay(cma.latest.asOf)}`}
-          </span>
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          className="flex-col items-start gap-0.5"
-          onClick={() => {
-            pull("bny");
-          }}
-        >
-          BNY (10y)
-          <span className="text-xs text-muted-foreground">
-            {bny === null
-              ? "Not pulled yet"
-              : `${vintageMonth(bny.latest, "bny")} edition, updated ${formatDay(bny.latest.asOf)}`}
-          </span>
-        </DropdownMenuItem>
+        {(
+          [
+            { house: "blackrock", vintages: cma },
+            { house: "bny", vintages: bny },
+          ] as const
+        ).map(({ house, vintages }) => (
+          <DropdownMenuItem
+            className="flex-col items-start gap-0.5"
+            key={house}
+            onClick={() => {
+              pull(house);
+            }}
+          >
+            {houseTitle(house)}
+            <span className="text-xs text-muted-foreground">
+              {vintages === null
+                ? "Not pulled yet"
+                : cmaVintageCaption(house, vintages.latest)}
+            </span>
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );

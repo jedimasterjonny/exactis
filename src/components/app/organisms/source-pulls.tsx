@@ -14,7 +14,7 @@ import { PortfolioSync } from "@/components/app/atoms/portfolio-sync";
 import { HousePricesPull } from "@/components/app/molecules/house-prices-pull";
 import { Badge } from "@/components/kit/badge";
 import { buttonVariants } from "@/components/kit/button";
-import { vintageMonth } from "@/data/cma";
+import { cmaVintageCaption } from "@/lib/cma-copy";
 import { formatDated, formatDay, formatMonthShort } from "@/lib/months";
 import { portfolio as portfolioScreen } from "@/lib/nav";
 import { formatPortfolioDates, sourcesOf } from "@/lib/sources";
@@ -201,7 +201,7 @@ function rowOf(
         line:
           bny === null
             ? "Not pulled yet"
-            : `${vintageMonth(bny.latest, "bny")} edition, updated ${formatDated(bny.latest.asOf, today)}`,
+            : cmaVintageCaption("bny", bny.latest, today),
         name: "BNY CMA",
         pull: <CmaPull house="bny" />,
       };
@@ -212,7 +212,7 @@ function rowOf(
         line:
           cma === null
             ? "Not pulled yet"
-            : `${vintageMonth(cma.latest)}, data ${formatDated(cma.latest.asOf, today)}`,
+            : cmaVintageCaption("blackrock", cma.latest, today),
         name: "BlackRock CMA",
         pull: <CmaPull house="blackrock" />,
       };
