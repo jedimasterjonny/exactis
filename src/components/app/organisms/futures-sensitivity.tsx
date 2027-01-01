@@ -11,6 +11,7 @@ import type { Schedule } from "@/engine/cash-flow";
 import type { FactorSpec, Sensitivity } from "@/engine/futures";
 
 import { Note } from "@/components/app/atoms/note";
+import { ProgressBar } from "@/components/app/atoms/progress-bar";
 import { TornadoBar } from "@/components/app/atoms/tornado-bar";
 import { SectionCard } from "@/components/app/organisms/section-card";
 import { CardContent } from "@/components/kit/card";
@@ -158,20 +159,12 @@ export function FuturesSensitivity({
             </p>
           )}
           {isComputing && (
-            <div
+            <ProgressBar
               aria-labelledby={statusId}
-              aria-valuemax={100}
-              aria-valuemin={0}
-              aria-valuenow={done}
-              className="absolute inset-x-0 -bottom-3.5 h-1 w-full max-w-84 overflow-hidden rounded-full bg-input forced-colors:outline"
-              role="progressbar"
-            >
-              <div
-                className="h-full rounded-full bg-chart-1 ease-linear motion-safe:transition-[width] forced-colors:bg-[CanvasText]"
-                data-slot="sensitivity-fill"
-                style={{ width: `${String(done)}%` }}
-              />
-            </div>
+              className="absolute inset-x-0 -bottom-3.5"
+              fillSlot="sensitivity-fill"
+              value={done}
+            />
           )}
         </div>
 
