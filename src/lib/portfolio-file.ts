@@ -14,6 +14,7 @@ import type {
   NewPortfolioAccount,
   NewPortfolioSecurity,
   NewPortfolioTransaction,
+  PortfolioCashInflow,
   PortfolioCategory,
   PortfolioFeed,
   PortfolioGrossValue,
@@ -1553,6 +1554,54 @@ function cashCurrenciesOf(
   return currencies;
 }
 
+// Aggregated gross cash inflows (deposits and inbound cash transfers,
+// ignoring removals and self-transfers) per cash account id, keyed by
+// UTC ISO date, optional sending cash account id, and receiving
+// currency. Transactions lacking an in-range timestamp, targeting no
+// declared cash account, or carrying a non-positive amount are skipped.
+function cashInflowsOf(
+  rawTransactions: readonly Message[],
+  {
+    cashCurrencies,
+    pounds,
+  }: {
+    readonly cashCurrencies: ReadonlyMap<string, string>;
+    readonly pounds: ReadonlyMap<string, number>;
+  },
+): ReadonlyMap<string, readonly PortfolioCashInflow[]> {
+  const byAccount = new Map<string, Map<string, PortfolioCashInflow>>();
+  for (const entry of rawTransactions) {
+    const parsed = parseCashInflow(entry, { cashCurrencies, pounds });
+    if (parsed === null) {
+      continue;
+    }
+    const { accountId, inflow } = parsed;
+    const key = `${inflow.on}\0${inflow.fromAccountId ?? ""}\0${inflow.currency}`;
+    const bucket =
+      byAccount.get(accountId) ?? new Map<string, PortfolioCashInflow>();
+    const existing = bucket.get(key);
+    bucket.set(
+      key,
+      existing === undefined
+        ? inflow
+        : {
+            ...existing,
+            amountGbp:
+              existing.amountGbp === null || inflow.amountGbp === null
+                ? null
+                : roundPence(existing.amountGbp + inflow.amountGbp),
+          },
+    );
+    byAccount.set(accountId, bucket);
+  }
+  return new Map(
+    [...byAccount].map(([accountId, entries]) => [
+      accountId,
+      [...entries.values()].toSorted(compareCashInflows),
+    ]),
+  );
+}
+
 // The classes of the client's Asset Allocation taxonomy, as written,
 // or a refusal naming the taxonomies it has instead.
 function classesIn(client: Message): readonly Class[] {
@@ -1580,6 +1629,20 @@ function classOf(message: Message): Class {
     rank: int32At(message, fields.class.rank),
     weight: int32At(message, fields.class.weight),
   };
+}
+
+function compareCashInflows(
+  one: PortfolioCashInflow,
+  other: PortfolioCashInflow,
+): number {
+  const byDate = one.on.localeCompare(other.on);
+  if (byDate !== 0) {
+    return byDate;
+  }
+  const bySource = (one.fromAccountId ?? "").localeCompare(
+    other.fromAccountId ?? "",
+  );
+  return bySource === 0 ? one.currency.localeCompare(other.currency) : bySource;
 }
 
 // Validates an ISO-style 3-letter uppercase currency code, allowing GBX
@@ -1863,6 +1926,12 @@ function feedAccountsOf(
     cashBalances,
     pounds,
   });
+  const inflowsByCashId = cashInflowsOf(rawTransactions, {
+    cashCurrencies: new Map(
+      rawCash.map((account) => [account.id, account.currency]),
+    ),
+    pounds,
+  });
   const rawPortfolios = messagesAt(client, fields.client.portfolios).map(
     (portfolio, index) => ({
       id:
@@ -1893,6 +1962,7 @@ function feedAccountsOf(
     balanceGbp: account.balanceGbp,
     currency: account.currency,
     id: account.id,
+    inflows: inflowsByCashId.get(account.id) ?? [],
     isRetired: account.isRetired,
     lastTransactionDate: txDates.cash.get(account.id) ?? null,
     name: account.name,
@@ -2541,6 +2611,88 @@ function opensWith(bytes: Uint8Array, text: string): boolean {
 function optionalText(message: Message, number: number): string | undefined {
   const value = textAt(message, number)?.trim();
   return value === undefined || value === "" ? undefined : value;
+}
+
+// Parses a single deposit or inbound cash transfer into a declared
+// cash account, or returns null for other types, invalid dates,
+// self-transfers, undeclared destinations, or non-positive amounts.
+function parseCashInflow(
+  entry: Message,
+  {
+    cashCurrencies,
+    pounds,
+  }: {
+    readonly cashCurrencies: ReadonlyMap<string, string>;
+    readonly pounds: ReadonlyMap<string, number>;
+  },
+): null | { readonly accountId: string; readonly inflow: PortfolioCashInflow } {
+  const type = int32At(entry, fields.transaction.type);
+  if (type !== deposit && type !== cashTransfer) {
+    return null;
+  }
+  const on = validTransactionDateOf(entry);
+  if (on === null) {
+    return null;
+  }
+  const rawAmount = int64At(entry, fields.transaction.amount) / hundredths;
+  if (type === deposit) {
+    const accountId = optionalText(entry, fields.transaction.account);
+    const accountCurrency =
+      accountId === undefined ? undefined : cashCurrencies.get(accountId);
+    if (
+      accountId === undefined ||
+      accountCurrency === undefined ||
+      rawAmount <= 0
+    ) {
+      return null;
+    }
+    const currency =
+      optionalText(entry, fields.transaction.currency) ?? accountCurrency;
+    const rate = pounds.get(currency);
+    return {
+      accountId,
+      inflow: {
+        amountGbp: rate === undefined ? null : roundPence(rawAmount * rate),
+        currency,
+        on,
+      },
+    };
+  }
+  const fromAccountId = optionalText(entry, fields.transaction.account);
+  const toAccountId = optionalText(entry, fields.transaction.otherAccount);
+  const toCurrency =
+    toAccountId === undefined ? undefined : cashCurrencies.get(toAccountId);
+  if (
+    toAccountId === undefined ||
+    toCurrency === undefined ||
+    fromAccountId === toAccountId
+  ) {
+    return null;
+  }
+  const credit = transferCreditOf(entry, rawAmount);
+  if (credit <= 0) {
+    return null;
+  }
+  const fromCurrency =
+    optionalText(entry, fields.transaction.currency) ??
+    (fromAccountId === undefined
+      ? undefined
+      : cashCurrencies.get(fromAccountId));
+  return {
+    accountId: toAccountId,
+    inflow: {
+      amountGbp: transferInflowGbp({
+        credit,
+        fromCurrency,
+        pounds,
+        rawAmount,
+        toCurrency,
+      }),
+      currency: toCurrency,
+      ...(fromAccountId !== undefined && { fromAccountId }),
+      on,
+    },
+  };
 }
 
 // Patches an existing PTransaction message in place while keeping
@@ -4045,6 +4197,34 @@ function transferCreditMinorOf(transaction: Message, fallback: number): number {
 // amount itself when both accounts share a currency.
 function transferCreditOf(transaction: Message, fallback: number): number {
   return transferCreditMinorOf(transaction, fallback * hundredths) / hundredths;
+}
+
+// What a cash transfer into toCurrency is worth in GBP: for a GBP-funded
+// transfer into a foreign cash account, prefer the exact GBP debited;
+// otherwise convert the credited amount using the latest GBP rate.
+function transferInflowGbp({
+  credit,
+  fromCurrency,
+  pounds,
+  rawAmount,
+  toCurrency,
+}: {
+  readonly credit: number;
+  readonly fromCurrency: string | undefined;
+  readonly pounds: ReadonlyMap<string, number>;
+  readonly rawAmount: number;
+  readonly toCurrency: string;
+}): null | number {
+  if (
+    toCurrency !== "GBP" &&
+    toCurrency !== "GBX" &&
+    fromCurrency === "GBP" &&
+    rawAmount > 0
+  ) {
+    return roundPence(rawAmount);
+  }
+  const rate = pounds.get(toCurrency);
+  return rate === undefined ? null : roundPence(credit * rate);
 }
 
 // A taxonomy's classes as the tree from its root. A class with no id

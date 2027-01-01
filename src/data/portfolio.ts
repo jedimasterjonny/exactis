@@ -170,6 +170,16 @@ export interface NewPortfolioTransaction {
   readonly type: TransactionType;
 }
 
+// Aggregated gross cash inflow (deposit or inbound cash transfer) into
+// a Portfolio Performance cash account on one UTC ISO date, converted
+// to sterling when a GBP rate is known (or null when missing FX).
+export interface PortfolioCashInflow {
+  readonly amountGbp: null | number;
+  readonly currency: string;
+  readonly fromAccountId?: string;
+  readonly on: string;
+}
+
 // One leaf classification in the file's Asset Allocation taxonomy: its
 // protobuf classification id, disambiguated display name, and the active
 // catalogued security UUIDs assigned to it.
@@ -450,6 +460,7 @@ interface PortfolioFeedCashAccount {
   readonly balanceGbp: null | number;
   readonly currency: string;
   readonly id: string;
+  readonly inflows: readonly PortfolioCashInflow[];
   readonly isRetired: boolean;
   readonly lastTransactionDate: null | string;
   readonly name: string;

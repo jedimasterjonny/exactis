@@ -4971,6 +4971,7 @@ describe("readPortfolioFeed", () => {
             balanceGbp: 750,
             currency: "GBP",
             id: "cash-isa",
+            inflows: [{ amountGbp: 2000, currency: "GBP", on: "2026-09-10" }],
             isRetired: false,
             lastTransactionDate: "2026-09-12",
             name: "Northstar ISA Cash",
@@ -5723,6 +5724,7 @@ describe("readPortfolioFeed", () => {
       ]),
     );
     expect(outOfRangeFeed.accounts.cash[0]?.lastTransactionDate).toBeNull();
+    expect(outOfRangeFeed.accounts.cash[0]?.inflows).toStrictEqual([]);
 
     // Blank-named referencing securities accounts fall back to "a securities account",
     // duplicate active referencing names are deduplicated while keeping isShared true,
@@ -5809,6 +5811,453 @@ describe("readPortfolioFeed", () => {
     expect(refSecById.get("port-ret-only")?.referenceCash?.isShared).toBe(
       false,
     );
+  });
+
+  it("extracts gross deposits and inbound cash transfers per cash account while skipping withdrawals, self-transfers, and invalid entries", () => {
+    const day1 = Date.UTC(2026, 4, 10) / 1000; // 2026-05-10
+    const day2 = Date.UTC(2026, 4, 12) / 1000; // 2026-05-12
+    // GROSS_VALUE unit: type 0, amount/currency + fxAmount/fxCurrency + exchangeRate
+    const file = portfolioFile([
+      [
+        3,
+        [
+          [1, "cash-isa"],
+          [2, "ISA Cash"],
+          [3, "GBP"],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-bank"],
+          [2, "Current Account"],
+          [3, "GBP"],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-usd"],
+          [2, "USD Cash"],
+          [3, "USD"],
+        ],
+      ],
+      [
+        3,
+        [
+          [1, "cash-jpy"],
+          [2, "JPY Cash"],
+          [3, "JPY"],
+        ],
+      ],
+      // Two GBP deposits into cash-isa on day2 (one without tx currency) -> aggregated to £2,000.
+      [
+        5,
+        [
+          [1, "dep-1"],
+          [2, 6],
+          [3, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 150_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "dep-2"],
+          [2, 6],
+          [3, "cash-isa"],
+          [9, [[1, day2]]],
+          [11, 50_000],
+        ],
+      ],
+      // Foreign-currency deposit into cash-isa on day2 with missing FX (tests currency tie-breaker & null rate).
+      [
+        5,
+        [
+          [1, "dep-jpy-in-isa"],
+          [2, 6],
+          [3, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "JPY"],
+          [11, 10_000],
+        ],
+      ],
+      // Earlier deposit on day1 -> sorted before day2.
+      [
+        5,
+        [
+          [1, "dep-early"],
+          [2, 6],
+          [3, "cash-isa"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 100_000],
+        ],
+      ],
+      // Two same-day inbound transfers from cash-bank into cash-isa on day2 (£750 + £250 = £1,000).
+      [
+        5,
+        [
+          [1, "xfer-bank-to-isa"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 75_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-bank-to-isa-2"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 25_000],
+        ],
+      ],
+      // Inbound transfer without sending account field (tests omitted fromAccountId).
+      [
+        5,
+        [
+          [1, "xfer-no-from"],
+          [2, 5],
+          [5, "cash-bank"],
+          [9, [[1, day1]]],
+          [11, 25_000],
+        ],
+      ],
+      // Withdrawal, dividend, and interest on cash-isa -> all ignored.
+      [
+        5,
+        [
+          [1, "rem-1"],
+          [2, 7],
+          [3, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 50_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "div-1"],
+          [2, 8],
+          [3, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 12_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "int-1"],
+          [2, 9],
+          [3, "cash-isa"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 3000],
+        ],
+      ],
+      // Skipped edge deposits: missing account, undeclared account, zero amount, undated.
+      [
+        5,
+        [
+          [1, "dep-no-acc"],
+          [2, 6],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 10_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "dep-ghost"],
+          [2, 6],
+          [3, "cash-missing"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 10_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "dep-zero"],
+          [2, 6],
+          [3, "cash-isa"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 0],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "dep-undated"],
+          [2, 6],
+          [3, "cash-isa"],
+          [10, "GBP"],
+          [11, 10_000],
+        ],
+      ],
+      // Skipped edge transfers: self-transfer, missing destination, undeclared destination, zero credit.
+      [
+        5,
+        [
+          [1, "xfer-self"],
+          [2, 5],
+          [3, "cash-isa"],
+          [5, "cash-isa"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 50_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-no-dest"],
+          [2, 5],
+          [3, "cash-bank"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 50_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-ghost-dest"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-missing"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 50_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-zero"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-isa"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 0],
+        ],
+      ],
+      // Cross-currency GBP -> USD transfer on day1 (£800 debited -> $1,000 credited).
+      // Because day2's USD -> GBP transfer sets USD->GBP = 1.0, preserving £800 proves exact
+      // GBP debit precedence over credit * latestRate ($1,000 * 1.0 = £1,000).
+      [
+        5,
+        [
+          [1, "xfer-gbp-to-usd"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-usd"],
+          [9, [[1, day1]]],
+          [11, 80_000],
+          [
+            15,
+            [
+              [1, 0],
+              [2, 80_000],
+              [3, "GBP"],
+              [4, 100_000],
+              [5, "USD"],
+            ],
+          ],
+        ],
+      ],
+      // USD deposit into cash-usd on day2 -> converted at latest USD->GBP rate 1.0 ($500 = £500).
+      [
+        5,
+        [
+          [1, "dep-usd"],
+          [2, 6],
+          [3, "cash-usd"],
+          [9, [[1, day2]]],
+          [10, "USD"],
+          [11, 50_000],
+        ],
+      ],
+      // USD -> GBP transfer on day2 ($250 debited -> £250 credited directly to cash-bank, setting USD->GBP = 1.0).
+      [
+        5,
+        [
+          [1, "xfer-usd-to-gbp"],
+          [2, 5],
+          [3, "cash-usd"],
+          [5, "cash-bank"],
+          [9, [[1, day2]]],
+          [10, "USD"],
+          [11, 25_000],
+          [
+            15,
+            [
+              [1, 0],
+              [2, 25_000],
+              [3, "USD"],
+              [4, 25_000],
+              [5, "GBP"],
+            ],
+          ],
+        ],
+      ],
+      // Standalone GBP -> JPY transfer on day1 (£100 debited with no JPY FX rate -> preserved as £100).
+      [
+        5,
+        [
+          [1, "xfer-gbp-to-jpy"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-jpy"],
+          [9, [[1, day1]]],
+          [10, "GBP"],
+          [11, 10_000],
+        ],
+      ],
+      // Same-day JPY transfers on day2 merging known + null (from cash-bank) and null + known (from cash-usd).
+      [
+        5,
+        [
+          [1, "xfer-jpy-known-first"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-jpy"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 10_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-jpy-no-fx"],
+          [2, 5],
+          [3, "cash-bank"],
+          [5, "cash-jpy"],
+          [9, [[1, day2]]],
+          [10, "EUR"],
+          [11, 10_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-jpy-null-first"],
+          [2, 5],
+          [3, "cash-usd"],
+          [5, "cash-jpy"],
+          [9, [[1, day2]]],
+          [10, "EUR"],
+          [11, 10_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "xfer-jpy-known-second"],
+          [2, 5],
+          [3, "cash-usd"],
+          [5, "cash-jpy"],
+          [9, [[1, day2]]],
+          [10, "GBP"],
+          [11, 5000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "dep-jpy-1"],
+          [2, 6],
+          [3, "cash-jpy"],
+          [9, [[1, day2]]],
+          [10, "JPY"],
+          [11, 10_000],
+        ],
+      ],
+      [
+        5,
+        [
+          [1, "dep-jpy-2"],
+          [2, 6],
+          [3, "cash-jpy"],
+          [9, [[1, day2]]],
+          [10, "JPY"],
+          [11, 20_000],
+        ],
+      ],
+      [12, "GBP"],
+    ]);
+
+    const feed = readPortfolioFeed(file);
+    const byId = new Map(
+      feed.accounts.cash.map((account) => [account.id, account]),
+    );
+
+    expect(byId.get("cash-isa")?.inflows).toStrictEqual([
+      { amountGbp: 1000, currency: "GBP", on: "2026-05-10" },
+      { amountGbp: 2000, currency: "GBP", on: "2026-05-12" },
+      { amountGbp: null, currency: "JPY", on: "2026-05-12" },
+      {
+        amountGbp: 1000,
+        currency: "GBP",
+        fromAccountId: "cash-bank",
+        on: "2026-05-12",
+      },
+    ]);
+    expect(byId.get("cash-bank")?.inflows).toStrictEqual([
+      { amountGbp: 250, currency: "GBP", on: "2026-05-10" },
+      {
+        amountGbp: 250,
+        currency: "GBP",
+        fromAccountId: "cash-usd",
+        on: "2026-05-12",
+      },
+    ]);
+    expect(byId.get("cash-usd")?.inflows).toStrictEqual([
+      {
+        amountGbp: 800,
+        currency: "USD",
+        fromAccountId: "cash-bank",
+        on: "2026-05-10",
+      },
+      { amountGbp: 500, currency: "USD", on: "2026-05-12" },
+    ]);
+    expect(byId.get("cash-jpy")?.inflows).toStrictEqual([
+      {
+        amountGbp: 100,
+        currency: "JPY",
+        fromAccountId: "cash-bank",
+        on: "2026-05-10",
+      },
+      { amountGbp: null, currency: "JPY", on: "2026-05-12" },
+      {
+        amountGbp: null,
+        currency: "JPY",
+        fromAccountId: "cash-bank",
+        on: "2026-05-12",
+      },
+      {
+        amountGbp: null,
+        currency: "JPY",
+        fromAccountId: "cash-usd",
+        on: "2026-05-12",
+      },
+    ]);
   });
 });
 
