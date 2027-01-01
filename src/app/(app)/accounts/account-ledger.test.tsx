@@ -73,6 +73,7 @@ function renderLedger(
   render(
     <AccountLedger
       accounts={accounts}
+      allowanceInputs={{ byAccountId: {}, freshness: null, isStale: false }}
       expenses={[]}
       kids={[]}
       lines={[]}
@@ -85,6 +86,7 @@ function renderLedger(
         planRate: plan.rate,
         rates: {},
       }}
+      today="2026-09-15"
       {...props}
     />,
     { wrapper: Toaster },
@@ -155,13 +157,18 @@ describe("AccountLedger", () => {
     ]);
     expect(within(flow()).getByText("Sect. III.ii")).toHaveClass("label");
     expect(
+      within(
+        screen.getByRole("region", { name: "Tax-year allowances" }),
+      ).getByText("Sect. III.iii"),
+    ).toHaveClass("label");
+    expect(
       within(screen.getByRole("region", { name: "Owners" })).getByText(
-        "Sect. III.iii",
+        "Sect. III.iv",
       ),
     ).toHaveClass("label");
     expect(
       within(screen.getByRole("region", { name: "Children" })).getByText(
-        "Sect. III.iv",
+        "Sect. III.v",
       ),
     ).toHaveClass("label");
   });
@@ -211,8 +218,32 @@ describe("AccountLedger", () => {
       within(flow()).queryByRole("button", { name: "Reorder" }),
     ).not.toBeInTheDocument();
     expect(
+      within(
+        screen.getByRole("region", { name: "Tax-year allowances" }),
+      ).getByText("Sect. III.iii"),
+    ).toHaveClass("label");
+    expect(
+      within(screen.getByRole("region", { name: "Owners" })).getByText(
+        "Sect. III.iv",
+      ),
+    ).toHaveClass("label");
+  });
+
+  it("omits tax-year allowances and keeps sequential numerals when savings hold only cash", () => {
+    renderLedger({ accounts: [cash] });
+
+    expect(within(flow()).getByText("Sect. III.ii")).toHaveClass("label");
+    expect(
+      screen.queryByRole("region", { name: "Tax-year allowances" }),
+    ).not.toBeInTheDocument();
+    expect(
       within(screen.getByRole("region", { name: "Owners" })).getByText(
         "Sect. III.iii",
+      ),
+    ).toHaveClass("label");
+    expect(
+      within(screen.getByRole("region", { name: "Children" })).getByText(
+        "Sect. III.iv",
       ),
     ).toHaveClass("label");
   });
@@ -1273,5 +1304,66 @@ describe("AccountLedger", () => {
     ).toHaveAccessibleDescription(
       "Its £397,512 leaves the balance sheet, and it cannot be brought back.",
     );
+  });
+
+  it("recomputes Tax-year allowances live over optimistic order when savings are reordered", async () => {
+    const isaA: Account = {
+      ...isa,
+      contribution: { cap: null, kind: "spare" },
+      id: 101,
+      name: "ISA Alpha",
+    };
+    const isaB: Account = {
+      ...isa,
+      contribution: { cap: null, kind: "spare" },
+      id: 102,
+      name: "ISA Beta",
+    };
+    const [salary] = incomeLines;
+    const { promise, resolve } = Promise.withResolvers<Answer<undefined>>();
+    vi.mocked(placeAccountsInOrder).mockReturnValue(promise);
+
+    renderLedger({
+      accounts: [isaA, isaB],
+      expenses: [{ ...expenseLines[0], amount: 3500, firstYear: 2026 }],
+      lines: [
+        {
+          ...salary,
+          amount: 80_000,
+          bonus: 0,
+          feeds: null,
+          match: 0,
+          rsu: 0,
+          sacrifice: 0,
+        },
+      ],
+    });
+
+    const allowancesCard = screen.getByRole("region", {
+      name: "Tax-year allowances",
+    });
+    const subRows = (): string[] =>
+      within(allowancesCard)
+        .getAllByRole("listitem")
+        .slice(1)
+        .map((item) => item.textContent);
+
+    // Before reorder: ISA Alpha is listed first and receives all spare planned contributions.
+    expect(subRows()[0]).toContain("ISA Alpha");
+    expect(subRows()[0]).toContain("planned");
+    expect(subRows()[1]).toContain("ISA Beta");
+    expect(subRows()[1]).not.toContain("planned");
+
+    // Reorder ISA Beta ahead of ISA Alpha: optimistic order updates Tax-year allowances at once.
+    fireEvent.click(screen.getByRole("button", { name: "Reorder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move ISA Beta up" }));
+
+    expect(subRows()[0]).toContain("ISA Beta");
+    expect(subRows()[0]).toContain("planned");
+    expect(subRows()[1]).toContain("ISA Alpha");
+    expect(subRows()[1]).not.toContain("planned");
+
+    resolve(accepted(undefined));
+    await flush();
   });
 });

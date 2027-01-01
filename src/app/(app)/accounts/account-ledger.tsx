@@ -14,6 +14,7 @@ import type { IncomeLine } from "@/data/income";
 import type { Owner } from "@/data/owners";
 import type { Plan } from "@/data/plan";
 import type { Secured } from "@/data/secured";
+import type { PortfolioAllowanceInputs } from "@/lib/allowances";
 import type { PlanMonth } from "@/lib/loans";
 
 import { placeAccountsInOrder, removeAccount } from "@/actions/accounts";
@@ -26,11 +27,13 @@ import { HouseDialog } from "@/components/app/organisms/house-dialog";
 import { MoneyFlow } from "@/components/app/organisms/money-flow";
 import { OwnerList } from "@/components/app/organisms/owner-list";
 import { SectionCard } from "@/components/app/organisms/section-card";
+import { TaxYearAllowances } from "@/components/app/organisms/tax-year-allowances";
 import { Button } from "@/components/kit/button";
 import { CardContent } from "@/components/kit/card";
 import { isAsset } from "@/data/accounts";
 import { useRemover } from "@/hooks/use-remover";
 import { useSender } from "@/hooks/use-sender";
+import { taxYearAllowances } from "@/lib/allowances";
 import { feedersOf } from "@/lib/feeders";
 import { listed } from "@/lib/list";
 import { formatGbp, formatPercent } from "@/lib/money";
@@ -38,13 +41,16 @@ import { accountsAndAssets, subsectionLabel } from "@/lib/nav";
 
 interface AccountLedgerProps {
   readonly accounts: readonly Account[];
+  readonly allowanceInputs: PortfolioAllowanceInputs;
   readonly expenses: readonly ExpenseLine[];
+  readonly isInScenario?: boolean;
   readonly kids: readonly Child[];
   readonly lines: readonly IncomeLine[];
   readonly milestones: readonly MoveChoice[];
   readonly owners: readonly Owner[];
   readonly plan: Plan;
   readonly portfolio: PortfolioOptions;
+  readonly today: string;
 }
 
 // What the account dialog is open on: a new account of the kind it
@@ -94,13 +100,16 @@ type AssetOpening = "new" | Secured;
 // the one it moves at.
 export function AccountLedger({
   accounts,
+  allowanceInputs,
   expenses,
+  isInScenario = false,
   kids,
   lines,
   milestones,
   owners,
   plan,
   portfolio,
+  today,
 }: AccountLedgerProps): JSX.Element {
   const [account, setAccount] = useState<AccountOpening | null>(null);
   const [house, setHouse] = useState<AssetOpening | null>(null);
@@ -130,10 +139,18 @@ export function AccountLedger({
   const held = paid.filter((account) => !paired.has(account.id));
   const savings = held.filter((account) => account.kind !== "debt");
   const debts = held.filter((account) => account.kind === "debt");
+  const schedule = { expenses, income: lines };
+  const allowances = taxYearAllowances(order, schedule, {
+    inputs: allowanceInputs,
+    plan,
+    today,
+  });
+  const hasAllowances = allowances.wrappers.length > 0;
 
-  // Where the owners sit among the sections: after the money's flow when
-  // it is drawn, which it is not for no savings.
-  const ownersPlace = savings.length === 0 ? 2 : 3;
+  // Where the owners sit among the sections: after the money's flow and
+  // tax-year allowances when those are drawn.
+  const ownersPlace =
+    2 + (savings.length > 0 ? 1 : 0) + (hasAllowances ? 1 : 0);
 
   // The month the plan starts in as the loan maths counts from it, for
   // the two dialogs that let a loan's end be picked as a date.
@@ -261,7 +278,14 @@ export function AccountLedger({
         owners={owners}
         plan={plan}
         savings={savings}
-        schedule={{ expenses, income: lines }}
+        schedule={schedule}
+      />
+      <TaxYearAllowances
+        allowances={allowances}
+        id="allowances"
+        isInScenario={isInScenario}
+        label={subsectionLabel(accountsAndAssets, 3)}
+        ownerCount={owners.length}
       />
       <OwnerList
         accounts={order}

@@ -1,3 +1,5 @@
+import type { RenderResult } from "@testing-library/react";
+
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -5,6 +7,7 @@ import type { Account } from "@/data/accounts";
 import type { ExpenseLine } from "@/data/expenses";
 import type { Household } from "@/data/household";
 import type { PortfolioFeed } from "@/data/portfolio";
+import type { Opened } from "@/store/household";
 
 import { accounts } from "@/data/accounts.fixture";
 import { children } from "@/data/children.fixture";
@@ -16,7 +19,7 @@ import { incomeLines, plan } from "@/data/income.fixture";
 import { curve } from "@/data/inflation.fixture";
 import { owners } from "@/data/owners.fixture";
 import { portfolios, targets } from "@/data/targets.fixture";
-import { getHousehold } from "@/store/household";
+import { getHousehold, getOpened } from "@/store/household";
 import { getPortfolioFeed } from "@/store/portfolio";
 
 import Accounts, { metadata } from "./page";
@@ -30,12 +33,15 @@ async function renderAccounts({
   feed = null,
   held = accounts,
   household: overrides = {},
+  opened = null,
 }: {
   readonly expenses?: readonly ExpenseLine[];
   readonly feed?: null | PortfolioFeed;
   readonly held?: readonly Account[];
   readonly household?: Partial<Household>;
-} = {}): Promise<void> {
+  readonly opened?: null | Opened;
+} = {}): Promise<RenderResult> {
+  vi.mocked(getOpened).mockResolvedValue(opened);
   vi.mocked(getPortfolioFeed).mockResolvedValue(
     feed === null
       ? null
@@ -55,7 +61,7 @@ async function renderAccounts({
     schedule: { expenses, income: [...incomeLines] },
     ...overrides,
   });
-  render(await Accounts());
+  return render(await Accounts());
 }
 
 describe("Accounts", () => {
@@ -87,6 +93,7 @@ describe("Accounts", () => {
       "The plan starts from a\u00a0net\u00a0worth of £842,716.",
       "Balance sheet",
       "Where the month's money goes",
+      "Tax-year allowances",
       "Owners",
       "Children",
     ]);
@@ -617,5 +624,104 @@ describe("Accounts", () => {
     ).toHaveAccessibleDescription(
       "Not found in Portfolio · uses the plan rate, 5.00%",
     );
+  });
+
+  it("wires Portfolio inflows into Tax-year allowances and shows the scenario note only for an active scenario with linked accounts", async () => {
+    vi.useFakeTimers({
+      now: new Date("2026-09-15T12:00:00Z"),
+      toFake: ["Date"],
+    });
+    const linkedIsa: Account = { ...accounts[1], portfolio: "Northstar ISA" };
+    const linkedFeed: PortfolioFeed = {
+      accounts: {
+        cash: [
+          {
+            balance: 0,
+            balanceGbp: 0,
+            currency: "GBP",
+            id: "cash-isa",
+            inflows: [{ amountGbp: 9000, currency: "GBP", on: "2026-05-10" }],
+            isRetired: false,
+            lastTransactionDate: "2026-08-20",
+            name: "Northstar ISA Cash",
+            referencedBy: ["Northstar ISA"],
+          },
+        ],
+        securities: [
+          {
+            foreignCurrencies: [],
+            hasUncurrenciedHoldings: false,
+            holdingsCount: 1,
+            id: "port-isa",
+            isRetired: false,
+            lastTransactionDate: "2026-08-20",
+            marketValueGbp: 100_000,
+            name: "Northstar ISA",
+            noFxCurrencies: [],
+            oldestQuoteDate: "2026-08-25",
+            referenceCash: {
+              balance: 0,
+              balanceGbp: 0,
+              currency: "GBP",
+              id: "cash-isa",
+              isRetired: false,
+              isShared: false,
+              lastTransactionDate: "2026-08-20",
+              name: "Northstar ISA Cash",
+            },
+            unpricedCount: 0,
+          },
+        ],
+      },
+      handoff: { securitiesAccounts: [], securitiesByCategory: {} },
+      latestQuoteDate: "2026-08-25",
+      latestTransactionDate: "2026-08-20",
+      targets: {
+        kind: "saved",
+        value: { categories: targets.categories, portfolios },
+      },
+    };
+    const scenarioNote =
+      "Paid-in figures come from the household's portfolio file; what is planned to 5 April and any tapered limit follow this scenario.";
+
+    // Active kept scenario with linked ISA: shows £9,000 paid in from Portfolio + scenario note.
+    const { unmount: unmountScenario } = await renderAccounts({
+      feed: linkedFeed,
+      held: [linkedIsa],
+      opened: { isKept: true, name: "Retire early" },
+    });
+    let card = screen.getByRole("region", { name: "Tax-year allowances" });
+    expect(card).toHaveAttribute("id", "allowances");
+    let lines = within(card)
+      .getAllByRole("paragraph")
+      .map((paragraph) => paragraph.textContent);
+    expect(lines.some((line) => line.includes("£9,000 paid in"))).toBe(true);
+    expect(lines).toContain(scenarioNote);
+
+    // Household view (opened: null) omits the scenario note.
+    unmountScenario();
+    const { unmount: unmountHousehold } = await renderAccounts({
+      feed: linkedFeed,
+      held: [linkedIsa],
+      opened: null,
+    });
+    card = screen.getByRole("region", { name: "Tax-year allowances" });
+    lines = within(card)
+      .getAllByRole("paragraph")
+      .map((paragraph) => paragraph.textContent);
+    expect(lines).not.toContain(scenarioNote);
+
+    // Deleted scenario cookie (isKept: false) falls back to the household and omits the scenario note.
+    unmountHousehold();
+    await renderAccounts({
+      feed: linkedFeed,
+      held: [linkedIsa],
+      opened: { isKept: false, name: "Deleted scenario" },
+    });
+    card = screen.getByRole("region", { name: "Tax-year allowances" });
+    lines = within(card)
+      .getAllByRole("paragraph")
+      .map((paragraph) => paragraph.textContent);
+    expect(lines).not.toContain(scenarioNote);
   });
 });
