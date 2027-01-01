@@ -35,7 +35,7 @@ describe("ConfirmDialog", () => {
   });
 
   // jsdom has no pointer to match, so the classes that key on one are
-  // read: Cancel is the registry's button, the confirm the kit's.
+  // read off both buttons.
   it("draws Cancel and the confirm 44px tall on a touch screen", () => {
     render(
       <ConfirmDialog
