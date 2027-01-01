@@ -8,9 +8,9 @@ import type { CmaHouse } from "@/data/cma";
 
 import { pullCma } from "@/actions/cma";
 import { Button } from "@/components/kit/button";
-import { vintageName } from "@/data/cma";
+import { houseLabel } from "@/data/cma";
 import { useSender } from "@/hooks/use-sender";
-import { formatDay } from "@/lib/months";
+import { cmaPullToast } from "@/lib/cma-copy";
 
 interface CmaPullProps {
   readonly house: CmaHouse;
@@ -22,19 +22,10 @@ interface CmaPullProps {
 // saying which vintage/edition and date were pulled, or why it failed.
 export function CmaPull({ house }: CmaPullProps): JSX.Element {
   const { isSending: isPulling, send: sendPull } = useSender();
-  const label = house === "bny" ? "BNY" : "BlackRock";
+  const label = houseLabel(house);
 
   function pull(): void {
-    sendPull(async () => pullCma(house), {
-      failure: `${label} CMA not pulled`,
-      success: (pulled) => ({
-        description:
-          house === "bny"
-            ? `${vintageName(pulled, "bny")} edition, updated ${formatDay(pulled.asOf)}`
-            : `${vintageName(pulled, "blackrock")}, data as of ${formatDay(pulled.asOf)}`,
-        title: `${label} CMA pulled`,
-      }),
-    });
+    sendPull(async () => pullCma(house), cmaPullToast(house));
   }
 
   return (

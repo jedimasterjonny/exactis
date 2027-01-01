@@ -12,7 +12,6 @@ import type {
   CmaSources,
   Deductions,
   Mapping,
-  Sleeve,
   Vintages,
 } from "@/data/cma";
 import type { Curve } from "@/data/inflation";
@@ -35,7 +34,10 @@ import { RadioGroup } from "@/components/kit/radio-group";
 import {
   blendsOf,
   derivedSet,
+  houseLabel,
+  sleeveConflictsOf,
   stocksMoved,
+  unmappedCountOf,
   vintageMonth,
   vintageName,
 } from "@/data/cma";
@@ -390,38 +392,15 @@ function blendsReadiness(
     targets,
   }: { readonly mappings: readonly Mapping[]; readonly targets: Targets },
 ): null | string {
-  const missing = missingCountOf(cma, { mappings, targets });
+  const missing = unmappedCountOf(cma, { mappings, targets });
   if (missing > 0) {
-    const label = house === "bny" ? "BNY" : "BlackRock";
+    const label = houseLabel(house);
     return missing === 1
       ? `1 category needs a ${label} class`
       : `${String(missing)} categories need ${label} classes`;
   }
   const blends = blendsOf(cma, { house, mappings, targets });
   return "short" in blends ? blends.short : null;
-}
-
-function conflictCountOf(
-  targets: Targets,
-  blackrock: { readonly cma: Cma; readonly mappings: readonly Mapping[] },
-  bny: { readonly cma: Cma; readonly mappings: readonly Mapping[] },
-): number {
-  const sleeveOf = (
-    cma: Cma,
-    list: readonly Mapping[],
-  ): ReadonlyMap<string, Sleeve | undefined> => {
-    const byAsset = new Map(
-      cma.assets.map(({ name, sleeve }) => [name, sleeve]),
-    );
-    return new Map(
-      list.map(({ asset, category }) => [category, byAsset.get(asset)]),
-    );
-  };
-  const brSleeve = sleeveOf(blackrock.cma, blackrock.mappings);
-  const bnySleeve = sleeveOf(bny.cma, bny.mappings);
-  return targets.categories.filter(
-    ({ id, share }) => share > 0 && brSleeve.get(id) !== bnySleeve.get(id),
-  ).length;
 }
 
 function dualReadiness({
@@ -454,32 +433,14 @@ function dualReadiness({
   if (bnyShort !== null) {
     return bnyShort;
   }
-  const conflicts = conflictCountOf(
-    targets,
+  const conflicts = sleeveConflictsOf(
+    targets.categories.filter(({ share }) => share > 0),
     { cma: cma.latest, mappings },
     { cma: bny.latest, mappings: bnyMappings },
-  );
+  ).length;
   return conflicts > 0
     ? `Fix ${counted(conflicts, "sleeve conflict")} on Target allocation`
     : null;
-}
-
-function missingCountOf(
-  cma: Cma,
-  {
-    mappings,
-    targets,
-  }: { readonly mappings: readonly Mapping[]; readonly targets: Targets },
-): number {
-  const priced = new Set(cma.assets.map(({ name }) => name));
-  const mapped = new Set(
-    mappings
-      .filter(({ asset }) => priced.has(asset))
-      .map(({ category }) => category),
-  );
-  return targets.categories.filter(
-    ({ id, share }) => share > 0 && !mapped.has(id),
-  ).length;
 }
 
 function modeBlendReadiness(
@@ -578,9 +539,7 @@ function singleReadiness(
   },
 ): null | string {
   if (vintages === null) {
-    return house === "bny"
-      ? "No BNY CMA is pulled"
-      : "No BlackRock CMA is pulled";
+    return `No ${houseLabel(house)} CMA is pulled`;
   }
   if (targets === null) {
     return "No target allocation is synced to weight the CMA by";

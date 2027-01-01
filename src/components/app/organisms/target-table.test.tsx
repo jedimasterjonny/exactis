@@ -599,6 +599,7 @@ describe("TargetTable", () => {
 
     const [, nameStale] = rowOf("UK equity");
     expect(nameStale).toHaveTextContent("Not in the 2026 BNY CMA");
+    expect(nameStale).not.toHaveTextContent(/BlackRock maps to/);
 
     fireEvent.change(selectOf("Short-dated gilts", "BNY"), {
       target: { value: "UK Gilt 3-5 Year" },

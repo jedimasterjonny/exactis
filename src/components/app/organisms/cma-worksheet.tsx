@@ -31,11 +31,14 @@ import { EmptyState } from "@/components/app/molecules/empty-state";
 import { CmaComparison } from "@/components/app/organisms/cma-comparison";
 import { CardContent } from "@/components/kit/card";
 import {
+  averageRatesOf,
   blendsOf,
+  categorySleevesOf,
   cmaRates,
   comparedHousesOf,
   heldAt,
   houseHorizon,
+  houseLabel,
   rebalancingOf,
   riskOf,
 } from "@/data/cma";
@@ -168,40 +171,9 @@ function averageRows(
   weight: string,
 ): readonly WorksheetRow[] {
   const { bonds, stocks } = compared.blackrock.held;
-  const gross20: Across = {
-    bonds: (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2,
-    portfolio:
-      stocks.share *
-        ((compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) /
-          2) +
-      bonds.share *
-        ((compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2),
-    stocks:
-      (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) / 2,
-  };
-  const rebalancing: Across = {
-    bonds:
-      (compared.rebalancing.blackrock.bonds + compared.rebalancing.bny.bonds) /
-      2,
-    portfolio:
-      (compared.rebalancing.blackrock.portfolio +
-        compared.rebalancing.bny.portfolio) /
-      2,
-    stocks:
-      (compared.rebalancing.blackrock.stocks +
-        compared.rebalancing.bny.stocks) /
-      2,
-  };
-  const avgRates: Rates = {
-    bonds: gross20.bonds - deductions.fees,
-    dividends: deductions.dividends,
-    inflation: compared.blackrock.planInflation,
-    stocks: gross20.stocks - deductions.fees - deductions.dividends,
-  };
-  const results = resultsOf(
-    avgRates,
-    compared.allocation,
-    compared.hasBothRisks ? rebalancing.portfolio : 0,
+  const { gross20, rebalancing, results } = averageRatesOf(
+    compared,
+    deductions,
   );
   const hasHedged = isHedged(stocks) || isHedged(bonds);
   return [
@@ -780,8 +752,10 @@ function lowerNoteOf(compared: ComparedHouses, hasGlide: boolean): string {
   if (brReal === bnyReal) {
     return `Using BlackRock (both give ${formatPercent(brReal)} real${now}).`;
   }
-  const winnerName = compared.lowerHouse === "bny" ? "BNY" : "BlackRock";
-  const otherName = compared.lowerHouse === "bny" ? "BlackRock" : "BNY";
+  const winnerName = houseLabel(compared.lowerHouse);
+  const otherName = houseLabel(
+    compared.lowerHouse === "bny" ? "blackrock" : "bny",
+  );
   const winnerReal = compared.lowerHouse === "bny" ? bnyReal : brReal;
   const otherReal = compared.lowerHouse === "bny" ? brReal : bnyReal;
   const format =
@@ -905,11 +879,7 @@ function Weights({
   readonly targets: Targets;
 }): JSX.Element {
   const id = useId();
-  const priced = new Map(cma.assets.map(({ name, sleeve }) => [name, sleeve]));
-  const sleeveOf = (category: string): Sleeve | undefined =>
-    priced.get(
-      mappings.find((mapping) => mapping.category === category)?.asset ?? "",
-    );
+  const sleeves = categorySleevesOf(cma, mappings);
   return (
     <Panel aria-labelledby={id}>
       <h3 className="label text-muted-foreground" id={id}>
@@ -931,7 +901,7 @@ function Weights({
             </h4>
             <dl className={cn(sleeve === "stocks" && "xl:columns-2 xl:gap-8")}>
               {targets.categories
-                .filter(({ id: category }) => sleeveOf(category) === sleeve)
+                .filter(({ id: category }) => sleeves.get(category) === sleeve)
                 .map(({ id: category, name, share }) => {
                   const tone =
                     share === 0 ? "text-muted-foreground" : undefined;

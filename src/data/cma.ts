@@ -461,6 +461,55 @@ export function accountTargetsOf(
   };
 }
 
+// Equal-mean twenty-year gross returns, rebalancing, net rates, and
+// derived portfolio results across BlackRock and BNY from a validated
+// cross-house comparison.
+export function averageRatesOf(
+  compared: ComparedHouses,
+  deductions: Deductions,
+): {
+  readonly gross20: Across;
+  readonly rates: Rates;
+  readonly rebalancing: Across;
+  readonly results: ReturnType<typeof resultsOf>;
+} {
+  const { bonds, stocks } = compared.blackrock.held;
+  const gross20Stocks =
+    (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) / 2;
+  const gross20Bonds =
+    (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) / 2;
+  const gross20: Across = {
+    bonds: gross20Bonds,
+    portfolio: stocks.share * gross20Stocks + bonds.share * gross20Bonds,
+    stocks: gross20Stocks,
+  };
+  const rebalancing: Across = {
+    bonds:
+      (compared.rebalancing.blackrock.bonds + compared.rebalancing.bny.bonds) /
+      2,
+    portfolio:
+      (compared.rebalancing.blackrock.portfolio +
+        compared.rebalancing.bny.portfolio) /
+      2,
+    stocks:
+      (compared.rebalancing.blackrock.stocks +
+        compared.rebalancing.bny.stocks) /
+      2,
+  };
+  const rates: Rates = {
+    bonds: gross20Bonds - deductions.fees,
+    dividends: deductions.dividends,
+    inflation: compared.blackrock.planInflation,
+    stocks: gross20Stocks - deductions.fees - deductions.dividends,
+  };
+  return {
+    gross20,
+    rates,
+    rebalancing,
+    results: resultsOf(rates, compared.allocation, rebalancing.portfolio),
+  };
+}
+
 // The return a vintage expects of each sleeve, blended by the target
 // allocation: each category with a share of the whole weighted by its
 // share of its sleeve, at the return of the class it is mapped onto,
@@ -535,6 +584,25 @@ export function blendsOf(
     bonds: bonds ?? bondsStandIn(named, house) ?? empty,
     stocks: stocks ?? empty,
   };
+}
+
+// Resolves each category mapped onto a class the vintage prices to that
+// class's sleeve. Unmapped or unpriced categories are omitted, and an
+// absent vintage yields an empty map.
+export function categorySleevesOf(
+  cma: Cma | null,
+  mappings: readonly Mapping[],
+): ReadonlyMap<string, Sleeve> {
+  if (cma === null) {
+    return new Map();
+  }
+  const byAsset = new Map(cma.assets.map(({ name, sleeve }) => [name, sleeve]));
+  return new Map(
+    mappings.flatMap(({ asset, category }) => {
+      const sleeve = byAsset.get(asset);
+      return sleeve === undefined ? [] : [[category, sleeve] as const];
+    }),
+  );
 }
 
 // The rates the plan runs on when they are derived from a vintage:
@@ -636,25 +704,14 @@ export function derivedSet(
       if ("short" in compared) {
         return compared;
       }
+      const { rates, rebalancing } = averageRatesOf(
+        compared,
+        sources.deductions,
+      );
       return {
         allocation: compared.allocation,
-        rates: {
-          bonds:
-            (compared.blackrock.gross20.bonds + compared.bny.gross20.bonds) /
-              2 -
-            sources.deductions.fees,
-          dividends: sources.deductions.dividends,
-          inflation: compared.blackrock.planInflation,
-          stocks:
-            (compared.blackrock.gross20.stocks + compared.bny.gross20.stocks) /
-              2 -
-            sources.deductions.fees -
-            sources.deductions.dividends,
-        },
-        rebalancing:
-          (compared.rebalancing.blackrock.portfolio +
-            compared.rebalancing.bny.portfolio) /
-          2,
+        rates,
+        rebalancing: rebalancing.portfolio,
       };
     }
     case "blackrock":
@@ -733,6 +790,11 @@ export function houseEvaluationOf(
     { blends, cma: vintages.latest },
     { curve: sources.curve, deductions: sources.deductions, split },
   );
+}
+
+// Human-readable name for a CMA publisher.
+export function houseLabel(house: CmaHouse): string {
+  return house === "bny" ? "BNY" : "BlackRock";
 }
 
 // Which house yields the lower portfolio real return at the split given
@@ -878,6 +940,31 @@ export function riskOf(
   );
 }
 
+// Categories whose mapped classes are priced in both houses onto
+// opposite sleeves. Categories unmapped or unpriced in either house are
+// never flagged.
+export function sleeveConflictsOf(
+  categories: readonly Target[],
+  primary: { readonly cma: Cma | null; readonly mappings: readonly Mapping[] },
+  other: { readonly cma: Cma | null; readonly mappings: readonly Mapping[] },
+): readonly {
+  readonly category: Target;
+  readonly otherSleeve: Sleeve;
+  readonly sleeve: Sleeve;
+}[] {
+  const primarySleeves = categorySleevesOf(primary.cma, primary.mappings);
+  const otherSleeves = categorySleevesOf(other.cma, other.mappings);
+  return categories.flatMap((category) => {
+    const sleeve = primarySleeves.get(category.id);
+    const otherSleeve = otherSleeves.get(category.id);
+    return sleeve !== undefined &&
+      otherSleeve !== undefined &&
+      sleeve !== otherSleeve
+      ? [{ category, otherSleeve, sleeve }]
+      : [];
+  });
+}
+
 // How far the plan's rates stray in a year, as the futures of the chance
 // of success are drawn: its portfolio as far as the active CMA mode's
 // sleeves stray, blended by the target allocation and held in the split
@@ -921,6 +1008,28 @@ export function stocksMoved(
     then.stocks.rate -
     then.stocks.hedging
   );
+}
+
+// Positive-share categories that have no mapping or are mapped onto a
+// class the house's latest CMA does not price, or 0 while either the
+// vintage or target allocation is absent.
+export function unmappedCountOf(
+  cma: Cma | null,
+  {
+    mappings,
+    targets,
+  }: {
+    readonly mappings: readonly Mapping[];
+    readonly targets: null | Targets;
+  },
+): number {
+  if (cma === null || targets === null) {
+    return 0;
+  }
+  const sleeves = categorySleevesOf(cma, mappings);
+  return targets.categories.filter(
+    ({ id, share }) => share > 0 && !sleeves.has(id),
+  ).length;
 }
 
 // Whether a CMA mode reads BlackRock's assumptions.
@@ -1349,11 +1458,6 @@ function hasHouseRisks(vintage: Cma): boolean {
   );
 }
 
-// Human-readable name for a CMA publisher in shortfall messages.
-function houseLabel(house: CmaHouse): string {
-  return house === "bny" ? "BNY" : "BlackRock";
-}
-
 // Whether a risked part also carries BlackRock's two factor
 // correlations.
 function isFactored(part: Risked): part is FactoredPart {
@@ -1524,28 +1628,14 @@ function sleeveParityOf(
     readonly mappings: readonly Mapping[];
   },
 ): null | Shortfall {
-  const sleeveFor = (
-    cma: Cma,
-    houseMappings: readonly Mapping[],
-  ): ReadonlyMap<string, Sleeve | undefined> => {
-    const byAsset = new Map(
-      cma.assets.map((asset) => [asset.name, asset.sleeve]),
-    );
-    return new Map(
-      houseMappings.map(({ asset, category }) => [
-        category,
-        byAsset.get(asset),
-      ]),
-    );
-  };
-  const brSleeve = sleeveFor(blackrock.cma, blackrock.mappings);
-  const bnySleeve = sleeveFor(bny.cma, bny.mappings);
-  const mismatched = targets.categories.filter(
-    ({ id, share }) => share > 0 && brSleeve.get(id) !== bnySleeve.get(id),
+  const mismatched = sleeveConflictsOf(
+    targets.categories.filter(({ share }) => share > 0),
+    blackrock,
+    bny,
   );
   if (mismatched.length > 0) {
     return {
-      short: `${listed.format(mismatched.map(({ name }) => name))} ${mismatched.length === 1 ? "is" : "are"} mapped to different sleeves in BlackRock and BNY`,
+      short: `${listed.format(mismatched.map(({ category }) => category.name))} ${mismatched.length === 1 ? "is" : "are"} mapped to different sleeves in BlackRock and BNY`,
     };
   }
   if (
