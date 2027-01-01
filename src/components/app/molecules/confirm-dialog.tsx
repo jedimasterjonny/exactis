@@ -29,8 +29,7 @@ interface ConfirmDialogProps {
 // is Cancel or Escape, both of which cancel. The confirm spins while
 // the caller says the deletion is on its way to the store. It says
 // Delete unless the caller names what it does, for a question whose
-// answer writes over something rather than deleting it. On a touch
-// screen Cancel is 44px tall, as the confirm is.
+// answer writes over something rather than deleting it.
 export function ConfirmDialog({
   children,
   confirm = "Delete",
@@ -47,9 +46,7 @@ export function ConfirmDialog({
           <AlertDialogDescription>{children}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="pointer-coarse:min-h-11" size="sm">
-            Cancel
-          </AlertDialogCancel>
+          <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
           <AlertDialogAction
             isBusy={isBusy}
             onClick={onConfirm}

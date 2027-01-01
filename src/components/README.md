@@ -37,15 +37,20 @@ re-export. One becomes a real component when it has something to add: `badge`
 carries the `positive` and `caution` tones this app needs and base-nova does not
 ship, and `alert` the `caution` one; `button` is at least 44px each way on a
 touch screen, as is a link drawn as one, and spins while its action runs, which
-`alert-dialog` passes on to its confirm; `table` makes each table the container
-its rows fold by, lines its cells up with a card's edge, sets its heads as every
-head here is set, a muted label on the head row's rule, and fills no row under
-the pointer, since none is pressed whole; `card` draws its edge as an outline
-under forced colours, where the ring, a shadow, is not drawn, and so does
-`dropdown-menu`'s menu; `input`, `native-select` and `dropdown-menu`'s items are
-44px tall on a touch screen, and the items rest unboxed under forced colours, so
-only the focused one is boxed; and `chart` closes its tooltip when a finger
-lands outside it, and rings it while it has the keyboard's focus.
+`alert-dialog` passes on to its confirm while giving its cancel the same 44px
+touch floor; `table` makes each table the container its rows fold by, lines its
+cells up with a card's edge, sets its heads as every head here is set, a muted
+label on the head row's rule, and fills no row under the pointer, since none is
+pressed whole; `card` draws its edge as an outline under forced colours, where
+the ring, a shadow, is not drawn, and so does `dropdown-menu`'s menu; `input`,
+`native-select`, `dropdown-menu`'s items and `sidebar`'s menu buttons are 44px
+tall on a touch screen (and `sidebar`'s below the md breakpoint in the phone's
+sheet too), and the menu items and sidebar buttons rest unboxed under forced
+colours, so only the focused one is boxed; `slider` draws its control 44px tall
+on a touch screen, rings its thumb while the range input inside it holds the
+keyboard's focus (outlined under forced colours), and outlines its track and
+fills its range under forced colours; and `chart` closes its tooltip when a
+finger lands outside it, and rings it while it has the keyboard's focus.
 
 A customisation that has to survive an update belongs in the wrapper. Putting it
 in the vendored file works until the next refresh silently discards it.
