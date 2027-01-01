@@ -22,7 +22,7 @@ import { Badge } from "@/components/kit/badge";
 import { ChartContainer, ChartTooltip } from "@/components/kit/chart";
 import { ageIn } from "@/data/plan";
 import { axisOf } from "@/lib/axis";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatAxisGbp, formatGbp, formatPercent } from "@/lib/money";
 import { monthName } from "@/lib/months";
 import { outcomeInks, outcomeNames } from "@/lib/outcomes";

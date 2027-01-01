@@ -42,7 +42,7 @@ import {
 } from "@/data/milestones";
 import { ageIn, endYear } from "@/data/plan";
 import { reachedIn, yearBy } from "@/engine/futures";
-import { listed as inWords } from "@/lib/feeders";
+import { listed as inWords } from "@/lib/list";
 import { formatWholePercent } from "@/lib/money";
 import { chance, plan as planScreen, subsectionLabel } from "@/lib/nav";
 import { laneColumns } from "@/lib/span";

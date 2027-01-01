@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { incomeLines } from "@/data/income.fixture";
 
-import { fedOf, feedersOf, feeding, listed } from "./feeders";
+import { fedOf, feedersOf, feeding } from "./feeders";
 
 // The fixture's salary feeds the workplace pension, which is the first
 // of the accounts fixture; the step-up feeds none until a test says so.
@@ -55,14 +55,5 @@ describe("feeding", () => {
   it("lists the lines feeding the account, as they are", () => {
     expect(feeding(6, incomeLines)).toStrictEqual([salary]);
     expect(feeding(2, incomeLines)).toStrictEqual([]);
-  });
-});
-
-describe("listed", () => {
-  it("says the names as a sentence lists them", () => {
-    expect(listed.format(["Salary"])).toBe("Salary");
-    expect(listed.format(["Salary", "Salary step-up"])).toBe(
-      "Salary and Salary step-up",
-    );
   });
 });

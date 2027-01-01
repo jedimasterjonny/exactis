@@ -16,6 +16,7 @@ import {
   formatSignedCurrency,
   formatSignedGbp,
   formatSignedPercent,
+  formatSignedPercentagePoints,
   formatSignedPoints,
   formatWholePercent,
   negated,
@@ -255,6 +256,20 @@ describe("formatSignedPercent", () => {
     expect(formatSignedPercent(-0)).toBe("0.00%");
     expect(formatSignedPercent(0.00004)).toBe("0.00%");
     expect(formatSignedPercent(-0.00004)).toBe("0.00%");
+  });
+});
+
+describe("formatSignedPercentagePoints", () => {
+  it("writes a signed figure already in percentage points with explicit + and real minus, leaving zero unsigned", () => {
+    expect(formatSignedPercentagePoints(0.15)).toBe("+0.15pp");
+    expect(formatSignedPercentagePoints(-1.15)).toBe("−1.15pp");
+    expect(formatSignedPercentagePoints(0)).toBe("0.00pp");
+    expect(formatSignedPercentagePoints(-0)).toBe("0.00pp");
+    expect(formatSignedPercentagePoints(0.004)).toBe("0.00pp");
+    expect(formatSignedPercentagePoints(-0.004)).toBe("0.00pp");
+    expect(formatSignedPercentagePoints(0.125, 3)).toBe("+0.125pp");
+    expect(formatSignedPercentagePoints(-0.034, 3)).toBe("−0.034pp");
+    expect(formatSignedPercentagePoints(-0.0004, 3)).toBe("0.000pp");
   });
 });
 

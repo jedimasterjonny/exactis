@@ -31,7 +31,7 @@ import {
 } from "@/data/milestones";
 import { ageIn, endYear } from "@/data/plan";
 import { counted } from "@/lib/count";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
 import { plan as planScreen, subsectionLabel } from "@/lib/nav";
 import { laneColumns } from "@/lib/span";

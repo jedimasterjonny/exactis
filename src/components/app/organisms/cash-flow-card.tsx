@@ -33,9 +33,9 @@ import { ageIn, drawnFromWords, endYear, pricesIn } from "@/data/plan";
 import { cashFlow, inTodaysMoney, totalsOf } from "@/engine/cash-flow";
 import { isShort, movedIn, movedYears, project } from "@/engine/projection";
 import { cadenceAbbreviations } from "@/lib/cadence";
-import { listed } from "@/lib/feeders";
 import { sumOf } from "@/lib/ledger";
 import { growthLabels, spanOf } from "@/lib/lines";
+import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
 import { monthName } from "@/lib/months";
 import { plan as planScreen, subsectionLabel } from "@/lib/nav";
@@ -341,7 +341,7 @@ function Figure({
         isLoss && "text-destructive",
       )}
     >
-      {formatGbp(isZero(amount) ? 0 : amount)}
+      {formatGbp(amount)}
     </span>
   );
 }
@@ -352,10 +352,11 @@ function isPaid({ amount }: Paid): boolean {
   return !isZero(amount);
 }
 
-// A figure that rounds to nothing is written as nothing, without the
-// sign Intl gives a negative zero or a fraction of a pound going out.
+// Whether a figure rounds to nothing under formatGbp's halfExpand
+// rounding, so Closing, isPaid, relieved and netOf agree with the
+// figure shown.
 function isZero(amount: number): boolean {
-  return Math.round(amount) === 0;
+  return Math.abs(amount) < 0.5;
 }
 
 // A year's month laid out as a ledger, line by line: the month and the

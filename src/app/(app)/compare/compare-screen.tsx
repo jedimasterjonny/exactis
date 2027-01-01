@@ -22,7 +22,7 @@ import { Screen } from "@/components/app/templates/screen";
 import { CardContent } from "@/components/kit/card";
 import { readingOf, runLength } from "@/engine/futures";
 import { formatCount } from "@/lib/count";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatChance, formatGbp } from "@/lib/money";
 import { formatMonth } from "@/lib/months";
 import { dashboard, sectionLabel, subsectionLabel } from "@/lib/nav";

@@ -29,7 +29,7 @@ import { ageIn, endYear } from "@/data/plan";
 import { markersIn, reachedIn, yearsIn } from "@/engine/futures";
 import { axisOf } from "@/lib/axis";
 import { formatCount } from "@/lib/count";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatAxisGbp, formatGbp, formatWholePercent } from "@/lib/money";
 import { chance, subsectionLabel } from "@/lib/nav";
 

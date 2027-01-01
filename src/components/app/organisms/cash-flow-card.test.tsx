@@ -451,6 +451,33 @@ describe("CashFlowCard", () => {
     expect(screen.getByText("put by")).toBeInTheDocument();
   });
 
+  // £6 a year is 50p a month: halfExpand rounds −0.5 to −£1, so the
+  // ledger reads Short £1 rather than Left over −£1.
+  it("treats exactly fifty pence short as a one-pound shortfall matching formatGbp", () => {
+    render(
+      <CashFlowCard
+        accounts={[spareIsa]}
+        milestones={[]}
+        plan={shortPlan}
+        schedule={{
+          expenses: [{ ...household, amount: 6, cadence: "year" }],
+          income: [],
+        }}
+      />,
+    );
+
+    expect(ledger()).toStrictEqual([
+      "Income£0",
+      "Income tax£0",
+      "National Insurance£0",
+      "Expenses−£1",
+      "Paid nothing this monthStocks & shares ISA£0",
+      `Short${drawn}£1`,
+    ]);
+    expect(screen.getByText("£1 / mo")).toBeInTheDocument();
+    expect(screen.getByText("drawn from the savings")).toBeInTheDocument();
+  });
+
   // The expenses figure opens into the lines behind it, listed only while
   // it is open: in 2026 the household alone, £3,350 a month running to
   // 2051; in 2053 the mortgage payment and the retirement living, whose

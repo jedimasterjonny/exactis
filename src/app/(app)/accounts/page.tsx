@@ -20,6 +20,7 @@ import { moveChoices } from "@/data/houses";
 import { markersOf } from "@/data/milestones";
 import { laidOut } from "@/engine/projection";
 import { balanceOf, drawingTaxOf } from "@/lib/ledger";
+import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
 import { formatMonth, monthBefore, today } from "@/lib/months";
 import { accountsAndAssets, monthEnd, sectionLabel } from "@/lib/nav";
@@ -29,8 +30,6 @@ import { getPortfolioFeed } from "@/store/portfolio";
 import { AccountLedger } from "./account-ledger";
 
 export const metadata: Metadata = { title: accountsAndAssets.label };
-
-const listFormat = new Intl.ListFormat("en-GB");
 
 // The reference's plan screen opened on its accounts tab, with that tab
 // split in two: the wrappers, cash and the loans on one, the real assets on the
@@ -303,7 +302,7 @@ function resolveFeedPortfolioRate(
   if (paired !== undefined) {
     return unavailableRateOf(
       key,
-      `Paired as reference cash for ${listFormat.format([...paired])}`,
+      `Paired as reference cash for ${listed.format([...paired])}`,
       { household, plan },
     );
   }

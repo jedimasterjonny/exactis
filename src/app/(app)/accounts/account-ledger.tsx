@@ -31,7 +31,8 @@ import { CardContent } from "@/components/kit/card";
 import { isAsset } from "@/data/accounts";
 import { useRemover } from "@/hooks/use-remover";
 import { useSender } from "@/hooks/use-sender";
-import { feedersOf, listed } from "@/lib/feeders";
+import { feedersOf } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatGbp, formatPercent } from "@/lib/money";
 import { accountsAndAssets, subsectionLabel } from "@/lib/nav";
 

@@ -41,7 +41,7 @@ import {
 } from "@/engine/projection";
 import { axisOf } from "@/lib/axis";
 import { balanceNames } from "@/lib/balances";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatAxisGbp, formatGbp } from "@/lib/money";
 import { accountsAndAssets } from "@/lib/nav";
 

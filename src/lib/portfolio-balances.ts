@@ -5,6 +5,7 @@ import type { Month } from "@/data/schedule";
 import { takesSpare } from "@/data/accounts";
 import { roundPence } from "@/data/portfolio";
 import { counted } from "@/lib/count";
+import { listed } from "@/lib/list";
 import { formatCurrency, formatGbp } from "@/lib/money";
 import { cutOf, formatDay, monthsBetween } from "@/lib/months";
 
@@ -51,8 +52,6 @@ type PortfolioBalanceEntry =
 
 type PortfolioFeedCash = PortfolioFeed["accounts"]["cash"][number];
 type PortfolioFeedSecurities = PortfolioFeed["accounts"]["securities"][number];
-
-const listFormat = new Intl.ListFormat("en-GB");
 
 // Evaluates a linked saving's precomputed Portfolio entry against the
 // worksheet's selected month (asOf) and the month cut last (due).
@@ -322,7 +321,7 @@ function resolveLinkedEntry(
     return {
       kind: "incomplete",
       portfolioName: key,
-      reason: `Paired as reference cash for ${listFormat.format([...paired])}`,
+      reason: `Paired as reference cash for ${listed.format([...paired])}`,
     };
   }
   if (retiredNames.has(key)) {
@@ -409,7 +408,7 @@ function resolveSecuritiesAccount(
     return {
       kind: "incomplete",
       portfolioName,
-      reason: `No GBP rate for ${listFormat.format(sec.noFxCurrencies)}`,
+      reason: `No GBP rate for ${listed.format(sec.noFxCurrencies)}`,
     };
   }
   const ref = resolveReferenceCash(sec.referenceCash);

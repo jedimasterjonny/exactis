@@ -19,7 +19,7 @@ import { allowanceOf, isOwned } from "@/data/accounts";
 import { matchOf } from "@/data/income";
 import { drawnFromWords } from "@/data/plan";
 import { cashFlow } from "@/engine/cash-flow";
-import { listed } from "@/lib/feeders";
+import { listed } from "@/lib/list";
 import { formatGbp } from "@/lib/money";
 import { formatMonth } from "@/lib/months";
 

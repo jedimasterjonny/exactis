@@ -23,6 +23,7 @@ import { EditDialog } from "@/components/app/organisms/edit-dialog";
 import { withSyncNote } from "@/data/portfolio";
 import { useSender } from "@/hooks/use-sender";
 import { counted } from "@/lib/count";
+import { listed } from "@/lib/list";
 
 export type AccountKind = "cash" | "securities";
 
@@ -51,8 +52,6 @@ const accountKindOptions: readonly Option<AccountKind>[] = [
 ];
 
 const currencies = ["GBP", "USD", "EUR"] as const;
-
-const listFormat = new Intl.ListFormat("en-GB");
 
 // The dialog for adding or editing a securities or cash account in the
 // household's stored .portfolio file. In create mode the user may switch
@@ -283,10 +282,10 @@ function deleteLockNoteOf(
       .filter((account) => account.referenceAccountId === editing.account.id)
       .map((account) => account.name);
     if (referencingNames.length > 0 && txCount > 0) {
-      return `Used by ${counted(txCount, "transaction")} and referenced by ${listFormat.format(referencingNames)} — unlink first to delete, or retire it instead`;
+      return `Used by ${counted(txCount, "transaction")} and referenced by ${listed.format(referencingNames)} — unlink first to delete, or retire it instead`;
     }
     if (referencingNames.length > 0) {
-      return `Referenced by ${listFormat.format(referencingNames)} — unlink first to delete, or retire it instead`;
+      return `Referenced by ${listed.format(referencingNames)} — unlink first to delete, or retire it instead`;
     }
   }
   return txCount > 0
